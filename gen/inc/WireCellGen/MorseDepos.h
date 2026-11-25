@@ -86,12 +86,9 @@ namespace WireCell::Gen {
         ///
         /// planes - array of plane indices to target (default [0,1,2]).
         ///
-        /// response_x - the absolute X of the response plane.  If not given,
-        /// it is the mean X of the wires of the last plane displaced into the
-        /// drift volume by "response".
-        ///
-        /// response - distance from the last plane to the response plane, used
-        /// when response_x is not given (default 10 cm).
+        /// response_x - the absolute X of the response plane.  If not given
+        /// (the usual case) it is taken from the anode: the X of the origin
+        /// of each plane's Pimpos.
         ///
         /// length, step_size, time_jump, pitch_jump, impact_jump,
         /// electron_density - see Morse::Params.

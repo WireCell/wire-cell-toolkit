@@ -66,7 +66,6 @@ WireCell::Configuration MorseDepos::default_configuration() const
     cfg["planes"][0] = 0;
     cfg["planes"][1] = 1;
     cfg["planes"][2] = 2;
-    cfg["response"] = 10 * units::cm;
     // response_x has no default: see header.
     cfg["length"] = m_params.length;
     cfg["step_size"] = m_params.step_size;
@@ -100,22 +99,10 @@ void MorseDepos::configure(const WireCell::Configuration& cfg)
         raise<ValueError>("MorseDepos: face %d has no planes", face_ident);
     }
 
-    // The X of the response plane.
-    double refx = 0;
-    if (cfg.isMember("response_x") && !cfg["response_x"].isNull()) {
-        refx = cfg["response_x"].asDouble();
-    }
-    else {
-        double sumx = 0;
-        std::size_t n = 0;
-        for (const auto& wire : wplanes.back()->wires()) {
-            const auto ray = wire->ray();
-            sumx += ray.first.x() + ray.second.x();
-            n += 2;
-        }
-        // dirx is the direction of the drift, pointing to the wires.
-        refx = sumx / n - face->dirx() * get(cfg, "response", 10 * units::cm);
-    }
+    // The X of the response plane.  The anode knows it: each plane's Pimpos
+    // has its origin there, wherever the anode took its drift planes from.
+    const bool given_x = cfg.isMember("response_x") && !cfg["response_x"].isNull();
+    const double given_refx = given_x ? cfg["response_x"].asDouble() : 0.0;
 
     std::vector<int> want;
     if (cfg.isMember("planes")) {
@@ -139,17 +126,18 @@ void MorseDepos::configure(const WireCell::Configuration& cfg)
         Morse::Plane mp;
         mp.index = index;
         mp.center = wires[wires.size() / 2]->center();
+        const double refx = given_x ? given_refx : pimpos->origin().x();
         mp.center.x(refx);
         mp.wire = pimpos->axis(1);
         mp.pitch = pimpos->axis(2);
         mp.pitch_mag = pimpos->region_binning().binsize();
         m_planes.push_back(mp);
-        log->debug("plane {}: center {} wire {} pitch {} mag {}",
-                   index, mp.center, mp.wire, mp.pitch, mp.pitch_mag);
+        log->debug("plane {}: center {} wire {} pitch {} mag {} (response plane x={})",
+                   index, mp.center, mp.wire, mp.pitch, mp.pitch_mag, refx);
     }
     m_depos = Morse::generate(m_planes, m_params);
-    log->debug("anode {} face {}: {} depos at x={} in {} planes, {} tracks of {} depos each",
-               anode->ident(), face_ident, m_depos.size(), refx, m_planes.size(),
+    log->debug("anode {} face {}: {} depos in {} planes, {} tracks of {} depos each",
+               anode->ident(), face_ident, m_depos.size(), m_planes.size(),
                Morse::ntracks(m_params), Morse::nsteps(m_params));
 }
 
