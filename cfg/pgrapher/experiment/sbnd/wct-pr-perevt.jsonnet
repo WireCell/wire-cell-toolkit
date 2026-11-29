@@ -1077,6 +1077,22 @@ function(
     // tgm_fv_zmax_margin.  Runner flags: -fvx <cm> / -fvy <cm>.
     tgm_fv_x_margin = 2.5,
     tgm_fv_y_margin = 3,
+    // ai-helper issue 50: the effective (non-box) detector boundary for the
+    // taggers, in place of the sbnd_pr_fv box (clus.jsonnet pr()).  Default off
+    // => byte-identical compiled config.
+    //   --tla-code curved_fv=true                                  the flat walls = the box (plumbing test)
+    //   --tla-code curved_fv=true --tla-str curved_fv_profile=d50  the measured 3D surface
+    // curved_fv_cushion (cm, walls of a measured profile inward) and
+    // curved_fv_margin_y / _z (cm, the y / z entries of fv_tolerance): null =>
+    // the pr() default (cushion 1; the tgm_fv_* margins above).
+    curved_fv = false,
+    curved_fv_profile = 'flat',
+    curved_fv_cushion = null,
+    curved_fv_margin_y = null,
+    curved_fv_margin_z = null,
+    // 'poly' (two PolyFiducial stacks, AND-ed) or 'trianglemesh' (one closed
+    // triangle mesh, TriangleMeshFiducial)
+    curved_fv_form = 'poly',
     // Persist the per-pass STM track fits (C++ default false; key omitted
     // when off => byte-identical): cluster PCs stm_fit/stm_pass/stm_eval, a
     // Bee 'stm_fit' layer in mabc-pr.zip, and (when 'stm_magnify' is added
@@ -3835,6 +3851,12 @@ function(
                              tgm_fv_zmax_margin_interior=tgm_fv_zmax_margin_interior,
                              tgm_fv_x_margin=tgm_fv_x_margin,
                              tgm_fv_y_margin=tgm_fv_y_margin,
+                             curved_fv=curved_fv,
+                             curved_fv_profile=curved_fv_profile,
+                             curved_fv_cushion=curved_fv_cushion,
+                             curved_fv_margin_y=curved_fv_margin_y,
+                             curved_fv_margin_z=curved_fv_margin_z,
+                             curved_fv_form=curved_fv_form,
                              save_stm_fit=save_stm_fit,
                              pf_track_main_cluster_only=pf_track_main_cluster_only,
                              pf_track_bridged_clusters=pf_track_bridged_clusters,
