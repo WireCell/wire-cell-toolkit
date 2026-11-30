@@ -66,7 +66,7 @@ Wire-Cell Toolkit's MINIMUM required versions for dependencies:
 - Eigen 3.4.0
 - JsonCPP 1.94
 - Go Jsonnet 0.19.1 (C++ jsonnet works but is much slower)
-- SPDLOG 1.9.2 (with external and not bundled fmt)
+- SPDLOG 1.9.0 or newer (with either external or bundled fmt 8.0 or newer)
 - fftw 3.3.10 (no mpi)
 - fmt 9
 - TBB (oneAPI) 2021.1.1 (suggested)

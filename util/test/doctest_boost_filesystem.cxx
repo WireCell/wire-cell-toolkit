@@ -12,21 +12,21 @@ TEST_CASE("util boost filesystem with format")
         path base("/frame/{ident}");
         path rel("plane/{plane}");
         path tot = base / rel;
-        path resolved(fmt::format(tot.string(), fmt::arg("ident", 42), fmt::arg("plane","U")));
+        path resolved(fmt::format(fmt::runtime(tot.string()), fmt::arg("ident", 42), fmt::arg("plane","U")));
         CHECK(resolved.string() == "/frame/42/plane/U");
     }
     SUBCASE("relative") {
         path base("frame/{ident}");
         path rel("plane/{plane}");
         path tot = base / rel;
-        path resolved(fmt::format(tot.string(), fmt::arg("ident", 42), fmt::arg("plane","U")));
+        path resolved(fmt::format(fmt::runtime(tot.string()), fmt::arg("ident", 42), fmt::arg("plane","U")));
         CHECK(resolved.string() == "frame/42/plane/U");
     }
     SUBCASE("extra") {
         path base("frame/{ident}");
         path rel("/plane/{plane}");
         path tot = base / rel;
-        path resolved(fmt::format(tot.string(), fmt::arg("ident", 42), fmt::arg("plane","U")));
+        path resolved(fmt::format(fmt::runtime(tot.string()), fmt::arg("ident", 42), fmt::arg("plane","U")));
         CHECK(resolved.string() == "frame/42/plane/U");
         std::cerr << resolved << "\n";
     }
@@ -34,7 +34,7 @@ TEST_CASE("util boost filesystem with format")
         path base("frame/{ident}/");
         path rel("plane/{plane}");
         path tot = base / rel;
-        path resolved(fmt::format(tot.string(), fmt::arg("ident", 42), fmt::arg("plane","U")));
+        path resolved(fmt::format(fmt::runtime(tot.string()), fmt::arg("ident", 42), fmt::arg("plane","U")));
         CHECK(resolved.string() == "frame/42/plane/U");
         std::cerr << resolved << "\n";
     }
@@ -46,21 +46,21 @@ TEST_CASE("util boost filesystem string")
         path base("/frame/{ident}");
         std::string rel = "plane/{plane}";
         path tot = base / rel;
-        path resolved(fmt::format(tot.string(), fmt::arg("ident", 42), fmt::arg("plane","U")));
+        path resolved(fmt::format(fmt::runtime(tot.string()), fmt::arg("ident", 42), fmt::arg("plane","U")));
         CHECK(resolved.string() == "/frame/42/plane/U");
     }
     SUBCASE("relative") {
         path base("frame/{ident}");
         std::string rel = "plane/{plane}";
         path tot = base / rel;
-        path resolved(fmt::format(tot.string(), fmt::arg("ident", 42), fmt::arg("plane","U")));
+        path resolved(fmt::format(fmt::runtime(tot.string()), fmt::arg("ident", 42), fmt::arg("plane","U")));
         CHECK(resolved.string() == "frame/42/plane/U");
     }
     SUBCASE("extra") {
         path base("frame/{ident}");
         std::string rel = "/plane/{plane}";
         path tot = base / rel;
-        path resolved(fmt::format(tot.string(), fmt::arg("ident", 42), fmt::arg("plane","U")));
+        path resolved(fmt::format(fmt::runtime(tot.string()), fmt::arg("ident", 42), fmt::arg("plane","U")));
         CHECK(resolved.string() == "frame/42/plane/U");
         std::cerr << resolved << "\n";
     }
@@ -68,7 +68,7 @@ TEST_CASE("util boost filesystem string")
         path base("frame/{ident}/");
         std::string rel = "plane/{plane}";
         path tot = base / rel;
-        path resolved(fmt::format(tot.string(), fmt::arg("ident", 42), fmt::arg("plane","U")));
+        path resolved(fmt::format(fmt::runtime(tot.string()), fmt::arg("ident", 42), fmt::arg("plane","U")));
         CHECK(resolved.string() == "frame/42/plane/U");
         std::cerr << resolved << "\n";
     }
