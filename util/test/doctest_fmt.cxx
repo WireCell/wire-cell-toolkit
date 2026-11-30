@@ -43,7 +43,7 @@ TEST_CASE("fmtlib named parameters") {
 
     {
         std::string have = "/frames/{ident}/tags/{tag}/rules/{rule}/groups/{group}/{datatype}";
-        auto got = fmt::format(have,
+        auto got = fmt::format(fmt::runtime(have),
                                fmt::arg("ident", 0),
                                fmt::arg("tag",   ""),
                                fmt::arg("rule", 1),

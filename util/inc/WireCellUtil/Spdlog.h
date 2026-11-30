@@ -45,14 +45,19 @@
 
 #include "spdlog/spdlog.h"
 
-// We need FMT version but it is found in core.h in different locations
-// depending on if fmtlib is external to or bundled with spdlog.
-#if defined(SPDLOG_FMT_EXTERNAL)
-#include <fmt/core.h>
-#include <fmt/args.h>
+#if defined(SPDLOG_USE_STD_FORMAT)
+#error WCT requires spdlog to use fmtlib (bundled or external), not std::format
+#endif
 
+// spdlog.h has already included spdlog/fmt/fmt.h, which resolves to bundled or
+// external fmtlib core/format headers and so FMT_VERSION is now defined.
+#if FMT_VERSION < 80000
+#error WCT requires fmtlib 8.0 or newer (spdlog 1.9.0 or newer if using bundled fmt)
+// spdlog provides no wrapper for args.h so select it here.
+#elif defined(SPDLOG_FMT_EXTERNAL) || defined(SPDLOG_FMT_EXTERNAL_HO)
+#include <fmt/args.h>
 #else
-#error WCT requires SPDLOG to be compiled against external fmtlib
+#include <spdlog/fmt/bundled/args.h>
 #endif
 
 // Newer fmtlib no longer implicitly uses the ostream insertion operator<<.  So
@@ -61,11 +66,11 @@
 // template <> struct fmt::formatter<TYPE> : fmt::ostream_formatter {};
 //
 // while backporting that base type to old fmtlib.
-#if FMT_VERSION >= 90000
-#include <fmt/ostream.h>
-// This provides fmt::ostream_formatter.
-#else
+// spdlog's ostr.h resolves to bundled or external fmt/ostream.h.
 #include <spdlog/fmt/ostr.h>
+#if FMT_VERSION >= 90000
+// fmt/ostream.h provides fmt::ostream_formatter.
+#else
 // This id copied from fmt/ostream.h from fmtlib 10.2 with const_cast tweak.
 namespace fmt {
     template <typename Char>
