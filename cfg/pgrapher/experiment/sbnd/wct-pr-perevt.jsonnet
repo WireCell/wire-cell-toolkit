@@ -1078,17 +1078,15 @@ function(
     tgm_fv_x_margin = 2.5,
     tgm_fv_y_margin = 3,
     // ai-helper issue 50: the effective (non-box) detector boundary for the
-    // taggers, in place of the sbnd_pr_fv box (clus.jsonnet pr()).  Default ON: the
-    // intersection of the measured data and MC surfaces + 1 cm (needs wire-cell-data
-    // sbnd/sbnd-effective-boundary-d50-v1.json).
-    //   --tla-code curved_fv=false                    the box (byte-identical to before the knob)
-    //   --tla-str curved_fv_profile=d50               the measured surface of the job's own reality
-    //   --tla-str curved_fv_profile=flat              the flat walls = the box (plumbing test)
+    // taggers, in place of the sbnd_pr_fv box (clus.jsonnet pr()).  Default off
+    // => byte-identical compiled config.
+    //   --tla-code curved_fv=true                                  the flat walls = the box (plumbing test)
+    //   --tla-code curved_fv=true --tla-str curved_fv_profile=d50  the measured 3D surface
     // curved_fv_cushion (cm, walls of a measured profile inward) and
     // curved_fv_margin_y / _z (cm, the y / z entries of fv_tolerance): null =>
     // the pr() default (cushion 1; the tgm_fv_* margins above).
-    curved_fv = true,
-    curved_fv_profile = 'd50_intersect',
+    curved_fv = false,
+    curved_fv_profile = 'flat',
     curved_fv_cushion = null,
     curved_fv_margin_y = null,
     curved_fv_margin_z = null,

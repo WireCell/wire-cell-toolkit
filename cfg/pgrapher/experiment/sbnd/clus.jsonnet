@@ -18,10 +18,10 @@ local f = import 'pgrapher/common/funcs.jsonnet';
 local clus = import 'pgrapher/common/clus.jsonnet';
 local dead_regions = import 'pgrapher/experiment/sbnd/dead_regions.jsonnet';
 // ai-helper issue 50: the effective (non-box) detector boundary for the taggers.
-// Both are used only when pr()'s curved_fv knob is on (the default); with it off they
-// are inert.  The measured surfaces are configuration data in wire-cell-data
+// Both are used only when pr()'s curved_fv knob is on; the files are otherwise inert.
+// The measured surfaces are configuration data in wire-cell-data
 // (sbnd/sbnd-effective-boundary-d50-v1.json); jsonnet reads that file only when a
-// measured profile is selected (the default profile, d50_intersect, is one).
+// measured profile is selected.
 local curved_fiducial = import 'pgrapher/experiment/sbnd/curved_fiducial.jsonnet';
 // 'wires': flat walls at the sbnd-wires-geometry-v0206 bounding box (the sbnd_pr_fv box is this
 // box moved 1 cm inward).  With curved_fv_cushion = c it is the box c cm inside the wires, so
@@ -1247,12 +1247,8 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0, rse_from_ident=false, r
               // TGM, FC, the STM containment gate, and the neutrino / cosmic /
               // nue taggers (the *_consistent_fv knobs).  The FiducialUtils volume
               // (fiducial=dv) and the FV_* metadata do not change.
-              // Default ON, with the intersection of the measured data and MC
-              // surfaces ('d50_intersect') moved 1 cm inward, as PolyFiducial.
-              // curved_fv=false gives the box: the compiled configuration is then
-              // byte-identical to the one before this knob existed.
-              //   curved_fv_profile  default 'd50_intersect'.
-              //       'flat' = the walls of the box (same points as
+              // Default false: the compiled configuration is byte-identical.
+              //   curved_fv_profile  'flat' = the walls of the box (same points as
               //       the box except exactly on a high wall; proves the plumbing),
               //       or a key of curved_fiducial_profiles.jsonnet: 'd50' (the measured 3D
               //       surface of the job's reality: data surface for data, MC surface for MC),
@@ -1270,7 +1266,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0, rse_from_ident=false, r
               //   curved_fv_form  'poly' (the AND of the two PolyFiducial stacks,
               //       walls in 10 cm steps along the slab axis) or 'trianglemesh'
               //       (one closed triangle mesh, TriangleMeshFiducial: no steps).
-              curved_fv=true, curved_fv_profile='d50_intersect', curved_fv_cushion=null,
+              curved_fv=false, curved_fv_profile='flat', curved_fv_cushion=null,
               curved_fv_margin_y=null, curved_fv_margin_z=null, curved_fv_form='poly',
               save_stm_fit=false, unmerge_bundle_mode='real',
               // doc pr/34 §10 particle-flow (Bee mc tree) port-fidelity knobs.

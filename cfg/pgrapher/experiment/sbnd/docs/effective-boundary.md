@@ -16,12 +16,7 @@ Changed on 2026-11-29 for the pull request (branch `sbnd-effective-boundary-fv`,
 - The measured tables are in wire-cell-data (`sbnd/sbnd-effective-boundary-d50-v1.json`), not in
   `cfg/`.
 
-Changed on 2026-11-30: `curved_fv` is ON by default, with `curved_fv_profile='d50_intersect'` (the
-intersection of the data and the MC surface), the 1 cm cushion and the `'poly'` form.
-`curved_fv=false` gives the box, with a compiled configuration byte-identical to master.
-
-The studies below used `d50` (the surface of the job's own sample), not `d50_intersect`. They name
-the form they used: G3 "first look", G2 / G3 on the plan's samples, and the
+The studies below name the form they used: G3 "first look", G2 / G3 on the plan's samples, and the
 TGM performance used `'poly'`; the cushion study used `'trianglemesh'`.
 
 ## What it is
@@ -30,8 +25,7 @@ The cosmic taggers test a box, `BoxFiducial:sbnd_pr_fv`. The MicroBooNE cosmic r
 (arXiv 2101.05076, sec. V.A) tests the **effective boundary** instead: the surface where
 reconstructed charge stops. This change adds that option for SBND.
 
-- **On by default** (`d50_intersect`, 1 cm cushion, `'poly'`). With `curved_fv=false`, every
-  compiled configuration is byte-identical to master.
+- **Default off.** With the knob off, every compiled configuration is byte-identical.
 - **The surface is 3D.** The y walls depend on (x, z), the z walls on (x, y), the anode walls on
   (y, z), on a 10 cm grid.
 - **Two forms of the volume** (`curved_fv_form`):
@@ -51,30 +45,25 @@ reconstructed charge stops. This change adds that option for SBND.
 - **The surface is measured, with no space-charge correction**, in the frame the taggers test.
   There is one surface for data (`x_t0cor, y_cor, z_cor`) and one for MC (`x_t0cor, y, z`).
 
-## How to use it
+## How to turn it on
 
 ```
-# the default: the intersection of the data and the MC surface + 1 cm, as PolyFiducial
-# (wire-cell-data with sbnd/sbnd-effective-boundary-d50-v1.json in WIRECELL_PATH)
-wire-cell ... -c pgrapher/experiment/sbnd/wct-pr.jsonnet
-
-# the box, as before this option (byte-identical configuration)
-wire-cell ... -c pgrapher/experiment/sbnd/wct-pr.jsonnet --tla-code curved_fv=false
-
-# the measured surface of the job's own sample (data surface for data, MC surface for MC)
-wire-cell ... -c pgrapher/experiment/sbnd/wct-pr.jsonnet --tla-str curved_fv_profile=d50
-
 # the flat walls = the box (a plumbing test: same results as the box)
-wire-cell ... -c pgrapher/experiment/sbnd/wct-pr.jsonnet --tla-str curved_fv_profile=flat
+wire-cell ... -c pgrapher/experiment/sbnd/wct-pr.jsonnet --tla-code curved_fv=true
 
-# the default surface as one closed triangle mesh
-wire-cell ... -c pgrapher/experiment/sbnd/wct-pr.jsonnet --tla-str curved_fv_form=trianglemesh
+# the measured surface (wire-cell-data with sbnd/sbnd-effective-boundary-d50-v1.json in WIRECELL_PATH)
+wire-cell ... -c pgrapher/experiment/sbnd/wct-pr.jsonnet \
+    --tla-code curved_fv=true --tla-str curved_fv_profile=d50
+
+# the same surface as one closed triangle mesh
+wire-cell ... -c pgrapher/experiment/sbnd/wct-pr.jsonnet \
+    --tla-code curved_fv=true --tla-str curved_fv_profile=d50 --tla-str curved_fv_form=trianglemesh
 ```
 
 | knob (`clus.jsonnet` `pr()`) | default | meaning |
 |---|---|---|
-| `curved_fv` | `true` | `true`: the taggers get the effective volume in place of the box. `false`: the box |
-| `curved_fv_profile` | `'d50_intersect'` | `'flat'`: the walls of the box. `'d50'`: the measured surface of the job's reality (data surface for data, MC surface for MC). `'d50_data'`, `'d50_mc'`, `'d50_intersect'`: the data surface, the MC surface, or their intersection, in every job. `'wires'`: the wire bounding box (with the cushion: a box that many cm inside the wires) |
+| `curved_fv` | `false` | `true`: the taggers get the effective volume in place of the box |
+| `curved_fv_profile` | `'flat'` | `'flat'`: the walls of the box. `'d50'`: the measured surface of the job's reality (data surface for data, MC surface for MC). `'d50_data'`, `'d50_mc'`, `'d50_intersect'`: the data surface, the MC surface, or their intersection, in every job. `'wires'`: the wire bounding box (with the cushion: a box that many cm inside the wires) |
 | `curved_fv_cushion` | `null` (= 1 cm) | moves every wall of a measured profile inward |
 | `curved_fv_margin_y`, `curved_fv_margin_z` | `null` | the y / z entries of `fv_tolerance` while the knob is on. `null`: the `tgm_fv_*` margins, no change |
 | `curved_fv_form` | `'poly'` | `'poly'`: the two `PolyFiducial` stacks, AND-ed. `'trianglemesh'`: one closed triangle mesh (`TriangleMeshFiducial`) |
@@ -334,7 +323,6 @@ The gate names are those of the plan (sec. 5.2).
 | held-out MC surface | The surface made from the held-out MC files agrees with `d50.sim`: mean difference -0.02 to +0.01 cm per face, rms 0.23 to 0.38 cm, 98.1 to 99.6 % of the 10 cm cells within 1 cm |
 | old plot | The all-y X-Z line at z = 0, moved to the raw frame, agrees with the r7 line of `density_lowz.png`: mean -0.12 cm, rms 0.62 cm |
 | this branch (2026-11-29) | G1 against master `f604f815`: 14 configurations identical, with no wire-cell-data in the path. Knob on: 24 compiled configurations (data and sim x `flat`, `wires`, `d50`, `d50_data`, `d50_mc`, `d50_intersect` x both forms) are equal to those of the earlier branch, apart from the component name. C++ on 202,000 points: `TriangleMeshFiducial` = the earlier `WallMeshFiducial` for all 9 measured entries (0 differences); `flat` = the box in both forms. The config test also checks that `'poly'` is the default and that `d50` = `d50_data.data` / `d50_mc.sim` |
-| on by default (2026-11-30) | 14 configurations: with `curved_fv=false` identical to master; with no knob given identical to the previous commit with `curved_fv=true curved_fv_profile=d50_intersect` (a `CompositeFiducial` of two `PolyFiducial`). With no wire-cell-data in the path the default stops at compile time; `curved_fv=false` compiles. The G1 row above is from before this change (then the knob was off by default) |
 
 ### G4: boundary quality on held-out data
 
@@ -624,14 +612,10 @@ end inside the box test line and outside the surface test line; the five shown a
   the 0.38.0 install, not through `wcb`. The grid jobs of the studies loaded the component from a
   separate plugin library (`libWireCellAuxMesh.so`, `wire-cell -p WireCellAuxMesh`); in a toolkit
   build it is part of `libWireCellAux` and no `-p` is needed.
-- **The data file must be deployed.** The default (a measured profile) needs wire-cell-data with
-  `sbnd/sbnd-effective-boundary-d50-v1.json` in `WIRECELL_PATH`, in every SBND job. Without it the
-  configuration stops at compile time ("couldn't open import"). The SBND set-up also reads wire-cell
-  data from the `sbnd_data` product (`WireCell/`); a LArSoft job needs the file in one of these
-  places, or `curved_fv=false`.
-- **The default surface has fewer tagger studies.** The tagger studies in this document used `d50`;
-  `d50_intersect` is inside both surfaces at every knot (at most 1 cm further inside than the exact
-  intersection between knots).
+- **The data file must be deployed.** A measured profile needs wire-cell-data with
+  `sbnd/sbnd-effective-boundary-d50-v1.json` in `WIRECELL_PATH`. The SBND set-up also reads
+  wire-cell data from the `sbnd_data` product (`WireCell/`); a LArSoft job that uses a measured
+  profile needs the file in one of these places.
 
 ## Differences from the plan
 

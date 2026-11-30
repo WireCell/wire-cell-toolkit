@@ -59,8 +59,8 @@
 // (clus/test/doctest_fiducial_tolerance_polygon.cxx).
 //
 // NOTHING IMPORTS THIS FILE except clus.jsonnet pr(), and pr() uses the result
-// only when its curved_fv knob is on (the default).  With the knob off the
-// compiled configurations are byte-identical to those before the knob.
+// only when its curved_fv knob is on.  With the knob off the compiled
+// configurations are byte-identical.
 
 local wc = import 'wirecell.jsonnet';
 
