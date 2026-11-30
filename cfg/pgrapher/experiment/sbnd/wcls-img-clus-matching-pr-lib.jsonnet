@@ -56,8 +56,10 @@ function(flash_source='reco1', hit_time='rise', ff={}, xtpc_sc1_light_gate=null,
          // lightgbm) in the art job; 'original' = the pre-DV2-MAX production chain
          vertex_method='dv2_split_move', dv2_bundle='dv2max/sbnd/aurora_space/bundle.json',
          // ai-helper issue 50: the effective (non-box) detector boundary for the taggers
-         // (clus.jsonnet pr()).  Default off => byte-identical; null => the pr() default.
-         curved_fv=false, curved_fv_profile='flat', curved_fv_cushion=null,
+         // (clus.jsonnet pr()).  Default on (d50_intersect + 1 cm: needs wire-cell-data
+         // sbnd/sbnd-effective-boundary-d50-v1.json in WIRECELL_PATH); off => byte-identical
+         // to before the knob; null => the pr() default.
+         curved_fv=true, curved_fv_profile='d50_intersect', curved_fv_cushion=null,
          curved_fv_margin_y=null, curved_fv_margin_z=null, curved_fv_form='poly')
 assert stage == '1step' || stage == 'ql' : "stage must be '1step' or 'ql'";
 local g = import "pgraph.jsonnet";

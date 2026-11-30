@@ -4,8 +4,9 @@
 // The tables are configuration data in wire-cell-data:
 //   sbnd/sbnd-effective-boundary-d50-v1.json   (sbnd-effective-boundary-d50-v1.md: sample, method)
 // so the wire-cell-data directory must be in WIRECELL_PATH, as it is for the wire and field
-// files.  Jsonnet reads the file only when one of these profiles is used (clus.jsonnet pr() with
-// curved_fv on); with the knob off it is never opened.
+// files.  Jsonnet reads the file only when one of these profiles is used: by default every SBND
+// job does (clus.jsonnet pr(): curved_fv on, profile d50_intersect).  With curved_fv=false, or
+// with the profiles 'flat' / 'wires', it is never opened.
 //
 // Layout: { <profile name>: { <reality>: <profile> } }.  clus.jsonnet pr() takes the entry of
 // its curved_fv_profile knob and of the job's reality.  Each profile is in the frame the taggers
