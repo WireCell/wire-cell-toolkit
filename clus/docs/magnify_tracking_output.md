@@ -57,13 +57,39 @@ segment. Branches:
 | Branch | Type | Description |
 |---|---|---|
 | `x`, `y`, `z` | `Double_t` | 3D position of the fitted point (cm) |
-| `q` | `Double_t` | Charge at this point (`dQ`, electrons) |
-| `nq` | `Double_t` | Number of hits ("`dx`" in the conversion code, hit count) |
+| `q` | `Double_t` | `dQ * dQdx_scale + dQdx_offset` for this point (SBND: `0.1` and `-1000`), **not** the charge in electrons. See "Units of `q` and `nq`" below |
+| `nq` | `Double_t` | `dx` of this point in cm (`fit.dx / units::cm`), not a hit count |
 | `ndf` | `Double_t` | Cluster ID (used to group points per track) |
 | `pu`, `pv`, `pw`, `pt` | `Double_t` | Projected charges on U, V, W planes and time plane |
 | `reduced_chi2` | `Double_t` | Track fit quality (chi² / ndf) |
 | `flag_vertex` | `Int_t` | 1 if this point is at the primary vertex |
 | `sub_cluster_id` | `Int_t` | Sub-cluster index within the cluster |
+
+### Units of `q` and `nq`
+
+`SbndPrMagnifyTrackingVisitor` writes, for each fitted point,
+
+```
+q  = fit.dQ * dQdx_scale + dQdx_offset     // dQ in electrons
+nq = fit.dx / units::cm                     // cm
+```
+
+with `dQdx_scale = 0.1` and `dQdx_offset = -1000` (the normalization used for the
+network input; the same values are written to `Trun`, for data and MC alike).
+So `q/nq` is **not** dQ/dx.  To recover electrons per cm:
+
+```
+dQ/dx [e/cm] = (q - dQdx_offset) / (dQdx_scale * nq)  =  10 * q/nq + 1e4/nq   (SBND constants)
+```
+
+For a 0.6 cm point at 52.5 ke/cm (about a MIP), `q/nq` is about 3583.  The offset
+does not cancel in a ratio: a 12% difference in dQ/dx near the MIP appears as about
+17% in `q/nq`, so data/MC comparisons of `q/nq` overstate the difference, and
+fractional widths are inflated by about the same factor.
+
+`clus/inc/WireCellClus/DqdxCalibration.h` has header-only helpers for the
+inversion, the electron-lifetime factor `exp(t_drift/tau)` and the area-constant
+conversion; `clus/test/doctest_dqdx_calibration.cxx` checks them.
 
 Other trees cloned from the input:
 - `T_bad_ch`: dead channel list (copied as-is to the output)
