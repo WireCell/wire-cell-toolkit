@@ -54,7 +54,11 @@ function(flash_source='reco1', hit_time='rise', ff={}, xtpc_sc1_light_gate=null,
          // neutrino vertexing method (clus.jsonnet pr()), default 'dv2_split_move';
          // the dv2_* methods need the DV2-MAX Python env (pyutil/python, torch,
          // lightgbm) in the art job; 'original' = the pre-DV2-MAX production chain
-         vertex_method='dv2_split_move', dv2_bundle='dv2max/sbnd/aurora_space/bundle.json')
+         vertex_method='dv2_split_move', dv2_bundle='dv2max/sbnd/aurora_space/bundle.json',
+         // ai-helper issue 50: the effective (non-box) detector boundary for the taggers
+         // (clus.jsonnet pr()).  Default off => byte-identical; null => the pr() default.
+         curved_fv=false, curved_fv_profile='flat', curved_fv_cushion=null,
+         curved_fv_margin_y=null, curved_fv_margin_z=null, curved_fv_form='poly')
 assert stage == '1step' || stage == 'ql' : "stage must be '1step' or 'ql'";
 local g = import "pgraph.jsonnet";
 local wc = import "wirecell.jsonnet";
@@ -404,7 +408,10 @@ local enable_tracking_root =
 // sets to clustering-pr / mc-pr; see clus.jsonnet.  The pipeline (15 stages,
 // ordering load-bearing) is documented in sbnd-pr-stage.jsonnet.
 local pr_node = pr_stage.node(clus_maker, tools.anodes, bee_shared, enable_tracking_root,
-                              vertex_method=vertex_method, dv2_bundle=dv2_bundle);
+                              vertex_method=vertex_method, dv2_bundle=dv2_bundle,
+                              curved_fv=curved_fv, curved_fv_profile=curved_fv_profile, curved_fv_cushion=curved_fv_cushion,
+                              curved_fv_margin_y=curved_fv_margin_y, curved_fv_margin_z=curved_fv_margin_z,
+                              curved_fv_form=curved_fv_form);
         // doc sbnd_xin/120 sec 4.5: `iso_endpoint=true` used to be passed here, to
         // match the 2-step job (apc doc pr/24 sec 16).  It is NOT a pr() parameter
         // -- it is a tcn_knobs bag key -- so this call could never have compiled.

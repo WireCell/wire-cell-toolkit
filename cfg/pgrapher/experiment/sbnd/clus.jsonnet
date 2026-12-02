@@ -17,6 +17,22 @@ local g = import 'pgraph.jsonnet';
 local f = import 'pgrapher/common/funcs.jsonnet';
 local clus = import 'pgrapher/common/clus.jsonnet';
 local dead_regions = import 'pgrapher/experiment/sbnd/dead_regions.jsonnet';
+// ai-helper issue 50: the effective (non-box) detector boundary for the taggers.
+// Both are used only when pr()'s curved_fv knob is on; the files are otherwise inert.
+// The measured surfaces are configuration data in wire-cell-data
+// (sbnd/sbnd-effective-boundary-d50-v1.json); jsonnet reads that file only when a
+// measured profile is selected.
+local curved_fiducial = import 'pgrapher/experiment/sbnd/curved_fiducial.jsonnet';
+// 'wires': flat walls at the sbnd-wires-geometry-v0206 bounding box (the sbnd_pr_fv box is this
+// box moved 1 cm inward).  With curved_fv_cushion = c it is the box c cm inside the wires, so
+// 'wires' + 1 cm = sbnd_pr_fv: a box with any inset, for comparisons with a measured profile.
+local wires_box = {
+  local f2(v) = [[v, v], [v, v]],
+  x: [-202.05, 202.05], y: [-200.312, 200.312], z: [-0.15, 501.15],
+  xm: f2(-202.05), xp: f2(202.05), ym: f2(-200.312), yp: f2(200.312), zm: f2(-0.15), zp: f2(501.15),
+};
+local curved_fv_profiles = (import 'pgrapher/experiment/sbnd/curved_fiducial_profiles.jsonnet')
+                           + { wires: { data: wires_box, sim: wires_box } };
 
 local time_offset = -205 * wc.us;  // = -tick0_time (cfg/.../sbnd/params.jsonnet sim.tick0_time)
 local drift_speed = 1.563 * wc.mm / wc.us;
@@ -1221,6 +1237,37 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0, rse_from_ident=false, r
               tgm_main_pair=true, tgm_main_pair_mode='real',
               tgm_fv_zmax_margin=5, tgm_fv_zmax_margin_interior=3,
               tgm_fv_x_margin=2.5, tgm_fv_y_margin=3,
+              // curved_fv (ai-helper issue 50): give the taggers the EFFECTIVE
+              // detector boundary in place of the sbnd_pr_fv box, as the MicroBooNE
+              // cosmic rejection does (arXiv 2101.05076 sec. V.A).  The volume is
+              // the AND of two PolyFiducial stacks of the measured walls
+              // (curved_fiducial.jsonnet form 'poly', the default), or one closed
+              // triangle mesh of them (TriangleMeshFiducial, form 'trianglemesh').
+              // It changes the fiducial of every consumer of sbnd_pr_fv at once:
+              // TGM, FC, the STM containment gate, and the neutrino / cosmic /
+              // nue taggers (the *_consistent_fv knobs).  The FiducialUtils volume
+              // (fiducial=dv) and the FV_* metadata do not change.
+              // Default false: the compiled configuration is byte-identical.
+              //   curved_fv_profile  'flat' = the walls of the box (same points as
+              //       the box except exactly on a high wall; proves the plumbing),
+              //       or a key of curved_fiducial_profiles.jsonnet: 'd50' (the measured 3D
+              //       surface of the job's reality: data surface for data, MC surface for MC),
+              //       'd50_data' (the data surface in every job), 'd50_mc' (the MC surface in
+              //       every job), 'd50_intersect' (the intersection of the two), or 'wires' (the wire bounding box:
+              //       with curved_fv_cushion = c, the box c cm inside the wires;
+              //       'wires' + 1 cm = the sbnd_pr_fv box).  A measured profile has one entry
+              //       per reality; pr() takes the entry of this job's reality.
+              //   curved_fv_cushion  cm, moves every wall of a MEASURED profile
+              //       inward.  null => 1, the inset the box has from the wire
+              //       bounding box.  Not applied to 'flat'.
+              //   curved_fv_margin_y / _z  cm, the y and z entries of fv_tolerance
+              //       while curved_fv is on.  null => the tgm_fv_* margins (y:
+              //       tgm_fv_y_margin; z: tgm_fv_zmax_margin downstream, 3 upstream).
+              //   curved_fv_form  'poly' (the AND of the two PolyFiducial stacks,
+              //       walls in 10 cm steps along the slab axis) or 'trianglemesh'
+              //       (one closed triangle mesh, TriangleMeshFiducial: no steps).
+              curved_fv=false, curved_fv_profile='flat', curved_fv_cushion=null,
+              curved_fv_margin_y=null, curved_fv_margin_z=null, curved_fv_form='poly',
               save_stm_fit=false, unmerge_bundle_mode='real',
               // doc pr/34 §10 particle-flow (Bee mc tree) port-fidelity knobs.
               // C++ defaults false; keys omitted when off => byte-identical
@@ -2497,7 +2544,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0, rse_from_ident=false, r
         // is the union of per-face sensitive volumes, which excludes the CPA slab
         // (|x| < 0.45 cm).  Margins go in via the tagger's fv_tolerance instead
         // of the box, mirroring the metadata *_margin values.
-        local sbnd_pr_fv = {
+        local sbnd_pr_fv_box = {
             type: 'BoxFiducial',
             name: 'sbnd_pr_fv',
             data: {
@@ -2507,6 +2554,28 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0, rse_from_ident=false, r
                 },
             },
         },
+        // ai-helper issue 50: with curved_fv on, sbnd_pr_fv resolves to the effective
+        // volume (the composite of the two polygon stacks, or the closed mesh) instead
+        // of the box, and sbnd_pr_fv_uses carries its configs.  Off => the two locals are the old literals, and nothing
+        // below evaluates curved_fv_cfg, so the compiled config is byte-identical.
+        // A measured profile is one surface per reality (the data frame has the
+        // per-TPC pos_offset, and MC space charge is not the data's).
+        local curved_fv_measured = curved_fv_profile != 'flat',
+        local curved_fv_cush = if !curved_fv_measured then 0.0
+                               else if curved_fv_cushion != null then curved_fv_cushion else 1.0,
+        local curved_fv_cfg = curved_fiducial(
+            name_prefix='sbndcurved', form=curved_fv_form,
+            cushion_x=curved_fv_cush, cushion_y=curved_fv_cush, cushion_z=curved_fv_cush,
+            profile=(if !curved_fv_measured then null
+                     else if !std.objectHas(curved_fv_profiles, curved_fv_profile)
+                     then error "curved_fv_profile '%s' is not in curved_fiducial_profiles.jsonnet (have: flat, %s)"
+                                % [curved_fv_profile, std.join(', ', std.objectFields(curved_fv_profiles))]
+                     else if !std.objectHas(curved_fv_profiles[curved_fv_profile], reality)
+                     then error "curved_fv_profile '%s' has no surface for reality '%s' (have: %s); use curved_fv_profile='flat'"
+                                % [curved_fv_profile, reality, std.join(', ', std.objectFields(curved_fv_profiles[curved_fv_profile]))]
+                     else curved_fv_profiles[curved_fv_profile][reality])),
+        local sbnd_pr_fv = if curved_fv then curved_fv_cfg.fv else sbnd_pr_fv_box,
+        local sbnd_pr_fv_uses = if curved_fv then curved_fv_cfg.configs else [sbnd_pr_fv_box],
         // Margin vector convention (inside_fv / Clustering_Util fc_check): index 4
         // is applied as contained(z - tv[4]), so with a NEGATIVE entry it insets
         // the DOWNSTREAM (z ~ 500 cm) face; index 5 insets the upstream face.
@@ -2518,7 +2587,12 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0, rse_from_ident=false, r
         // legacy values) parametrize the drift-x and vertical-y insets, both faces
         // symmetric.  Shared by tagger_check_tgm AND tagger_check_fc, same as the
         // downstream-z knob, so "contained" keeps one meaning across both verdicts.
-        local sbnd_pr_fv_margins = [-tgm_fv_x_margin * wc.cm, -tgm_fv_x_margin * wc.cm, -tgm_fv_y_margin * wc.cm, -tgm_fv_y_margin * wc.cm, -tgm_fv_zmax_margin * wc.cm, -3 * wc.cm],
+        // ai-helper issue 50: with curved_fv on, curved_fv_margin_y / _z (when not
+        // null) replace the y and z entries.  Off, or null => the same numbers as before.
+        local mgn_y = if curved_fv && curved_fv_margin_y != null then curved_fv_margin_y else tgm_fv_y_margin,
+        local mgn_zmax = if curved_fv && curved_fv_margin_z != null then curved_fv_margin_z else tgm_fv_zmax_margin,
+        local mgn_zmin = if curved_fv && curved_fv_margin_z != null then curved_fv_margin_z else 3,
+        local sbnd_pr_fv_margins = [-tgm_fv_x_margin * wc.cm, -tgm_fv_x_margin * wc.cm, -mgn_y * wc.cm, -mgn_y * wc.cm, -mgn_zmax * wc.cm, -mgn_zmin * wc.cm],
         // tgm_fv_zmax_margin_interior (cm; default 0 = OFF, key omitted =>
         // byte-identical): when > 0, check_tgm's CASE-A interior-support tests
         // (chord midpoints + waypoint re-check) use THIS downstream-z inset
@@ -2530,7 +2604,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0, rse_from_ident=false, r
         // and the ENDPOINT exit tests keep sbnd_pr_fv_margins unchanged.
         // x/y track the endpoint vector above: the doc-35 endpoint-only widening
         // applies to the downstream-z inset only.
-        local sbnd_pr_fv_margins_interior = [-tgm_fv_x_margin * wc.cm, -tgm_fv_x_margin * wc.cm, -tgm_fv_y_margin * wc.cm, -tgm_fv_y_margin * wc.cm, -tgm_fv_zmax_margin_interior * wc.cm, -3 * wc.cm],
+        local sbnd_pr_fv_margins_interior = [-tgm_fv_x_margin * wc.cm, -tgm_fv_x_margin * wc.cm, -mgn_y * wc.cm, -mgn_y * wc.cm, -tgm_fv_zmax_margin_interior * wc.cm, -mgn_zmin * wc.cm],
         // Retiler for the steiner stage: same 'stepped' samplers that built the 3d
         // PC (PointTreeBuilding), one per (APA, face 0) -- unless
         // retile_sampler_strategy selects 'charge_stepped' (doc sbnd_xin/pr/149),
@@ -3194,7 +3268,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0, rse_from_ident=false, r
                                // there; load-bearing only for a reduced pipeline.
                                || ((neutrino_consistent_fv || cosmic_consistent_fv || nue_sp_consistent_fv)
                                    && std.member(pipeline_names, 'tagger_check_neutrino'))
-                               then [sbnd_pr_fv] else []),
+                               then sbnd_pr_fv_uses else []),
         local bee_zip_path = evt_out_prefix + 'mabc-pr.zip',
         local mabc = g.pnode({
             type: 'MultiAlgBlobClustering',

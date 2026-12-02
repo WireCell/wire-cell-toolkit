@@ -59,7 +59,19 @@ function(input='qlpctree.tar.gz',
          // 'dv2_snap', 'dv2_split', or 'original' (the pre-DV2-MAX production chain),
          // e.g. --tla-str vertex_method=original.  dv2_bundle: the DV2-MAX model.
          vertex_method='dv2_split_move',
-         dv2_bundle='dv2max/sbnd/aurora_space/bundle.json')
+         dv2_bundle='dv2max/sbnd/aurora_space/bundle.json',
+         // ai-helper issue 50: the effective (non-box) detector boundary for the
+         // taggers (clus.jsonnet pr()).  Default off => byte-identical.
+         //   --tla-code curved_fv=true                                  the flat walls = the box (plumbing test)
+         //   --tla-code curved_fv=true --tla-str curved_fv_profile=d50  the measured 3D surface
+         // curved_fv_cushion / curved_fv_margin_y / curved_fv_margin_z: cm; null => the pr() default.
+         // curved_fv_form: 'poly' (two PolyFiducial stacks, the default) or 'trianglemesh'
+         //   (one closed triangle mesh, TriangleMeshFiducial), e.g. --tla-str curved_fv_form=trianglemesh
+         curved_fv=false,
+         curved_fv_profile='flat',
+         curved_fv_cushion=null,
+         curved_fv_margin_y=null,
+         curved_fv_margin_z=null, curved_fv_form='poly')
 
 local g = import 'pgraph.jsonnet';
 local wc = import 'wirecell.jsonnet';
@@ -94,7 +106,10 @@ local bee = {
 local pr_node = pr_stage.node(clus_maker, tools.anodes, bee, enable_tracking_root, tagger_bee=true,
                               dl_vtx_dump=dl_vtx_dump, dl_vtx_dump_space=dl_vtx_dump_space, pr_knobs=pr_knobs, flat_tree=flat_tree,
                               truth_match=truth_match, blob_truth=blob_truth,
-                              vertex_method=vertex_method, dv2_bundle=dv2_bundle);
+                              vertex_method=vertex_method, dv2_bundle=dv2_bundle,
+                              curved_fv=curved_fv, curved_fv_profile=curved_fv_profile, curved_fv_cushion=curved_fv_cushion,
+                              curved_fv_margin_y=curved_fv_margin_y, curved_fv_margin_z=curved_fv_margin_z,
+                              curved_fv_form=curved_fv_form);
 
 local sink = g.pnode({
     type: 'TensorFileSink',
