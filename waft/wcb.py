@@ -75,6 +75,7 @@ def options(opt):
     opt.load('cuda')
     #opt.load("nvtx")
     opt.load('kokkos')
+    opt.load('edepsim')
     #opt.load('protobuf')
 
     generic.do_options(opt, *package_descriptions)
@@ -123,6 +124,10 @@ def configure(cfg):
 
     if with_p('root'):
         cfg.load('rootsys')
+
+    # edep-sim is optional but, unlike the above, auto-discovered: it is
+    # skipped only with --with-edepsim=no.
+    cfg.load('edepsim')
 
     #if with_p('nvtx'):
     #    cfg.load('nvtx')
@@ -182,6 +187,7 @@ def configure(cfg):
             ("tbb","HAVE_TBB LIB_FFTWTHREADS"),
             ("patrec", "HAVE_GLPK"),
             ("cuda","HAVE_CUDA"),
+            ("edep", "HAVE_EDEPSIM"),
             ("hio", "INCLUDES_HDF5"),
             ("pytorch", "LIB_LIBTORCH"),
             ("pyutil", "INCLUDES_PYTHON"),

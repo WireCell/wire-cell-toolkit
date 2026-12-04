@@ -87,6 +87,8 @@ function(_wct_refind tok out_cmd out_needpc out_required)
     set(_c "find_package(CUDAToolkit QUIET)")
   elseif(tok STREQUAL "KOKKOS")
     set(_c "find_package(Kokkos QUIET)")
+  elseif(tok STREQUAL "EDEPSIM")
+    set(_c "find_package(EDepSim ${WCT_EDEPSIM_MIN_VERSION} QUIET)" "find_package(Geant4 QUIET)")
   endif()
   # DYNAMO/JSONNET/FFTWTHREADS/GLPK/TRITON/BACKTRACE: no re-find; their wrapper
   # bakes the discovered absolute path(s)/CMAKE_DL_LIBS captured below.
