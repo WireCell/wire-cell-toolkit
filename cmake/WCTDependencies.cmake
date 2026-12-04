@@ -44,8 +44,9 @@ set(WCT_DEP_OPTIONAL
 # Opt-in dependencies: like waf's with_p() gating (waft/wcb.py), these are only
 # probed when their WITH_<TOKEN> is set; an empty value means "do not use",
 # never auto-detect.  (ROOT, libtorch and CUDA pull in heavy toolchains and are
-# enabled deliberately, e.g. configit.sh passes --with-root.)
-set(WCT_DEP_OPTIN ROOTSYS LIBTORCH CUDA KOKKOS EDEPSIM)
+# enabled deliberately, e.g. configit.sh passes --with-root.)  EDEPSIM is not
+# opt-in: it is auto-discovered like the other optional tokens.
+set(WCT_DEP_OPTIN ROOTSYS LIBTORCH CUDA KOKKOS)
 
 # Declare the per-dependency options.  These mirror waf's family of
 # --with-NAME[/-include/-lib/-libs] options:
@@ -454,16 +455,29 @@ else()
 endif()
 
 # --- edep-sim (Geant4 energy-deposition simulation) ---
-# Opt-in; only the 'edep' package uses it.  It provides the EDepSim:: targets
-# (edepsim_service = the thread-affine tracking service, plus edepsim + io) and
-# needs Geant4 for the plugin's direct G4 primary-generator code.
+# Optional and auto-discovered; only the 'edep' package uses it.  It provides
+# the EDepSim:: targets (edepsim_service = the thread-affine tracking service,
+# plus edepsim + io) and needs Geant4 for the plugin's direct G4
+# primary-generator code.  The tracking service first appears in edep-sim
+# 4.5.0, so older releases are treated as not found.
+#   WITH_EDEPSIM=''          use edep-sim if a new enough one is found
+#   WITH_EDEPSIM=no          never use it (the 'edep' package is not built)
+#   WITH_EDEPSIM=yes|<path>  require it; configuration fails if not found
+set(WCT_EDEPSIM_MIN_VERSION 4.5.0)
 _wct_intent(EDEPSIM)
 if(_wct_mode STREQUAL "SKIP")
   _wct_missing(EDEPSIM)
 else()
-  find_package(EDepSim QUIET)
-  find_package(Geant4 QUIET)
+  find_package(EDepSim ${WCT_EDEPSIM_MIN_VERSION} QUIET)
+  if(NOT EDepSim_FOUND AND EDepSim_CONSIDERED_VERSIONS)
+    message(STATUS "edep-sim ${EDepSim_CONSIDERED_VERSIONS} found but "
+      "WCT needs >= ${WCT_EDEPSIM_MIN_VERSION}")
+  endif()
+  if(EDepSim_FOUND)
+    find_package(Geant4 QUIET)
+  endif()
   if(EDepSim_FOUND AND Geant4_FOUND)
+    message(STATUS "edep-sim ${EDepSim_VERSION} found: ${EDepSim_DIR}")
     _wct_provide(EDEPSIM
       LINK "EDepSim::edepsim_service;EDepSim::edepsim;EDepSim::edepsim_io;${Geant4_LIBRARIES}"
       INCLUDE "${Geant4_INCLUDE_DIRS}")

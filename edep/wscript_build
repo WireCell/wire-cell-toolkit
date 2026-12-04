@@ -1,0 +1,3 @@
+# -*- python -*-
+# Built only when edep-sim >= 4.5.0 is found (see waft/edepsim.py).
+bld.smplpkg('WireCellEdep', use='WireCellAux EDEPSIM')
