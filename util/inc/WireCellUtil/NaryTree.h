@@ -118,9 +118,33 @@ namespace WireCell::NaryTree {
         Node(const Node&) = delete;
         Node& operator=(const Node&) = delete;
 
-        /// Move okay.
-        Node(Node&&) = default;
-        Node& operator=(Node&&) = default;
+        /// Move okay.  Children are re-parented to the moved-to node (a
+        /// defaulted move would leave them pointing at the moved-from node,
+        /// breaking traversal).  The moved-to node keeps the moved-from
+        /// node's parent pointer.
+        Node(Node&& other)
+            : value(std::move(other.value))
+            , parent(other.parent)
+            , nursery_(std::move(other.nursery_))
+        {
+            other.parent = nullptr;
+            for (auto& child : nursery_) {
+                child->parent = this;
+            }
+        }
+        Node& operator=(Node&& other)
+        {
+            if (this != &other) {
+                value = std::move(other.value);
+                parent = other.parent;
+                nursery_ = std::move(other.nursery_);
+                other.parent = nullptr;
+                for (auto& child : nursery_) {
+                    child->parent = this;
+                }
+            }
+            return *this;
+        }
 
         // Insert a child node of default value
         Node* insert(bool notify_value=true) {
