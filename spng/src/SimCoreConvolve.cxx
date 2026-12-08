@@ -22,7 +22,7 @@ namespace WireCell::SPNG::Sim {
                                         + std::to_string(laces.size(1)) + " != "
                                         + std::to_string(kernel.size(0)));
         }
-        std::vector<int64_t> lin(nd), shape(nd), ldims(nd), kdims(nd), odims(nd);
+        std::vector<int64_t> lin(nd), shape(nd), kdims(nd), odims(nd);
         for (int64_t d = 0; d < nd; ++d) {
             lin[d] = laces.size(d+2) + kernel.size(d+1) - 1;
             shape[d] = lin[d];
@@ -32,14 +32,23 @@ namespace WireCell::SPNG::Sim {
                 }
                 shape[d] = dft_shape[d];
             }
-            ldims[d] = d + 2;
-            kdims[d] = d + 1;
-            odims[d] = d + 1;
+            kdims[d] = d;     // dims of kernel[g]
+            odims[d] = d + 1; // dims of laces[:, g] and of the output
         }
+        // Accumulate one lace at a time: peak memory is the running sum
+        // plus one lace's signal and kernel spectra, independent of the
+        // number of laces G (forming all G products then summing would hold
+        // ~2G spectra of the batch).
         auto rk = kernel.to(laces.dtype());
-        auto L = torch::fft::rfftn(laces, shape, ldims);
-        auto K = torch::fft::rfftn(rk, shape, kdims);
-        auto S = (L * K.unsqueeze(0)).sum(1);
+        torch::Tensor S;
+        const int64_t G = laces.size(1);
+        for (int64_t g = 0; g < G; ++g) {
+            auto Kg = torch::fft::rfftn(rk[g], shape, kdims);
+            auto Lg = torch::fft::rfftn(laces.select(1, g), shape, odims);
+            Lg.mul_(Kg.unsqueeze(0));
+            if (g == 0) S = std::move(Lg);
+            else S.add_(Lg);
+        }
         auto out = torch::fft::irfftn(S, shape, odims);
         for (int64_t d = 0; d < nd; ++d) {
             if (shape[d] != lin[d]) {

@@ -30,7 +30,7 @@ namespace WireCell::SPNG {
         double nsigma{3.0};
         std::vector<int> npoints{2, 2, 2}; ///< Gauss-Legendre points (segments)
         /// Chunk shape in super-grid cells (wires or pixels) and ticks.
-        std::vector<int> chunk{2, 64};
+        std::vector<int> chunk{2, 256};
         int batch_size{0};       ///< depos per rasterization batch, 0 for all
         double threshold{-1.0};  ///< drop chunks not above this |value|
         bool normalize{true};    ///< rescale each box to its charge
