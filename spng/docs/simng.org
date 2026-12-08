@@ -123,6 +123,16 @@ appearance in WCT wire-attachment order within the plane.  Sim nodes produce
 "traces" with tag ~"signal"~ (voltage, after response), ~"noisy"~ (after
 noise) and ~"adc"~ (after digitization) unless configured otherwise.
 
+** frames (OG interop)
+
+~SPNGSimMergeFaces~ ends each anode's signal: it sums the per-(face, plane)
+"traces" into one per-plane, per-channel tensor (a wrapped channel has wires
+on both faces) so that noise and the ADC baseline are applied once per
+channel, as gen does.  ~SPNGSimFrame~ adds the metadata-only ~datatype:
+"frame"~ tensor (ident, time, period) that ~SPNGTdmToFrame~ requires, after
+which simng output is an ordinary ~IFrame~ (see ~simng.jsonnet~
+~to_frame()~) for frame files, OSP or SPNG sigproc.
+
 ** datapath
 
 Nodes take a ~datapath_format~ (functional idiom) applied to the output
@@ -157,3 +167,22 @@ reproducible per node seed.  Noise supports both fresh normals
 (~torch::randn~) and a tensor form of ~Aux::RandTools::Recycling~ (a ring
 of normals, random start per row, a fraction freshened per draw and written
 back).
+
+* Known, intended differences from gen
+
+- Plane edge :: gen (and the dense strategy, which reproduces it) clips each
+  depo's Gaussian patch at the plane's impact range and then renormalizes
+  the patch to the full depo charge, so charge beyond the last wire is piled
+  onto the edge wires.  The block strategy normalizes before clipping and
+  so drops that charge.  Only the outermost wires of a face differ.
+- Block vs dense :: the block strategy bins charge on impact-bin centers
+  and uses the bin-averaged response instead of gen's linear split between
+  impact positions: percent-level local differences, totals agree.
+
+* Memory
+
+~Sim::laced_convolve()~ accumulates the product spectrum one lace at a time,
+so its peak is the running sum plus one lace's spectra, independent of the
+number of laces.  The remaining block-path cost is the kernel halo: every
+chunk is transformed at size chunk + kernel - 1, so chunks should be long
+compared with the response (default 2 wires x 256 ticks).

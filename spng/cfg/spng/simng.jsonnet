@@ -89,7 +89,7 @@ local readout(binning) = binning.spacing * binning.number;
 
     /// Block-sparse charge of one plane from depos or segments.
     block_charge(omni, anode, face, plane, binning=omni.binning.sim,
-                 chunk=[2, 64], batch_size=0, control={})::
+                 chunk=[2, 256], batch_size=0, control={})::
         pg.pnode({
             type: 'SPNGSimBlockCharge',
             name: '%s-f%d-p%d' % [anode.name, face, plane],
@@ -127,8 +127,10 @@ local readout(binning) = binning.spacing * binning.number;
             } + ctl(control),
         }, nin=1, nout=1, uses=res.fr + res.er),
 
-    /// Plane signal block to per-channel traces.
-    block_to_traces(anode, face, plane, control={})::
+    /// Plane signal block to per-channel traces, with the long (RC)
+    /// electronics responses applied.
+    block_to_traces(omni, anode, face, plane, binning=omni.binning.sim, control={})::
+        local res = omni.responses(anode, "sim", binning);
         pg.pnode({
             type: 'SPNGSimBlockToTraces',
             name: '%s-f%d-p%d' % [anode.name, face, plane],
@@ -136,8 +138,11 @@ local readout(binning) = binning.spacing * binning.number;
                 anode: wc.tn(anode),
                 face: face,
                 plane: plane,
+                long_responses: [wc.tn(rc) for rc in res.rc],
+                long_padding: 1.5 * wc.ms,
+                tick: binning.spacing,
             } + ctl(control),
-        }, nin=1, nout=1, uses=[anode]),
+        }, nin=1, nout=1, uses=[anode] + res.rc),
 
     /// Incoherent noise from the omni's EmpiricalNoiseModel spectra.
     noise(omni, anode, binning=omni.binning.sim, recycle=true, seed=-1, control={})::
@@ -180,7 +185,46 @@ local readout(binning) = binning.spacing * binning.number;
             } + ctl(control),
         }, nin=1, nout=1),
 
-    /// Signal (no noise) of all planes of all sensitive faces of an anode.
+    /// Sum the per-face "signal" traces of each plane of an anode into
+    /// per-channel traces (wrapped channels span both faces).  Must precede
+    /// noise and digitization.
+    merge_faces(anode, control={})::
+        pg.pnode({
+            type: 'SPNGSimMergeFaces',
+            name: anode.name,
+            data: ctl(control),
+        }, nin=1, nout=1),
+
+    /// Add the TDM "frame" tensor (ident, time, period taken from the
+    /// "traces" of the given tag) needed by SPNGTdmToFrame.
+    frame(name="", tag="adc", control={})::
+        pg.pnode({
+            type: 'SPNGSimFrame',
+            name: name,
+            data: { tag: tag } + ctl(control),
+        }, nin=1, nout=1),
+
+    /// Convert simng "traces" of one anode (and their "chids") to an IFrame
+    /// whose traces carry frame tag "outtag" ("" for untagged traces, as
+    /// gen's Digitizer makes).
+    to_frame(anode, tag="adc", outtag="", control={})::
+        pg.pipeline([
+            $.frame(anode.name, tag, control),
+            pg.pnode({
+                type: 'SPNGTdmToFrame',
+                name: anode.name,
+                data: {
+                    frame: { datatype: "frame" },
+                    tagged_traces: [{
+                        tag: outtag,
+                        traces: { datatype: "traces", tag: tag, anode: anode.data.ident },
+                        chids: { datatype: "chids", anode: anode.data.ident },
+                    }],
+                } + ctl(control),
+            }, nin=1, nout=1)], "simng-to-frame-" + anode.name),
+
+    /// Signal (no noise) of all planes of all sensitive faces of an anode,
+    /// ending with per-plane, per-channel traces (face-merged).
     /// strategy: "dense" (gen-exact) or "block" (block sparse).
     signal(omni, anode, binning=omni.binning.sim, strategy="dense", control={})::
         local planes = [[f, p] for f in sensitive_faces(anode) for p in [0, 1, 2]];
@@ -190,16 +234,17 @@ local readout(binning) = binning.spacing * binning.number;
                   $.convolve(omni, anode, fp[0], fp[1], binning, control=control)]
             else [$.block_charge(omni, anode, fp[0], fp[1], binning, control=control),
                   $.block_convolve(omni, anode, fp[0], fp[1], binning, control=control),
-                  $.block_to_traces(anode, fp[0], fp[1], control=control)];
-        pg.pipeline(std.flattenArrays([one(fp) for fp in planes]),
+                  $.block_to_traces(omni, anode, fp[0], fp[1], binning, control=control)];
+        pg.pipeline(std.flattenArrays([one(fp) for fp in planes])
+                    + [$.merge_faces(anode, control)],
                     "simng-signal-" + anode.name),
 
     /// Full simulation of one anode from an IDepoSet: depos -> TDM -> drift
     /// -> signal -> (noise) -> (digitize).
     sim(omni, anode, binning=omni.binning.sim, strategy="dense",
-        noise=true, digitize=true, seed=-1, control={})::
+        noise=true, digitize=true, seed=-1, fluctuate=true, control={})::
         pg.pipeline([$.depos_to_tdm(anode.name, control),
-                     $.drifter(omni, anode.name, seed=seed, control=control),
+                     $.drifter(omni, anode.name, fluctuate=fluctuate, seed=seed, control=control),
                      $.signal(omni, anode, binning, strategy, control)]
                     + (if noise then [$.noise(omni, anode, binning, seed=seed, control=control)] else [])
                     + (if digitize then [$.digitizer(omni, anode.name, control)] else []),
