@@ -83,6 +83,11 @@ namespace {
             c["postgain"] = params["elec"]["postgain"];
             c["nticks"] = nticks;
             c["tick"] = tick; });
+        // Long electronics response, as detectors configure (eg omni rc).
+        cfgit("RCResponse", [&](Configuration& c) {
+            c["width"] = 1.0 * units::ms;
+            c["nticks"] = nticks;
+            c["tick"] = tick; });
         Configuration pirs = Json::arrayValue;
         for (int p = 0; p < 3; ++p) {
             const std::string tn = "PlaneImpactResponse:p" + std::to_string(p);
@@ -91,6 +96,8 @@ namespace {
                 c["plane"] = p;
                 c["short_responses"][0] = "ColdElecResponse";
                 c["overall_short_padding"] = 100 * units::us;
+                c["long_responses"][0] = "RCResponse";
+                c["long_padding"] = 1.5 * units::ms;
                 c["nticks"] = nticks;
                 c["tick"] = tick; });
             pirs.append(tn);
@@ -121,6 +128,8 @@ namespace {
                 c["field_response"] = "FieldResponse";
                 c["short_responses"][0] = "ColdElecResponse";
                 c["overall_short_padding"] = 100 * units::us;
+                c["long_responses"][0] = "RCResponse";
+                c["long_padding"] = 1.5 * units::ms;
                 c["tick"] = tick; });
         }
     }
@@ -428,7 +437,10 @@ TEST_SUITE("spng simng parity") {
                 c["batch_size"] = 5; });
             cfgit("SPNGSimBlockToTraces:p" + ps, [&](Configuration& c) {
                 c["anode"] = "AnodePlane";
-                c["plane"] = p; });
+                c["plane"] = p;
+                c["long_responses"][0] = "RCResponse";
+                c["long_padding"] = 1.5 * units::ms;
+                c["tick"] = tick; });
 
             auto dense = of_type(run_chain(inset, {"SPNGSimCharge:p" + ps, "SPNGSimConvolve:p" + ps}),
                                  "traces").to(torch::kFloat64);

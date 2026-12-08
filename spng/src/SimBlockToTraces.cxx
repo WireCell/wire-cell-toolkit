@@ -7,6 +7,8 @@
 #include "WireCellSpng/TdmTools.h"
 #include "WireCellIface/IAnodePlane.h"
 #include "WireCellUtil/NamedFactory.h"
+#include "WireCellUtil/FFTBestLength.h"
+#include "WireCellSpng/Sim/Convolve.h"
 #include "WireCellUtil/Fmt.h"
 
 WIRECELL_FACTORY(SPNGSimBlockToTraces,
@@ -42,6 +44,9 @@ namespace WireCell::SPNG {
         auto wchids = SimTools::plane_chids(SimTools::find_plane(face, m_cfg.plane));
         m_nwires = wchids.size(0);
         std::tie(m_chids, m_wire2row) = SimTools::channel_rows(wchids);
+        m_long_pad = (int64_t)(m_cfg.long_padding / m_cfg.tick);
+        m_long = torch::Tensor();
+        m_long_nticks = -1;
     }
 
     TensorIndex SimBlockToTraces::transform_tensors(TensorIndex ti) const
@@ -62,6 +67,14 @@ namespace WireCell::SPNG {
             auto wires = Sim::to_dense(blk, {0, 0}, {m_nwires, nticks});
             auto traces = torch::zeros({m_chids.size(0), nticks}, wires.options());
             traces.index_add_(0, m_wire2row.to(wires.device()), wires);
+            if (! m_cfg.long_responses.empty()) {
+                if (m_long_nticks != nticks) {
+                    m_long = to(SimTools::long_response(m_cfg.long_responses, nticks, m_cfg.tick));
+                    m_long_nticks = nticks;
+                }
+                const int64_t n = fft_best_length(nticks + m_long_pad);
+                traces = Sim::convolve_time(traces, m_long, n);
+            }
 
             Configuration md;
             md["datatype"] = "traces";
