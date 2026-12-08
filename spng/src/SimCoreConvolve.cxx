@@ -114,10 +114,15 @@ namespace WireCell::SPNG::Sim {
         return Block(loc, out);
     }
 
-    torch::Tensor convolve_time(const torch::Tensor& x, const torch::Tensor& kernel)
+    torch::Tensor convolve_time(const torch::Tensor& x, const torch::Tensor& kernel, int64_t n)
     {
         const int64_t T = x.size(-1);
-        const int64_t n = T + kernel.size(-1) - 1;
+        if (n <= 0) {
+            n = T + kernel.size(-1) - 1;
+        }
+        if (n < T) {
+            throw std::invalid_argument("convolve_time: DFT size smaller than input");
+        }
         auto X = torch::fft::rfft(x, n, -1);
         auto K = torch::fft::rfft(kernel.to(x.dtype()), n, -1);
         return torch::fft::irfft(X * K, n, -1).narrow(-1, 0, T);

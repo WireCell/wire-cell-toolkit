@@ -117,7 +117,9 @@ W wires and T ticks, with metadata ~wire0~, ~tick0~ locating element
 
 Unchanged from the SPNG data model: ~datatype: "traces"~, ~(W, T)~ per
 plane with a ~chids~ sibling, metadata ~tbin~, ~period~, ~time~, ~tag~.  Rows
-are wires in WCT wire-attachment order within the plane.  Sim nodes produce
+are channels: wire segments sharing a channel (wrapped wires, eg
+ProtoDUNE-SP induction planes) are summed, and channels are ordered by first
+appearance in WCT wire-attachment order within the plane.  Sim nodes produce
 "traces" with tag ~"signal"~ (voltage, after response), ~"noisy"~ (after
 noise) and ~"adc"~ (after digitization) unless configured otherwise.
 

@@ -1,0 +1,84 @@
+/** @file SimTools.h
+    @brief simng node-side helpers: convert WCT geometry and response objects
+    into the plain parameters and tensors of the simng core.
+
+    This is the "geometry at the boundary" seam (spng/docs/simng.org).  It
+    depends on WCT interfaces and so is not core code.
+ */
+#ifndef WIRECELL_SPNG_SIMTOOLS
+#define WIRECELL_SPNG_SIMTOOLS
+
+#include "WireCellSpng/Sim/Depos.h"
+#include "WireCellSpng/Sim/Drift.h"
+#include "WireCellSpng/Sim/Response.h"
+#include "WireCellIface/IAnodePlane.h"
+#include "WireCellIface/IAnodeFace.h"
+#include "WireCellIface/IWirePlane.h"
+#include "WireCellIface/IDepo.h"
+#include "WireCellUtil/Configuration.h"
+#include "WireCellSpng/TensorIndex.h"
+
+#include <string>
+#include <vector>
+
+namespace WireCell::SPNG::SimTools {
+
+    /// A torch generator on the device, independent of the global one.  A
+    /// negative seed draws a nondeterministic seed.
+    torch::Generator make_generator(torch::Device device, int64_t seed);
+
+    /** @brief Select input tensors from an index.
+
+        If datapath is non-empty the tensor at that path is returned (or an
+        empty vector if absent).  Otherwise all tensors whose datatype is in
+        datatypes are returned, in index order.
+    */
+    ITorchTensor::vector select_inputs(const TensorIndex& ti, const std::string& datapath,
+                                       const std::vector<std::string>& datatypes);
+
+    /// Find the face with the given ident (or index if no ident matches).
+    IAnodeFace::pointer find_face(const IAnodePlane::pointer& anode, int face);
+
+    /// Find the plane of the face with the given plane index (WirePlaneId::index()).
+    IWirePlane::pointer find_plane(const IAnodeFace::pointer& face, int plane_index);
+
+    /// Compact geometry of one wire plane.
+    Sim::PlaneGeom plane_geom(const IWirePlane::pointer& plane);
+
+    /// Channel IDs of a plane's wires in wire order, as an int32 tensor.
+    torch::Tensor plane_chids(const IWirePlane::pointer& plane);
+
+    /// Given per-wire channel IDs, return (unique chids in order of first
+    /// appearance, int64 row of each wire in that list).
+    std::pair<torch::Tensor, torch::Tensor> channel_rows(const torch::Tensor& wire_chids);
+
+    /// A (N,) bool mask of positions (N,3) inside the face's sensitive box
+    /// (Aux::sensitive() semantics).
+    torch::Tensor sensitive_mask(const torch::Tensor& pos, const IAnodeFace::pointer& face);
+
+    /// Convert IDepo vector to a "depos" (N,7) float64 tensor.
+    torch::Tensor depos_tensor(const IDepo::vector& depos);
+
+    /// Parse gen Drifter-style "xregions" (numbers or {x:...} objects).
+    std::vector<Sim::DriftRegion> parse_xregions(const Configuration& jxregions);
+
+    /** @brief Build the gen impact table from named components.
+
+        @param field_response IFieldResponse type:name.
+        @param plane_ident FR plane id (0,1,2 = U,V,W).
+        @param short_responses IWaveform type:names sampled at tick.
+        @param overall_short_padding gen PIR parameter (time).
+        @param tick readout period.
+    */
+    Sim::ImpactTable impact_table(const std::string& field_response, int plane_ident,
+                                  const std::vector<std::string>& short_responses,
+                                  double overall_short_padding, double tick);
+
+    /// Combined "long" response waveform (product of spectra at
+    /// fft_best_length(nticks)), or an undefined tensor if none.
+    torch::Tensor long_response(const std::vector<std::string>& long_responses,
+                                int nticks, double tick);
+
+}
+
+#endif

@@ -59,9 +59,11 @@ namespace WireCell::SPNG::Sim {
 
         Each row of x (..., T) is convolved with kernel (KT,) or (..., KT)
         and the first T samples are returned.  Used for "long" responses
-        (eg RC) applied per channel.
+        (eg RC) applied per channel.  If n > 0 the DFT size is n (cyclic if
+        n < T+KT-1, as gen's ImpactTransform does with fft_best_length()).
     */
-    torch::Tensor convolve_time(const torch::Tensor& x, const torch::Tensor& kernel);
+    torch::Tensor convolve_time(const torch::Tensor& x, const torch::Tensor& kernel,
+                                int64_t n = -1);
 
 }
 

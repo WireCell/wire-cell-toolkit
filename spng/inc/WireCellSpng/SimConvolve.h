@@ -1,0 +1,62 @@
+/** @file SimConvolve.h
+    @brief simng node: convolve one plane's dense charge grid with its detector response.
+ */
+#ifndef WIRECELL_SPNG_SIMCONVOLVE
+#define WIRECELL_SPNG_SIMCONVOLVE
+
+#include "WireCellSpng/TorchFunctionNode.h"
+#include "WireCellIface/IAnodePlane.h"
+#include "WireCellUtil/HanaJsonCPP.h"
+#include "WireCellUtil/Units.h"
+
+namespace WireCell::SPNG {
+    struct SimConvolveConfig {
+        std::string anode{""};          ///< IAnodePlane type:name (for channel IDs)
+        int face{0};                    ///< face ident (or index)
+        int plane{0};                   ///< plane index, also the FR plane id
+        std::string field_response{"FieldResponse"}; ///< IFieldResponse type:name
+        std::vector<std::string> short_responses{};  ///< IWaveform, eg electronics
+        double overall_short_padding{100 * units::us}; ///< gen PIR parameter
+        std::vector<std::string> long_responses{};   ///< IWaveform, eg RC
+        double long_padding{1.5 * units::ms};        ///< gen PIR parameter
+        double tick{0.5 * units::us};   ///< readout period
+        std::string tag{"signal"};
+        std::string datapath_format{"/sim/{anode}/{face}/{plane}/{tag}/traces"};
+        std::string chids_datapath_format{"/sim/{anode}/{face}/{plane}/{tag}/chids"};
+    };
+}
+BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimConvolveConfig, anode, face, plane, field_response,
+                        short_responses, overall_short_padding, long_responses, long_padding,
+                        tick, tag, datapath_format, chids_datapath_format);
+
+namespace WireCell::SPNG {
+
+    /** Convolve a "charge" grid (from SimCharge) with the plane's field x
+        electronics response, as Gen::ImpactTransform does, in one batched
+        laced DFT over all impact positions.
+
+        Output: a dense "traces" tensor (nchannels, nticks) for the whole
+        plane (tbin 0, time and period from the charge metadata) and a
+        "chids" tensor.  Wire segments sharing a channel (wrapped wires) are
+        summed; channel rows are ordered by first appearance in wire order.
+     */
+    class SimConvolve : public TorchFunctionNode {
+    public:
+        SimConvolve();
+        virtual ~SimConvolve() = default;
+        virtual WireCell::Configuration default_configuration() const;
+        virtual void configure(const WireCell::Configuration& cfg);
+        virtual TensorIndex transform_tensors(TensorIndex ti) const;
+    private:
+        SimConvolveConfig m_cfg;
+        torch::Tensor m_kernel;   ///< (G, K, nshort) on device
+        torch::Tensor m_chids;    ///< (nchannels,) unique channel IDs
+        torch::Tensor m_wire2row; ///< (nwires,) channel row of each wire
+        int64_t m_npad{0};
+        int64_t m_long_pad{0};
+        mutable torch::Tensor m_long; ///< long response, lazily sized
+        mutable int64_t m_long_nticks{-1};
+    };
+}
+
+#endif
