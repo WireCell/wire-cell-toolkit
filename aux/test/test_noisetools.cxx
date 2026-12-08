@@ -127,15 +127,15 @@ real_vector_t fictional_sigmas(Fresh fu,
 static void write_nc(std::ostream& os,  Collector& nc,
                      const std::string& name="default")
 {
-    Stream::write(os, format("amp_%s.npy", name), nc.amplitude());
-    Stream::write(os, format("sig_%s.npy", name), nc.sigmas());
-    Stream::write(os, format("lin_%s.npy", name), nc.linear());
-    Stream::write(os, format("sqr_%s.npy", name), nc.square());
-    Stream::write(os, format("rms_%s.npy", name), nc.rms());
-    Stream::write(os, format("per_%s.npy", name), nc.periodogram());
-    Stream::write(os, format("bac_%s.npy", name), nc.bac());
-    Stream::write(os, format("sac_%s.npy", name), nc.sac());
-    Stream::write(os, format("psd_%s.npy", name), nc.psd());
+    Stream::write(os, String::format("amp_%s.npy", name), nc.amplitude());
+    Stream::write(os, String::format("sig_%s.npy", name), nc.sigmas());
+    Stream::write(os, String::format("lin_%s.npy", name), nc.linear());
+    Stream::write(os, String::format("sqr_%s.npy", name), nc.square());
+    Stream::write(os, String::format("rms_%s.npy", name), nc.rms());
+    Stream::write(os, String::format("per_%s.npy", name), nc.periodogram());
+    Stream::write(os, String::format("bac_%s.npy", name), nc.bac());
+    Stream::write(os, String::format("sac_%s.npy", name), nc.sac());
+    Stream::write(os, String::format("psd_%s.npy", name), nc.psd());
     // also wav_<name>_<NNN>.npy 
 }
 
@@ -150,7 +150,7 @@ static void gauss_noise(
     for (size_t iwave=0; iwave<nwaves; ++iwave) {
         real_vector_t wave = fn(nticks);
         ncout.add(wave.begin(), wave.end());
-        std::string aname = format("wav_%s_%03d.npy", name, iwave);
+        std::string aname = String::format("wav_%s_%03d.npy", name, iwave);
         Stream::write(os, aname, wave);
     }
     write_nc(os, ncout, name);
@@ -171,7 +171,7 @@ static void generate_noise(
         real_vector_t wave = ng.wave(sigmas);
         wave.resize(nticks, 0);
         ncout.add(wave.begin(), wave.end());
-        std::string aname = format("wav_%s_%03d.npy", name, iwave);
+        std::string aname = String::format("wav_%s_%03d.npy", name, iwave);
         Stream::write(os, aname, wave);
         if (!iwave) {
             std::cerr << name << " nticks=" << nticks

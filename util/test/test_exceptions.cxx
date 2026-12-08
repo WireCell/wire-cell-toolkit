@@ -14,13 +14,13 @@ int main()
     std::string omg = "omg";
     const double number = 6.9;
 
-    cerr << format("something") << endl;
-    // cerr << format("no percent", value) << endl;
-    cerr << format("value=%d", value) << endl;
-    cerr << format("value=%d, omg=\"%s\", number=%f", value, omg, number) << endl;
+    cerr << String::format("something") << endl;
+    // cerr << String::format("no percent", value) << endl;
+    cerr << String::format("value=%d", value) << endl;
+    cerr << String::format("value=%d, omg=\"%s\", number=%f", value, omg, number) << endl;
 
     try {
-        THROW(ValueError() << errmsg{format("some error with value=%d msg=\"%s\"", value, omg)});
+        THROW(ValueError() << errmsg{String::format("some error with value=%d msg=\"%s\"", value, omg)});
     }
     catch (ValueError& e) {
         cerr << "Caught:\n";
