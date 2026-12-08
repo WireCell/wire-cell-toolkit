@@ -21,6 +21,7 @@
 #include "WireCellIface/IAnodePlane.h"
 #include "WireCellIface/IDepoFramer.h"
 #include "WireCellIface/IFrameFilter.h"
+#include "WireCellIface/IDepoSetFilter.h"
 #include "WireCellIface/IDFT.h"
 #include "WireCellAux/SimpleDepo.h"
 #include "WireCellAux/SimpleDepoSet.h"
@@ -507,5 +508,123 @@ TEST_SUITE("spng simng parity") {
         // each lace kernel sums to npx^2 = 9
         CHECK(cur.sum().item<double>() == doctest::Approx(9 * 1600.0).epsilon(1e-3));
         std::remove(fname.c_str());
+    }
+
+    TEST_CASE("drift reproduces gen Drifter") {
+        setup();
+        auto params = Persist::load("pgrapher/experiment/pdsp/params.jsonnet");
+        auto faces = params["det"]["volumes"][0]["faces"];
+        Configuration xregions = Json::arrayValue;
+        xregions.append(faces[0]);
+        const double DL = 7.2 * units::centimeter2 / units::second;
+        const double DT = 12.0 * units::centimeter2 / units::second;
+        const double lifetime = 8 * units::ms;
+        cfgit("Drifter", [&](Configuration& c) {
+            c["xregions"] = xregions;
+            c["DL"] = DL; c["DT"] = DT; c["lifetime"] = lifetime;
+            c["drift_speed"] = drift_speed;
+            c["fluctuate"] = false; });
+        cfgit("DepoSetDrifter", [&](Configuration& c) { c["drifter"] = "Drifter"; });
+        cfgit("SPNGSimDrifter", [&](Configuration& c) {
+            c["xregions"] = xregions;
+            c["DL"] = DL; c["DT"] = DT; c["lifetime"] = lifetime;
+            c["drift_speed"] = drift_speed;
+            c["fluctuate"] = false; });
+
+        // depos spread over the drift volume, the near region and outside
+        const double ax = faces[0]["anode"].asDouble(), rx = faces[0]["response"].asDouble();
+        const double cx = faces[0]["cathode"].asDouble();
+        std::mt19937 rng(7);
+        std::uniform_real_distribution<double> ux(ax - 100, cx + 100), uy(0, 6000), ut(0, 1000*units::us);
+        IDepo::vector depos;
+        for (int i = 0; i < 500; ++i) {
+            depos.push_back(std::make_shared<Aux::SimpleDepo>(
+                                ut(rng), Point(ux(rng), uy(rng), uy(rng)/3), -1000.0 - i, nullptr, 0.1, 0.2));
+        }
+        auto gdrift = Factory::find_tn<IDepoSetFilter>("DepoSetDrifter");
+        IDepoSet::pointer gout;
+        REQUIRE((*gdrift)(std::make_shared<Aux::SimpleDepoSet>(0, depos), gout));
+
+        Configuration md;
+        md["datatype"] = "depos";
+        md["datapath"] = "/depos/0";
+        auto inset = std::make_shared<SimpleTorchTensorSet>(
+            0, Configuration(),
+            ITorchTensor::vector{std::make_shared<SimpleTorchTensor>(SimTools::depos_tensor(depos), md)});
+        auto out = run_chain(inset, {"SPNGSimDrifter"});
+        auto mine = of_type(out, "depos");
+        auto index = of_type(out, "index");
+        REQUIRE(mine.defined());
+        REQUIRE(index.defined());
+        REQUIRE(mine.size(0) == (int64_t)gout->depos()->size());
+        CHECK(mine.size(0) > 100);
+        CHECK(mine.size(0) < 500);
+        // match gen output to its input via the prior depo
+        std::map<const IDepo*, int64_t> in_row;
+        for (size_t i = 0; i < depos.size(); ++i) in_row[depos[i].get()] = i;
+        std::map<int64_t, int64_t> out_row;
+        for (int64_t r = 0; r < index.size(0); ++r) out_row[index[r].item<int64_t>()] = r;
+        double worst = 0;
+        for (const auto& gd : *gout->depos()) {
+            auto it = in_row.find(gd->prior().get());
+            REQUIRE(it != in_row.end());
+            auto ot = out_row.find(it->second);
+            REQUIRE(ot != out_row.end());
+            auto row = mine[ot->second];
+            namespace C = Sim::DepoCol;
+            worst = std::max(worst, std::abs(row[C::t].item<double>() - gd->time()) / units::ns);
+            worst = std::max(worst, std::abs(row[C::q].item<double>() - gd->charge()));
+            worst = std::max(worst, std::abs(row[C::x].item<double>() - gd->pos().x()));
+            worst = std::max(worst, std::abs(row[C::L].item<double>() - gd->extent_long()));
+            worst = std::max(worst, std::abs(row[C::T].item<double>() - gd->extent_tran()));
+        }
+        MESSAGE("drift: " << mine.size(0) << " depos, worst abs diff " << worst);
+        CHECK(worst < 1e-6);
+    }
+
+    TEST_CASE("simng chains agree on CPU and GPU") {
+        if (! torch::cuda::is_available()) {
+            MESSAGE("no CUDA, skipping");
+            return;
+        }
+        setup();
+        for (const std::string dev : {"cpu", "gpu"}) {
+            cfgit("SPNGSimCharge:" + dev, [&](Configuration& c) {
+                c["anode"] = "AnodePlane"; c["plane"] = 1; c["tick"] = tick;
+                c["readout_time"] = readout; c["drift_speed"] = drift_speed; c["device"] = dev; });
+            cfgit("SPNGSimConvolve:" + dev, [&](Configuration& c) {
+                c["anode"] = "AnodePlane"; c["plane"] = 1;
+                c["short_responses"][0] = "ColdElecResponse"; c["tick"] = tick; c["device"] = dev; });
+            cfgit("SPNGSimBlockCharge:" + dev, [&](Configuration& c) {
+                c["anode"] = "AnodePlane"; c["plane"] = 1; c["tick"] = tick;
+                c["readout_time"] = readout; c["drift_speed"] = drift_speed; c["device"] = dev; });
+            cfgit("SPNGSimBlockConvolve:" + dev, [&](Configuration& c) {
+                c["plane"] = 1; c["short_responses"][0] = "ColdElecResponse"; c["tick"] = tick;
+                c["device"] = dev; });
+            cfgit("SPNGSimBlockToTraces:" + dev, [&](Configuration& c) {
+                c["anode"] = "AnodePlane"; c["plane"] = 1; c["device"] = dev; });
+        }
+        auto depos = make_depos(15, 99);
+        Configuration md;
+        md["datatype"] = "depos";
+        md["datapath"] = "/depos/0";
+        auto inset = std::make_shared<SimpleTorchTensorSet>(
+            0, Configuration(),
+            ITorchTensor::vector{std::make_shared<SimpleTorchTensor>(SimTools::depos_tensor(depos), md)});
+        auto dc = of_type(run_chain(inset, {"SPNGSimCharge:cpu", "SPNGSimConvolve:cpu"}), "traces");
+        auto dg = of_type(run_chain(inset, {"SPNGSimCharge:gpu", "SPNGSimConvolve:gpu"}), "traces");
+        auto bc = of_type(run_chain(inset, {"SPNGSimBlockCharge:cpu", "SPNGSimBlockConvolve:cpu",
+                                            "SPNGSimBlockToTraces:cpu"}), "traces");
+        auto bg = of_type(run_chain(inset, {"SPNGSimBlockCharge:gpu", "SPNGSimBlockConvolve:gpu",
+                                            "SPNGSimBlockToTraces:gpu"}), "traces");
+        CHECK(dg.device().is_cuda());
+        CHECK(bg.device().is_cuda());
+        const double sd = dc.abs().max().item<double>();
+        const double sb = bc.abs().max().item<double>();
+        const double ed = (dc - dg.cpu()).abs().max().item<double>();
+        const double eb = (bc - bg.cpu()).abs().max().item<double>();
+        MESSAGE("cpu vs gpu: dense " << ed/sd << " block " << eb/sb);
+        CHECK(ed < 1e-9 * sd);
+        CHECK(eb < 1e-9 * sb);
     }
 }
