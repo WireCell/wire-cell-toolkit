@@ -492,6 +492,23 @@ wcb_env_value () {
 }
 
 
+# wct_program <waf-variable> <program>
+#
+# Emit the path to a WCT program: the one the Waf build environment names
+# in <waf-variable> if there is a Waf build, else the first <program> found
+# in PATH (eg from a CMake build or an install).
+function wct_program () {
+    local cli=""
+    if [ -d "$(topdir)/build/c4che" ] ; then  # a configured Waf build
+        cli="$(wcb_env_value "$1" 2>/dev/null)"
+    fi
+    if [ -z "$cli" ] || [ ! -x "$cli" ] ; then
+        cli="$(type -P "$2")"  # PATH only: wrappers share the names
+    fi
+    echo "$cli"
+}
+
+
 # wcb_env <varname> [...]
 #
 # Evaluate a Waf build environment variable to become a shell
@@ -535,7 +552,7 @@ function compile_jsonnet () {
 
     # see below for wcsonnet wrapper.  Here we locally DIY.
     local wcsonnet
-    wcsonnet="$(wcb_env_value WCSONNET)"
+    wcsonnet="$(wct_program WCSONNET wcsonnet)"
     [[ -n "$wcsonnet" ]]
     if [ -z "$wcsonnet" ] ; then
         fatal "Failed to get WCSONNET!  Cache problem?"
@@ -551,7 +568,7 @@ function compile_jsonnet () {
 # 
 # Execute the "wire-cell" CLI with standard handling.
 function wire-cell () {
-    cli="$(wcb_env_value WIRE_CELL)"
+    cli="$(wct_program WIRE_CELL wire-cell)"
     [[ -n "$cli" ]]
     [[ -x "$cli" ]]
     check "$cli" "$@"
@@ -561,7 +578,7 @@ function wire-cell () {
 # 
 # Execute the "wcsonnet" CLI with standard handling.
 function wcsonnet () {
-    cli="$(wcb_env_value WCSONNET)"
+    cli="$(wct_program WCSONNET wcsonnet)"
     [[ -n "$cli" ]]
     [[ -x "$cli" ]]
     check "$cli" "$@"
@@ -571,7 +588,7 @@ function wcsonnet () {
 # 
 # Execute the "wcwires" CLI with standard handling.
 function wcwires () {
-    cli="$(wcb_env_value WCwires)"
+    cli="$(wct_program WCwires wcwires)"
     [[ -n "$cli" ]]
     [[ -x "$cli" ]]
     check "$cli" "$@"
@@ -581,7 +598,7 @@ function wcwires () {
 #
 # Emit the wire-cell version string.
 function version () {
-    cli=$(wcb_env_value WIRE_CELL)
+    cli="$(wct_program WIRE_CELL wire-cell)"
     [[ -n "$cli" ]]
     [[ -x "$cli" ]]
     $cli --version
@@ -643,7 +660,7 @@ function dotify_graph () {
     [[ -d "$cfgdir" ]] 
 
     declare -a cmd
-    cmd=( "$(wcb_env_value WCPGRAPH)" )
+    cmd=( "$(wct_program WCPGRAPH wirecell-pgraph)" )
     if [ "${#cmd[@]}" -eq 0 ] ; then
         die "failed to find wirecell-pgraph from Waf environment"
     fi

@@ -15,9 +15,8 @@ run_simng () {
     local name="simng-${strategy}"
     local log="$name.log"
     local out="$name.$ext"
-    # "command" bypasses wct-bats.sh's wire-cell() which needs a waf build.
     run_idempotently -s $cfg -s $depos -t $log -t $out -- \
-        command wire-cell -l $log -L debug \
+        wire-cell -l $log -L debug \
             -A name=pdhd -A anodeid=3 -A input=$depos -A output=$out \
             -A strategy=$strategy $cfg
     [[ -s "$out" ]]
@@ -46,7 +45,7 @@ run_simng () {
     local depos="$(resolve_file test/data/muon-depos.npz)"
     local cfg="$(relative_path test-simng.jsonnet)"
     for strategy in gen dense ; do
-        command wire-cell -l adc-$strategy.log -L info \
+        wire-cell -l adc-$strategy.log -L info \
             -A name=pdhd -A anodeid=3 -A input=$depos -A output=adc-$strategy.npz \
             -A strategy=$strategy -A noise=no $cfg
         [[ -s adc-$strategy.npz ]]
