@@ -1,0 +1,157 @@
+#+title: simng: SPNG simulation
+#+subtitle: Design notes for the libtorch / TDM simulation in spng
+
+* Scope
+
+simng re-implements the conceptual WCT ~gen/~ simulation (drift, diffusion,
+charge rasterization, detector response convolution, noise, digitization)
+with libtorch in SPNG, adding the "block sparse binned" (BSB) machinery
+prototyped in the Python package tred (2D and 3D, point depos and line
+segments).  It is additive: ~gen/~ is not changed.
+
+Two simulation strategies share one core:
+
+- dense :: per plane, the charge is binned onto a dense (impact, wire, tick)
+  grid bounded by the depos and convolved with the 2D field x electronics
+  response.  It reproduces ~Gen::DepoTransform~ (~BinnedDiffusion_transform~
+  + ~ImpactTransform~) including the "linear" impact-charge split.  It is
+  vectorized: all impact positions are convolved in one batched DFT.
+
+- block sparse :: depos or segments are rasterized to small per-depo boxes
+  (a ~Sim::Block~), re-tiled into fixed-shape, grid-aligned chunks with
+  overlaps summed, and each chunk is convolved with the interlaced
+  ("laced") response.  This scales with ionization sparsity and supports a
+  3D (pixel) response as well as the 2D (wire) one.
+
+* Node inventory (F0.1)
+
+Build on the September-2025 TDM stack only.
+
+- Blessed :: ~ITorchTensor(Set)~, ~SimpleTorchTensor(Set)~,
+  ~TensorDataModel.h~/~TdmTools.h~ (~derive_metadata~), ~TensorIndex~;
+  bases ~FunctionNode~, ~TorchFunctionNode~, ~TensorFilter~,
+  ~TensorSetFilter~, ~FaninBase~/~FanoutBase~, ~ContextBase~, ~Logger~,
+  ~HanaConfigurable~; core ~Convo.h~, ~DFT.h~ (~FasterDftSize~), ~TorchLMN.h~,
+  ~Util.h~, ~TensorTools.h~; ops ~SPNGKernelConvolve~, ~SPNGResponseKernel~,
+  ~SPNGResampler~, ~SPNGRebaseliner~, ~SPNGRebinner~, ~SPNGTransform~;
+  boundaries ~SPNGFrameToTdm~, ~SPNGTdmToFrame~, ~SPNGTdmToTensorSet~.
+- Verboten (August 2025 first generation, tag-wrangling idiom) ::
+  ~SPNGDecon~, ~SPNGApply1DSpectrum~, ~TorchTensorSet{Replicator,Collator,
+  Stacker,Unstacker,Tagger}~, ~SPNGApplyROI~, old MP coincidence,
+  ~SPNGDNNROI~, ~SPNGThresholdROIs~, ~Torch1DSpectrum~, ~TorchFRERSpectrum~,
+  ~FrameToTorch~, ~TorchToTensor~, ~TorchPacker~, ~TorchSetUnpacker~.
+- Ambiguous :: ~TdmDecon.h~ is a stub with no source or factory; not used.
+
+* Source layout and libspng policy (F0.4)
+
+- Core :: ~spng/inc/WireCellSpng/Sim/*.h~, ~spng/src/SimCore*.cxx~,
+  namespace ~WireCell::SPNG::Sim~.  Core code includes only
+  ~WireCellSpng/Torch.h~ and the C++ standard library.  Its API is in terms
+  of ~torch::Tensor~ and plain values, it throws ~std::invalid_argument~ /
+  ~std::runtime_error~, and it never sees ~WireCell::Configuration~, a
+  component, a wire or a channel object.  This directory is what a future
+  ~libspng.so~ lifts out unchanged.
+- Nodes :: ~spng/inc/WireCellSpng/Sim<Name>.h~, ~spng/src/Sim<Name>.cxx~,
+  factory names ~SPNGSim<Name>~.  A node marshals configuration and TDM
+  tensor sets, converts WCT geometry/response objects into plain parameters
+  once (in ~configure()~ or on first use) and calls the core.
+- When separation would force duplication, relax it in the node and file a
+  libspng follow-up issue rather than bending the core.
+
+* Data model (F0.2)
+
+All tensors follow the SPNG data model (~datamodel.org~): metadata has
+~datatype~ and ~datapath~; derived tensors carry ~derived_from~.  Units are
+WCT system units throughout.
+
+** depos
+
+~datatype: "depos"~.  A 2D float tensor ~(N, 7)~, one row per point depo:
+
+| col | name | meaning                                   |
+|-----+------+-------------------------------------------|
+|   0 | q    | charge (number of electrons, signed as WCT) |
+|   1 | t    | time                                      |
+|   2 | x    | position x (nominal drift axis)           |
+|   3 | y    | position y                                |
+|   4 | z    | position z                                |
+|   5 | L    | longitudinal Gaussian sigma (length)      |
+|   6 | T    | transverse Gaussian sigma (length)        |
+
+** segments
+
+~datatype: "segments"~.  ~(N, 11)~, a uniformly charged line segment with
+both endpoints carrying their own time:
+
+| col | name | meaning |
+|-----+------+---------|
+|   0 | q    | charge  |
+| 1-4 | t0,x0,y0,z0 | first endpoint |
+| 5-8 | t1,x1,y1,z1 | second endpoint |
+|   9 | L    | longitudinal sigma |
+|  10 | T    | transverse sigma |
+
+A depo is the degenerate segment; column layouts are named in
+~Sim/Depos.h~.  After drifting, positions along the drift axis are the
+response-plane coordinate and times are arrival times there (as for
+~Gen::Drifter~).  The drift node also emits an int64 ~"index"~ child tensor
+mapping output rows to input rows.
+
+** blocks
+
+A ~Sim::Block~ (batched equal-shape boxes on an integer grid) is carried as
+two tensors: ~datatype: "block"~ holding ~data~ ~(B, n1, ..., nD)~ with
+metadata ~spacing~ (grid spacing per dimension), ~origin~ (physical
+coordinate of grid index 0 per dimension) and ~axes~ (eg ~["pitch",
+"time"]~), plus a child ~datatype: "location"~ int64 ~(B, D)~ (grid index of
+each box's lower corner).  The last dimension is always time.
+
+** dense charge
+
+~datatype: "charge"~.  The dense strategy's intermediate: ~(G, W, T)~
+charge on G impact groups (G = impacts per wire + 1 for the gen layout),
+W wires and T ticks, with metadata ~wire0~, ~tick0~ locating element
+~[.,0,0]~ in the plane's (wire, tick) grid.
+
+** traces
+
+Unchanged from the SPNG data model: ~datatype: "traces"~, ~(W, T)~ per
+plane with a ~chids~ sibling, metadata ~tbin~, ~period~, ~time~, ~tag~.  Rows
+are wires in WCT wire-attachment order within the plane.  Sim nodes produce
+"traces" with tag ~"signal"~ (voltage, after response), ~"noisy"~ (after
+noise) and ~"adc"~ (after digitization) unless configured otherwise.
+
+** datapath
+
+Nodes take a ~datapath_format~ (functional idiom) applied to the output
+metadata.  Defaults follow ~/sim/<anode>/<plane>/<tag>/<datatype>~.
+
+* Geometry at the boundary (F0.3)
+
+The core only ever sees, per plane, a ~Sim::PlaneGeom~:
+
+- ~pitch_dir~, ~origin~ :: unit pitch direction and origin; the pitch
+  coordinate of a point is ~pitch_dir . (r - origin)~.
+- ~pmin~ :: pitch coordinate of the low edge of wire 0's region
+  (~Pimpos::region_binning().min()~).
+- ~pitch~, ~nwires~ :: region size and count.
+- ~nimp~ :: impact bins per wire (~Pimpos~ default 10).
+
+plus the time binning (~tmin~, ~tick~, ~nticks~), the drift speed, and the
+response tensors.  Channel identity is a ~chids~ tensor made by the node in
+wire order.  The node builds these from ~IAnodePlane~/~Pimpos~ once.  For
+the 3D (pixel) case the plane is replaced by a 2D pixel grid
+(two directions, origins, pitches, counts).
+
+The response enters the core as plain tensors: the field response path
+currents ~(npaths, nfine)~ with their ~pitchpos~, the FR period and the
+electronics response samples at the tick.  ~Sim/Response.h~ turns these
+into the gen-identical impact table and the laced kernels.
+
+* Randomness
+
+Every random draw takes an optional ~torch::Generator~ so results are
+reproducible per node seed.  Noise supports both fresh normals
+(~torch::randn~) and a tensor form of ~Aux::RandTools::Recycling~ (a ring
+of normals, random start per row, a fraction freshened per draw and written
+back).
