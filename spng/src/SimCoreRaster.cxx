@@ -299,4 +299,88 @@ namespace WireCell::SPNG::Sim {
         return ret;
     }
 
+
+    ChargeGrid gen_splat(const torch::Tensor& pitch_in,
+                         const torch::Tensor& sigma_pitch_in,
+                         const torch::Tensor& time_in,
+                         const torch::Tensor& sigma_time_in,
+                         const torch::Tensor& charge_in,
+                         const PlaneGeom& geom,
+                         const Binning1D& tbins,
+                         double nsigma,
+                         int64_t batch_size)
+    {
+        const auto out_dtype = charge_in.scalar_type();
+        auto dev = charge_in.device();
+        auto opts = torch::TensorOptions().dtype(torch::kFloat64).device(dev);
+        auto iopts = opts.dtype(torch::kInt64);
+        auto pc = pitch_in.to(opts) - geom.pmin;
+        auto ps = sigma_pitch_in.to(opts);
+        auto tc = time_in.to(opts);
+        auto ts = sigma_time_in.to(opts);
+        auto q = charge_in.to(opts).abs();
+        const double pw = geom.pitch;
+        const int64_t nw = geom.nwires;
+
+        ChargeGrid ret;
+        auto empty = [&]() {
+            ret.charge = torch::zeros({1, 0, 0}, opts.dtype(out_dtype));
+            return ret;
+        };
+        auto keep = accept(tc, ts, tbins.min, tbins.max(), nsigma)
+            & accept(pc, ps, 0.0, nw * pw, nsigma);
+        auto [t0, t1] = sample_bin_range(tc, ts, tbins.min, tbins.size, tbins.nbins, nsigma);
+        auto [p0, p1] = sample_bin_range(pc, ps, 0.0, pw, nw, nsigma);
+        auto ntd = t1 - t0;
+        auto npd = p1 - p0;
+        keep = keep & (ntd > 0) & (npd > 0);
+        if (! keep.any().item<bool>()) {
+            return empty();
+        }
+        pc = pc.index({keep}); ps = ps.index({keep});
+        tc = tc.index({keep}); ts = ts.index({keep});
+        q = q.index({keep});
+        t0 = t0.index({keep}); ntd = ntd.index({keep});
+        p0 = p0.index({keep}); npd = npd.index({keep});
+        const int64_t Nall = q.size(0);
+
+        const int64_t wmin = p0.min().item<int64_t>();
+        const int64_t wmax = (p0 + npd - 1).max().item<int64_t>();
+        const int64_t tmin = t0.min().item<int64_t>();
+        const int64_t tmax = (t0 + ntd - 1).max().item<int64_t>();
+        const int64_t W = wmax - wmin + 1;
+        const int64_t T = tmax - tmin + 1;
+        auto flat = torch::zeros({W * T}, opts);
+
+        const int64_t bs = batch_size > 0 ? batch_size : Nall;
+        for (int64_t b0 = 0; b0 < Nall; b0 += bs) {
+            const int64_t N = std::min(bs, Nall - b0);
+            auto bpc = pc.narrow(0, b0, N), bps = ps.narrow(0, b0, N);
+            auto btc = tc.narrow(0, b0, N), bts = ts.narrow(0, b0, N);
+            auto bq = q.narrow(0, b0, N);
+            auto bt0 = t0.narrow(0, b0, N), bntd = ntd.narrow(0, b0, N);
+            auto bp0 = p0.narrow(0, b0, N), bnpd = npd.narrow(0, b0, N);
+            const int64_t NT = bntd.max().item<int64_t>();
+            const int64_t NP = bnpd.max().item<int64_t>();
+            auto tmask = torch::arange(NT, iopts).unsqueeze(0) < bntd.unsqueeze(1);
+            auto pmask = torch::arange(NP, iopts).unsqueeze(0) < bnpd.unsqueeze(1);
+            auto tv = bin_integrals(btc, bts, tbins.min + bt0.to(opts.dtype()) * tbins.size,
+                                    tbins.size, NT) * tmask;
+            auto pv = bin_integrals(bpc, bps, bp0.to(opts.dtype()) * pw, pw, NP) * pmask;
+            auto raw_sum = pv.sum(1) * tv.sum(1);
+            auto norm = torch::where(raw_sum > 0, bq / raw_sum, torch::zeros_like(raw_sum));
+            auto patch = pv.unsqueeze(2) * tv.unsqueeze(1) * norm.view({N, 1, 1});
+            auto wire = bp0.unsqueeze(1) + torch::arange(NP, iopts).unsqueeze(0);
+            auto tick = bt0.unsqueeze(1) + torch::arange(NT, iopts).unsqueeze(0);
+            auto valid = pmask.unsqueeze(2) & tmask.unsqueeze(1);
+            auto wsel = wire.unsqueeze(2).expand_as(valid).index({valid});
+            auto tsel = tick.unsqueeze(1).expand_as(valid).index({valid});
+            flat.index_add_(0, (wsel - wmin) * T + (tsel - tmin), patch.index({valid}));
+        }
+        ret.charge = flat.view({1, W, T}).to(out_dtype);
+        ret.wire0 = wmin;
+        ret.tick0 = tmin;
+        ret.ndepos = Nall;
+        return ret;
+    }
 }

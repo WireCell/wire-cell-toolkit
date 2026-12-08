@@ -396,6 +396,66 @@ TEST_SUITE("spng simng parity") {
         return torch::Tensor();
     }
 
+    TEST_CASE("splat reproduces gen DepoFluxSplat") {
+        setup();
+        auto depos = make_depos(15, 4321);
+        auto ds = std::make_shared<Aux::SimpleDepoSet>(0, depos);
+        Configuration md;
+        md["datatype"] = "depos";
+        md["datapath"] = "/depos/0";
+        auto dten = std::make_shared<SimpleTorchTensor>(SimTools::depos_tensor(depos), md);
+        auto inset = std::make_shared<SimpleTorchTensorSet>(0, Configuration(),
+                                                            ITorchTensor::vector{dten});
+        // without and with extra smearing
+        for (auto [sl, st] : std::vector<std::pair<double, double>>{{0.0, 0.0}, {2.0, 0.5}}) {
+            CAPTURE(sl);
+            const std::string sfx = sl > 0 ? "smear" : "plain";
+            // sparse: one trace per depo and wire, summed below (gen's dense
+            // accumulator drops patches inside a channel's existing range)
+            cfgit("DepoFluxSplat:" + sfx, [&](Configuration& c) {
+                c["anode"] = "AnodePlane";
+                c["field_response"] = "FieldResponse";
+                c["tick"] = tick;
+                c["window_start"] = 0.0;
+                c["window_duration"] = readout;
+                c["sparse"] = true;
+                c["nsigma"] = 3.0;
+                c["smear_long"] = sl;
+                c["smear_tran"] = st; });
+            auto dfs = Factory::find_tn<IDepoFramer>("DepoFluxSplat:" + sfx);
+            IFrame::pointer gframe;
+            REQUIRE((*dfs)(ds, gframe));
+            REQUIRE(gframe);
+            for (int p = 0; p < 3; ++p) {
+                CAPTURE(p);
+                const std::string tn = "SPNGSimSplat:" + sfx + std::to_string(p);
+                cfgit(tn, [&](Configuration& c) {
+                    c["anode"] = "AnodePlane";
+                    c["face"] = 0;
+                    c["plane"] = p;
+                    c["field_response"] = "FieldResponse";
+                    c["tick"] = tick;
+                    c["window_start"] = 0.0;
+                    c["window_duration"] = readout;
+                    c["smear_long"] = sl;
+                    c["smear_tran"] = st; });
+                auto out = run_chain(inset, {tn});
+                auto mine = of_type(out, "traces").to(torch::kFloat64);
+                auto chids = of_type(out, "chids");
+                REQUIRE(mine.defined());
+                auto ref = gen_dense(gframe, chids);
+                REQUIRE(mine.sizes() == ref.sizes());
+                const double scale = ref.abs().max().item<double>();
+                const double diff = (mine - ref).abs().max().item<double>();
+                MESSAGE(sfx << " plane " << p << " max|gen| = " << scale << " max|diff| = " << diff
+                        << " sum gen " << ref.sum().item<double>()
+                        << " sum simng " << mine.sum().item<double>());
+                CHECK(scale > 0);
+                CHECK(diff < 1e-5 * scale);  // gen patches are float
+            }
+        }
+    }
+
     TEST_CASE("block chain agrees with dense chain") {
         setup();
         auto depos = make_depos(15, 1234);
@@ -444,9 +504,14 @@ TEST_SUITE("spng simng parity") {
 
             auto dense = of_type(run_chain(inset, {"SPNGSimCharge:p" + ps, "SPNGSimConvolve:p" + ps}),
                                  "traces").to(torch::kFloat64);
-            auto blk0 = of_type(run_chain(inset, {"SPNGSimBlockCharge:p" + ps + "b0",
-                                                  "SPNGSimBlockConvolve:p" + ps,
-                                                  "SPNGSimBlockToTraces:p" + ps}), "traces");
+            auto blk0set = run_chain(inset, {"SPNGSimBlockCharge:p" + ps + "b0",
+                                             "SPNGSimBlockConvolve:p" + ps,
+                                             "SPNGSimBlockToTraces:p" + ps});
+            // consumed intermediates (charge and signal blocks) are dropped
+            CHECK(!of_type(blk0set, "block").defined());
+            CHECK(!of_type(blk0set, "location").defined());
+            CHECK(of_type(blk0set, "depos").defined());
+            auto blk0 = of_type(blk0set, "traces");
             auto blk7 = of_type(run_chain(inset, {"SPNGSimBlockCharge:p" + ps + "b7",
                                                   "SPNGSimBlockConvolve:p" + ps,
                                                   "SPNGSimBlockToTraces:p" + ps}), "traces");

@@ -3,8 +3,10 @@
 //   wire-cell -A name=pdhd -A anodeid=3 -A input=depos.npz -A output=out.pkl \
 //             -A strategy=dense test-simng.jsonnet
 //
-// strategy: "dense" or "block" (simng), or "gen" (OG gen nodes for comparison).
+// strategy: "dense" or "block" (simng), "splat" (simng truth frame), or "gen"
+// (OG gen nodes for comparison).
 // fluctuate: "yes" applies charge fluctuation in drift (and gen's DepoTransform).
+// recycle: "yes" uses recycled normals for simng noise (as gen), "no" fresh ones.
 // gen output is a frame file.  simng output is an SPNG tensor set pickle if
 // output ends in .pkl, else (via SPNGSimFrame + SPNGTdmToFrame) a frame file
 // with the same layout as gen's.
@@ -17,7 +19,7 @@ local simng = import "spng/simng.jsonnet";
 
 function(name="pdhd", input="test/data/muon-depos.npz", output="test-simng.pkl",
          anodeid="3", strategy="dense", noise="yes", device="cpu", seed="1",
-         fluctuate="no")
+         fluctuate="no", recycle="yes")
     local omni = omnimap[name];
     local anode = omni.anodes[std.parseInt(anodeid)];
     local control = {device: device, verbosity: 0};
@@ -64,8 +66,13 @@ function(name="pdhd", input="test/data/muon-depos.npz", output="test-simng.pkl",
                          + (if noise == "yes" then [omni.noise(anode)] else [])
                          + [omni.digitize(anode),
                             io.frame_file_sink(output)])
+        else if strategy == "splat"
+        then pg.pipeline([simng.truth(omni, anode, seed=std.parseInt(seed),
+                                      fluctuate=(fluctuate == "yes"), control=control),
+                          io.frame_file_sink(output)])
         else pg.pipeline([simng.sim(omni, anode, strategy=strategy, noise=(noise == "yes"),
                                     seed=std.parseInt(seed), fluctuate=(fluctuate == "yes"),
+                                    recycle=(recycle == "yes"),
                                     control=control)]
                          + (if std.endsWith(output, ".pkl")
                             then [pg.pnode({

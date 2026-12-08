@@ -97,6 +97,39 @@ namespace WireCell::SPNG::Sim {
                           std::optional<torch::Generator> fluctuate = std::nullopt,
                           int64_t batch_size = 0);
 
+    /** @brief Bin depos onto a (wire region, tick) grid with no response:
+        the "true signal" of Gen::DepoFluxSplat.
+
+        @param pitch (N,) depo pitch coordinate.
+        @param sigma_pitch (N,) transverse sigma (length).
+        @param time (N,) depo time at the measurement plane.
+        @param sigma_time (N,) longitudinal sigma in time units.
+        @param charge (N,) depo charge; the output is |charge|.
+        @param geom plane geometry; only pmin, pitch and nwires are used
+               (one bin per wire region).
+        @param tbins the time binning.
+        @param nsigma Gaussian truncation in units of sigma.
+        @param batch_size depos per batch, 0 for all.
+        @return ChargeGrid with charge (1, W, T) spanning the wires and
+                ticks that receive charge.
+
+        Each depo is integrated over the wire-region and tick bins within
+        nsigma (clipped to the plane and window) and normalized to its
+        charge, exactly as the GaussianDiffusion patch DepoFluxSplat uses.
+        Unlike DepoFluxSplat, overlapping depos always add (its dense
+        accumulator drops a patch lying inside a channel's existing range)
+        and a depo outside one plane does not skip the remaining planes.
+    */
+    ChargeGrid gen_splat(const torch::Tensor& pitch,
+                         const torch::Tensor& sigma_pitch,
+                         const torch::Tensor& time,
+                         const torch::Tensor& sigma_time,
+                         const torch::Tensor& charge,
+                         const PlaneGeom& geom,
+                         const Binning1D& tbins,
+                         double nsigma = 3.0,
+                         int64_t batch_size = 0);
+
     /** @brief Integrate Gaussians over bins of one axis.
 
         Returns (N, nbins) where row n holds the integral of the unit

@@ -133,6 +133,28 @@ channel, as gen does.  ~SPNGSimFrame~ adds the metadata-only ~datatype:
 which simng output is an ordinary ~IFrame~ (see ~simng.jsonnet~
 ~to_frame()~) for frame files, OSP or SPNG sigproc.
 
+** truth (splat)
+
+~SPNGSimSplat~ is the analog of ~Gen::DepoFluxSplat~: drifted depos are
+moved in time from the response plane to the collection plane (+ origin /
+speed of the field response), optionally smeared further (~smear_long~ in
+ticks, ~smear_tran~ in pitches, in quadrature), and binned with the same
+truncated, charge-normalized Gaussian patch onto wire regions and ticks
+(~Sim::gen_splat()~), giving positive "traces" with tag ~"splat"~.  Two
+DepoFluxSplat behaviors are deliberately not reproduced: a depo outside one
+plane's range skips the remaining planes there (~break~), and its dense
+accumulator drops a patch that lies inside a channel's existing range.
+~simng.jsonnet~ ~truth()~ makes a splat IFrame for an anode.
+
+** consumed inputs
+
+Nodes that consume an intermediate (~SimConvolve~: "charge";
+~SimBlockConvolve~: charge "block"; ~SimBlockToTraces~: signal "block";
+~SimMergeFaces~: per-face "traces") drop it, and its child tensors, from the
+output set unless configured ~keep_input: true~.  Otherwise six planes of
+intermediates accumulate along an anode's pass-through pipeline (a GPU
+out-of-memory at 6e5 depos per event in block mode).
+
 ** datapath
 
 Nodes take a ~datapath_format~ (functional idiom) applied to the output

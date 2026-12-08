@@ -188,12 +188,48 @@ local readout(binning) = binning.spacing * binning.number;
     /// Sum the per-face "signal" traces of each plane of an anode into
     /// per-channel traces (wrapped channels span both faces).  Must precede
     /// noise and digitization.
-    merge_faces(anode, control={})::
+    merge_faces(anode, tag="signal", control={})::
         pg.pnode({
             type: 'SPNGSimMergeFaces',
-            name: anode.name,
-            data: ctl(control),
+            name: anode.name + "-" + tag,
+            data: { tag: tag } + ctl(control),
         }, nin=1, nout=1),
+
+    /// "True signal" splat of one plane (the DepoFluxSplat analog): drifted
+    /// depos binned with Gaussian extent and no response.  smear_long is in
+    /// ticks, smear_tran in pitches.
+    splat(omni, anode, face, plane, binning=omni.binning.sim,
+          smear_long=0.0, smear_tran=0.0, control={})::
+        local res = omni.responses(anode, "sim", binning);
+        pg.pnode({
+            type: 'SPNGSimSplat',
+            name: '%s-f%d-p%d' % [anode.name, face, plane],
+            data: {
+                anode: wc.tn(anode),
+                face: face,
+                plane: plane,
+                field_response: wc.tn(res.fr[0]),
+                tick: binning.spacing,
+                window_start: binning.start,
+                window_duration: readout(binning),
+                nsigma: 3,
+                smear_long: smear_long,
+                smear_tran: smear_tran,
+            } + ctl(control),
+        }, nin=1, nout=1, uses=[anode] + res.fr),
+
+    /// Splat of all planes of an anode, face-merged, as an IFrame with
+    /// untagged traces: depos -> TDM -> drift -> splat -> frame.
+    truth(omni, anode, binning=omni.binning.sim, smear_long=0.0, smear_tran=0.0,
+          seed=-1, fluctuate=true, control={})::
+        local planes = [[f, p] for f in sensitive_faces(anode) for p in [0, 1, 2]];
+        pg.pipeline([$.depos_to_tdm(anode.name + "-truth", control),
+                     $.drifter(omni, anode.name + "-truth", fluctuate=fluctuate, seed=seed, control=control)]
+                    + [$.splat(omni, anode, fp[0], fp[1], binning, smear_long, smear_tran, control)
+                       for fp in planes]
+                    + [$.merge_faces(anode, "splat", control),
+                       $.to_frame(anode, tag="splat", control=control)],
+                    "simng-truth-" + anode.name),
 
     /// Add the TDM "frame" tensor (ident, time, period taken from the
     /// "traces" of the given tag) needed by SPNGTdmToFrame.
@@ -209,10 +245,10 @@ local readout(binning) = binning.spacing * binning.number;
     /// gen's Digitizer makes).
     to_frame(anode, tag="adc", outtag="", control={})::
         pg.pipeline([
-            $.frame(anode.name, tag, control),
+            $.frame(anode.name + "-" + tag, tag, control),
             pg.pnode({
                 type: 'SPNGTdmToFrame',
-                name: anode.name,
+                name: anode.name + "-" + tag,
                 data: {
                     frame: { datatype: "frame" },
                     tagged_traces: [{
@@ -236,17 +272,17 @@ local readout(binning) = binning.spacing * binning.number;
                   $.block_convolve(omni, anode, fp[0], fp[1], binning, control=control),
                   $.block_to_traces(omni, anode, fp[0], fp[1], binning, control=control)];
         pg.pipeline(std.flattenArrays([one(fp) for fp in planes])
-                    + [$.merge_faces(anode, control)],
+                    + [$.merge_faces(anode, "signal", control)],
                     "simng-signal-" + anode.name),
 
     /// Full simulation of one anode from an IDepoSet: depos -> TDM -> drift
     /// -> signal -> (noise) -> (digitize).
     sim(omni, anode, binning=omni.binning.sim, strategy="dense",
-        noise=true, digitize=true, seed=-1, fluctuate=true, control={})::
+        noise=true, digitize=true, seed=-1, fluctuate=true, recycle=true, control={})::
         pg.pipeline([$.depos_to_tdm(anode.name, control),
                      $.drifter(omni, anode.name, fluctuate=fluctuate, seed=seed, control=control),
                      $.signal(omni, anode, binning, strategy, control)]
-                    + (if noise then [$.noise(omni, anode, binning, seed=seed, control=control)] else [])
+                    + (if noise then [$.noise(omni, anode, binning, recycle=recycle, seed=seed, control=control)] else [])
                     + (if digitize then [$.digitizer(omni, anode.name, control)] else []),
                     "simng-" + anode.name),
 }
