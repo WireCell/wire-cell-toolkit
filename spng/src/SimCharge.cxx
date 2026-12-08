@@ -71,7 +71,8 @@ namespace WireCell::SPNG {
                                   d.index({Slice(), Sim::DepoCol::L}) / m_cfg.drift_speed,
                                   d.index({Slice(), Sim::DepoCol::q}),
                                   m_geom, m_tbins, m_cfg.nsigma, m_cfg.linear,
-                                  m_cfg.fluctuate ? m_gen : std::nullopt);
+                                  m_cfg.fluctuate ? m_gen : std::nullopt,
+                                  m_cfg.batch_size);
 
         Configuration md;
         md["datatype"] = "charge";

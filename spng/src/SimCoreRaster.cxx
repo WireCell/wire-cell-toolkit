@@ -152,7 +152,8 @@ namespace WireCell::SPNG::Sim {
                           const Binning1D& tbins,
                           double nsigma,
                           bool linear,
-                          std::optional<torch::Generator> fluctuate)
+                          std::optional<torch::Generator> fluctuate,
+                          int64_t batch_size)
     {
         const auto out_dtype = charge_in.scalar_type();
         auto dev = charge_in.device();
@@ -193,88 +194,103 @@ namespace WireCell::SPNG::Sim {
         q = q.index({keep});
         t0 = t0.index({keep}); ntd = ntd.index({keep});
         p0 = p0.index({keep}); npd = npd.index({keep});
-        const int64_t N = q.size(0);
+        const int64_t Nall = q.size(0);
 
-        const int64_t NT = ntd.max().item<int64_t>();
-        const int64_t NP = npd.max().item<int64_t>();
-
-        auto tmask = torch::arange(NT, iopts).unsqueeze(0) < ntd.unsqueeze(1); // (N,NT)
-        auto pmask = torch::arange(NP, iopts).unsqueeze(0) < npd.unsqueeze(1); // (N,NP)
-
-        auto tedge0 = tbins.min + t0.to(opts.dtype()) * tbins.size;
-        auto pedge0 = p0.to(opts.dtype()) * imp;
-        auto tv = bin_integrals(tc, ts, tedge0, tbins.size, NT) * tmask;
-        auto pv = bin_integrals(pc, ps, pedge0, imp, NP) * pmask;
-
-        // Normalize the truncated patch to the depo charge.
-        auto raw_sum = pv.sum(1) * tv.sum(1);
-        auto patch = pv.unsqueeze(2) * tv.unsqueeze(1); // (N, NP, NT)
-        auto norm = torch::where(raw_sum > 0, q / raw_sum, torch::zeros_like(raw_sum));
-        patch = patch * norm.view({N, 1, 1});
-
-        if (fluctuate) {
-            auto aq = q.abs().floor();  // gen casts to int
-            auto rel = patch / q.view({N,1,1});
-            auto count = aq.view({N,1,1}).expand_as(patch).contiguous();
-            auto prob = torch::clamp(rel, 0.0, 1.0).contiguous();
-            auto number = torch::binomial(count, prob, *fluctuate);
-            number = torch::where(rel >= 1.0, count, number);
-            auto sign = torch::where(q < 0, -torch::ones_like(q), torch::ones_like(q));
-            number = number * sign.view({N,1,1});
-            auto fsum = number.sum({1,2});
-            auto fnorm = torch::where(fsum != 0, q / fsum, torch::zeros_like(fsum));
-            patch = number * fnorm.view({N,1,1});
-        }
-
-        // Impact weights: fraction of each impact bin's charge going to the
-        // bin's lower impact position.
-        torch::Tensor wt;
-        if (linear) {
-            auto x1 = pedge0.unsqueeze(1) + torch::arange(NP, opts).unsqueeze(0) * imp;
-            auto x2 = x1 + imp;
-            auto c = pc.unsqueeze(1);
-            auto pos = (ps > 0).unsqueeze(1);
-            auto s = torch::where(pos, ps.unsqueeze(1), torch::ones_like(ps.unsqueeze(1)));
-            auto g1 = torch::exp(-0.5 * ((x1 - c) / s).pow(2));
-            auto g2 = torch::exp(-0.5 * ((x2 - c) / s).pow(2));
-            auto pvsafe = torch::where(pv != 0, pv, torch::ones_like(pv));
-            auto wgaus = -1.0 * s / (x1 - x2) * (g2 - g1) / std::sqrt(2.0*M_PI) / pvsafe
-                + (c - x2) / (x1 - x2);
-            auto wpoint = (pedge0.unsqueeze(1) + imp - c) / imp;
-            wt = torch::where(pos, wgaus, wpoint.expand_as(wgaus));
-        }
-        else {
-            wt = torch::full({N, NP}, 0.5, opts);
-        }
-
-        // Absolute indices.
-        auto kimp = p0.unsqueeze(1) + torch::arange(NP, iopts).unsqueeze(0); // (N,NP)
-        auto pvalid = pmask & (kimp >= 0) & (kimp < nimptot);
-        auto wire = torch::floor_divide(kimp, geom.nimp);
-        auto grp = kimp - wire * geom.nimp;
-        auto tick = t0.unsqueeze(1) + torch::arange(NT, iopts).unsqueeze(0); // (N,NT)
-
-        auto valid = pvalid.unsqueeze(2) & tmask.unsqueeze(1); // (N,NP,NT)
-        if (! valid.any().item<bool>()) {
+        // Grid bounds from the per-depo bin ranges (impact bins clipped to
+        // the plane).  Every bin in a range receives charge.
+        auto plo = torch::clamp_min(p0, 0);
+        auto phi = torch::clamp_max(p0 + npd - 1, nimptot - 1);
+        auto okp = phi >= plo;
+        if (! okp.any().item<bool>()) {
             return empty();
         }
-        auto wsel = wire.unsqueeze(2).expand_as(valid).index({valid});
-        auto tsel = tick.unsqueeze(1).expand_as(valid).index({valid});
-        const int64_t wmin = wsel.min().item<int64_t>();
-        const int64_t wmax = wsel.max().item<int64_t>();
-        const int64_t tmin = tsel.min().item<int64_t>();
-        const int64_t tmax = tsel.max().item<int64_t>();
+        const int64_t wmin = torch::floor_divide(plo.index({okp}), geom.nimp).min().item<int64_t>();
+        const int64_t wmax = torch::floor_divide(phi.index({okp}), geom.nimp).max().item<int64_t>();
+        const int64_t tmin = t0.index({okp}).min().item<int64_t>();
+        const int64_t tmax = (t0 + ntd - 1).index({okp}).max().item<int64_t>();
         const int64_t W = wmax - wmin + 1;
         const int64_t T = tmax - tmin + 1;
-
-        auto gsel = grp.unsqueeze(2).expand_as(valid).index({valid});
-        auto wtsel = wt.unsqueeze(2).expand_as(valid).index({valid});
-        auto qsel = patch.index({valid});
-
         auto flat = torch::zeros({G * W * T}, opts);
-        auto base = (wsel - wmin) * T + (tsel - tmin);
-        flat.index_add_(0, gsel * (W*T) + base, qsel * wtsel);
-        flat.index_add_(0, (gsel + 1) * (W*T) + base, qsel * (1.0 - wtsel));
+
+        const int64_t bs = batch_size > 0 ? batch_size : Nall;
+        for (int64_t b0 = 0; b0 < Nall; b0 += bs) {
+            const int64_t N = std::min(bs, Nall - b0);
+            auto bpc = pc.narrow(0, b0, N), bps = ps.narrow(0, b0, N);
+            auto btc = tc.narrow(0, b0, N), bts = ts.narrow(0, b0, N);
+            auto bq = q.narrow(0, b0, N);
+            auto bt0 = t0.narrow(0, b0, N), bntd = ntd.narrow(0, b0, N);
+            auto bp0 = p0.narrow(0, b0, N), bnpd = npd.narrow(0, b0, N);
+
+            const int64_t NT = bntd.max().item<int64_t>();
+            const int64_t NP = bnpd.max().item<int64_t>();
+            auto tmask = torch::arange(NT, iopts).unsqueeze(0) < bntd.unsqueeze(1); // (N,NT)
+            auto pmask = torch::arange(NP, iopts).unsqueeze(0) < bnpd.unsqueeze(1); // (N,NP)
+
+            auto tedge0 = tbins.min + bt0.to(opts.dtype()) * tbins.size;
+            auto pedge0 = bp0.to(opts.dtype()) * imp;
+            auto tv = bin_integrals(btc, bts, tedge0, tbins.size, NT) * tmask;
+            auto pv = bin_integrals(bpc, bps, pedge0, imp, NP) * pmask;
+
+            // Normalize the truncated patch to the depo charge.
+            auto raw_sum = pv.sum(1) * tv.sum(1);
+            auto patch = pv.unsqueeze(2) * tv.unsqueeze(1); // (N, NP, NT)
+            auto norm = torch::where(raw_sum > 0, bq / raw_sum, torch::zeros_like(raw_sum));
+            patch = patch * norm.view({N, 1, 1});
+
+            if (fluctuate) {
+                auto aq = bq.abs().floor();  // gen casts to int
+                auto rel = patch / bq.view({N,1,1});
+                auto count = aq.view({N,1,1}).expand_as(patch).contiguous();
+                auto prob = torch::clamp(rel, 0.0, 1.0).contiguous();
+                auto number = torch::binomial(count, prob, *fluctuate);
+                number = torch::where(rel >= 1.0, count, number);
+                auto sign = torch::where(bq < 0, -torch::ones_like(bq), torch::ones_like(bq));
+                number = number * sign.view({N,1,1});
+                auto fsum = number.sum({1,2});
+                auto fnorm = torch::where(fsum != 0, bq / fsum, torch::zeros_like(fsum));
+                patch = number * fnorm.view({N,1,1});
+            }
+
+            // Impact weights: fraction of each impact bin's charge going to
+            // the bin's lower impact position.
+            torch::Tensor wt;
+            if (linear) {
+                auto x1 = pedge0.unsqueeze(1) + torch::arange(NP, opts).unsqueeze(0) * imp;
+                auto x2 = x1 + imp;
+                auto c = bpc.unsqueeze(1);
+                auto pos = (bps > 0).unsqueeze(1);
+                auto s = torch::where(pos, bps.unsqueeze(1), torch::ones_like(bps.unsqueeze(1)));
+                auto g1 = torch::exp(-0.5 * ((x1 - c) / s).pow(2));
+                auto g2 = torch::exp(-0.5 * ((x2 - c) / s).pow(2));
+                auto pvsafe = torch::where(pv != 0, pv, torch::ones_like(pv));
+                auto wgaus = -1.0 * s / (x1 - x2) * (g2 - g1) / std::sqrt(2.0*M_PI) / pvsafe
+                    + (c - x2) / (x1 - x2);
+                auto wpoint = (pedge0.unsqueeze(1) + imp - c) / imp;
+                wt = torch::where(pos, wgaus, wpoint.expand_as(wgaus));
+            }
+            else {
+                wt = torch::full({N, NP}, 0.5, opts);
+            }
+
+            // Absolute indices.
+            auto kimp = bp0.unsqueeze(1) + torch::arange(NP, iopts).unsqueeze(0); // (N,NP)
+            auto pvalid = pmask & (kimp >= 0) & (kimp < nimptot);
+            auto wire = torch::floor_divide(kimp, geom.nimp);
+            auto grp = kimp - wire * geom.nimp;
+            auto tick = bt0.unsqueeze(1) + torch::arange(NT, iopts).unsqueeze(0); // (N,NT)
+
+            auto valid = pvalid.unsqueeze(2) & tmask.unsqueeze(1); // (N,NP,NT)
+            auto wsel = wire.unsqueeze(2).expand_as(valid).index({valid});
+            auto tsel = tick.unsqueeze(1).expand_as(valid).index({valid});
+            auto gsel = grp.unsqueeze(2).expand_as(valid).index({valid});
+            auto wtsel = wt.unsqueeze(2).expand_as(valid).index({valid});
+            auto qsel = patch.index({valid});
+
+            auto base = (wsel - wmin) * T + (tsel - tmin);
+            flat.index_add_(0, gsel * (W*T) + base, qsel * wtsel);
+            flat.index_add_(0, (gsel + 1) * (W*T) + base, qsel * (1.0 - wtsel));
+        }
+        const int64_t N = Nall;
 
         ret.charge = flat.view({G, W, T}).to(out_dtype);
         ret.wire0 = wmin;

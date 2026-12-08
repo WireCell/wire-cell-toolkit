@@ -78,6 +78,8 @@ namespace WireCell::SPNG::Sim {
                weight ("linear" strategy, the gen default).  Else split 50/50.
         @param fluctuate If given, apply gen's binomial charge fluctuation
                using this generator.
+        @param batch_size Process at most this many depos at once (bounds
+               the (depos, pitch bins, ticks) patch memory); 0 for all.
 
         Exactly reproduces the binning, truncation, normalization and impact
         weights of Gen::BinnedDiffusion_transform::get_charge_vec().  The grid
@@ -92,7 +94,8 @@ namespace WireCell::SPNG::Sim {
                           const Binning1D& tbins,
                           double nsigma = 3.0,
                           bool linear = true,
-                          std::optional<torch::Generator> fluctuate = std::nullopt);
+                          std::optional<torch::Generator> fluctuate = std::nullopt,
+                          int64_t batch_size = 0);
 
     /** @brief Integrate Gaussians over bins of one axis.
 

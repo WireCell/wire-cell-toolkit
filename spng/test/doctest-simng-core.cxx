@@ -216,6 +216,13 @@ TEST_SUITE("spng simng raster") {
         CHECK(maxdiff < 1e-6);
         CHECK(cg.charge.sum().item<double>() == doctest::Approx(refsum).epsilon(1e-10));
         CHECK(cg.ndepos == 5); // the pc=100 depo lies beyond the plane
+        auto cg2 = gen_raster(torch::tensor(pc, f64), torch::tensor(ps, f64),
+                              torch::tensor(tc, f64), torch::tensor(ts, f64),
+                              torch::tensor(q, f64), g, tb, 3.0, true, std::nullopt, 2);
+        CHECK(cg2.wire0 == cg.wire0);
+        CHECK(cg2.tick0 == cg.tick0);
+        REQUIRE(cg2.charge.sizes() == cg.charge.sizes());
+        CHECK(maxabs(cg2.charge - cg.charge) < 1e-9);
     }
 
     TEST_CASE("gen_raster linear split preserves first moment") {

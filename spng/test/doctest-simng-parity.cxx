@@ -532,7 +532,7 @@ TEST_SUITE("spng simng parity") {
             c["fluctuate"] = false; });
 
         // depos spread over the drift volume, the near region and outside
-        const double ax = faces[0]["anode"].asDouble(), rx = faces[0]["response"].asDouble();
+        const double ax = faces[0]["anode"].asDouble();
         const double cx = faces[0]["cathode"].asDouble();
         std::mt19937 rng(7);
         std::uniform_real_distribution<double> ux(ax - 100, cx + 100), uy(0, 6000), ut(0, 1000*units::us);
