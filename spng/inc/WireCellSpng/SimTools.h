@@ -36,6 +36,11 @@ namespace WireCell::SPNG::SimTools {
     ITorchTensor::vector select_inputs(const TensorIndex& ti, const std::string& datapath,
                                        const std::vector<std::string>& datatypes);
 
+    /// The "chids" tensor associated with a "traces" tensor: same datapath
+    /// with the last element replaced by "chids", else the only "chids" in
+    /// the index, else nullptr.
+    ITorchTensor::pointer find_chids(const TensorIndex& ti, const ITorchTensor::pointer& traces);
+
     /// Find the face with the given ident (or index if no ident matches).
     IAnodeFace::pointer find_face(const IAnodePlane::pointer& anode, int face);
 

@@ -279,4 +279,88 @@ TEST_SUITE("spng simng parity") {
         }
         CHECK(ndiff == 0);
     }
+
+    /// Run noise generation for both and compare statistics.
+    TEST_CASE("noise matches gen IncoherentAddNoise statistically") {
+        setup();
+        auto params = Persist::load("pgrapher/experiment/pdsp/params.jsonnet");
+        cfgit("Random", [&](Configuration& c) { c["seeds"][0] = 1; c["seeds"][1] = 2; });
+        cfgit("EmpiricalNoiseModel", [&](Configuration& c) {
+            c["anode"] = "AnodePlane";
+            c["spectra_file"] = params["files"]["noise"];
+            c["chanstat"] = "";
+            c["nsamples"] = nticks;
+            c["period"] = tick; });
+        cfgit("IncoherentAddNoise", [&](Configuration& c) {
+            c["model"] = "EmpiricalNoiseModel";
+            c["nsamples"] = nticks;
+            c["rng"] = "Random";
+            c["dft"] = "FftwDFT"; });
+        for (bool recycle : {true, false}) {
+            const std::string tn = recycle ? "SPNGSimNoise:recycled" : "SPNGSimNoise:fresh";
+            cfgit(tn, [&](Configuration& c) {
+                c["models"][0] = "EmpiricalNoiseModel";
+                c["nsamples"] = nticks;
+                c["recycle"] = recycle;
+                c["seed"] = 42; });
+        }
+        auto anode = Factory::find_tn<IAnodePlane>("AnodePlane");
+        auto face = SimTools::find_face(anode, 0);
+        auto gadd = Factory::find_tn<IFrameFilter>("IncoherentAddNoise");
+
+        for (int p : {0, 2}) {
+            CAPTURE(p);
+            auto [chids, w2r] = SimTools::channel_rows(
+                SimTools::plane_chids(SimTools::find_plane(face, p)));
+            const int64_t R = chids.size(0);
+            ITrace::vector traces;
+            for (int64_t r = 0; r < R; ++r) {
+                traces.push_back(std::make_shared<Aux::SimpleTrace>(
+                                     chids[r].item<int>(), 0, std::vector<float>(nticks, 0.0f)));
+            }
+            IFrame::pointer in = std::make_shared<Aux::SimpleFrame>(0, 0.0, traces, tick), gout;
+            REQUIRE((*gadd)(in, gout));
+            auto gen = gen_dense(gout, chids);
+
+            Configuration tmd, cmd;
+            tmd["datatype"] = "traces";
+            tmd["datapath"] = "/x/traces";
+            tmd["plane"] = p;
+            cmd["datatype"] = "chids";
+            cmd["datapath"] = "/x/chids";
+            ITorchTensor::vector tens{
+                std::make_shared<SimpleTorchTensor>(torch::zeros({R, (int64_t)nticks}, torch::kFloat32), tmd),
+                std::make_shared<SimpleTorchTensor>(chids, cmd)};
+            auto inset = std::make_shared<SimpleTorchTensorSet>(0, Configuration(), tens);
+
+            // mean amplitude spectrum in 40 frequency bands below Nyquist
+            auto bands = [](const torch::Tensor& w) {
+                auto amp = torch::fft::rfft(w.to(torch::kFloat64), {}, 1).abs().mean(0);
+                const int64_t nb = 40, n = amp.size(0) - 1;
+                return amp.narrow(0, 1, (n / nb) * nb).view({nb, -1}).mean(1);
+            };
+            auto gb = bands(gen);
+            const double grms = gen.pow(2).mean().sqrt().item<double>();
+            for (const std::string tn : {"SPNGSimNoise:recycled", "SPNGSimNoise:fresh"}) {
+                CAPTURE(tn);
+                auto node = Factory::find_tn<ITorchTensorSetFilter>(tn);
+                ITorchTensorSet::pointer out;
+                REQUIRE((*node)(inset, out));
+                torch::Tensor mine;
+                for (const auto& t : *out->tensors()) {
+                    if (t->metadata()["datatype"].asString() == "traces") mine = t->tensor();
+                }
+                REQUIRE(mine.defined());
+                const double mrms = mine.to(torch::kFloat64).pow(2).mean().sqrt().item<double>();
+                auto mb = bands(mine);
+                const double worst = (mb / gb - 1.0).abs().max().item<double>();
+                MESSAGE("plane " << p << " " << tn << " rms gen " << grms << " simng " << mrms
+                        << " worst band ratio dev " << worst);
+                // Recycled normals correlate channels, so one realization
+                // fluctuates at the percent level.
+                CHECK(std::abs(mrms / grms - 1.0) < 0.03);
+                CHECK(worst < 0.05);
+            }
+        }
+    }
 }

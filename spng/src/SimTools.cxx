@@ -50,6 +50,19 @@ namespace WireCell::SPNG::SimTools {
         return ret;
     }
 
+    ITorchTensor::pointer find_chids(const TensorIndex& ti, const ITorchTensor::pointer& traces)
+    {
+        std::string dp = traces->metadata()["datapath"].asString();
+        auto slash = dp.rfind('/');
+        if (slash != std::string::npos) {
+            auto ten = ti.at_path(dp.substr(0, slash) + "/chids");
+            if (ten) return ten;
+        }
+        auto all = ti.of_type("chids");
+        if (all.size() == 1) return all[0];
+        return nullptr;
+    }
+
     IAnodeFace::pointer find_face(const IAnodePlane::pointer& anode, int face)
     {
         auto faces = anode->faces();
