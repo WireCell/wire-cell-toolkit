@@ -19,12 +19,26 @@
 
 namespace WireCell::SPNG::Sim {
 
+    /** @brief Smallest "ladder" size >= n (sizes up to 16 are returned as is).
+
+        With fine=true the ladder is 2^k times one of 16, 18, 20, 24, 28, 30
+        (6 per octave, at most 25% padding), else powers of two.  Ladder sizes
+        are FFT friendly (7-smooth) and few, so DFT plans are reused across
+        events whose data sizes vary: creating a cuFFT plan for a new shape
+        costs ~0.1 s, far more than executing it for a typical plane.
+    */
+    int64_t ladder_size(int64_t n, bool fine = true);
+
     /** @brief Sum over laces of linear convolutions.
 
         @param laces (B, G, S_1..S_s, T) charge per batch, lace, space, time.
         @param kernel (G, K_1..K_s, KT) response per lace.
         @param dft_shape optional DFT sizes for the s+1 convolved dimensions;
-               each must be at least S+K-1.  Empty means exactly S+K-1.
+               each must be at least S+K-1.  Empty means the power of two
+               ladder_size(S+K-1, false), bounding the number of distinct
+               shapes (DFT plans) to a few per dimension.  The batch is
+               zero-padded to ladder_size(B) for the transforms so that
+               plans are reused; the result has B rows.
         @return (B, S_1+K_1-1, ..., T+KT-1) the full linear convolution
                 summed over laces.  Output spatial index o corresponds to
                 input index o - (K-1)/2 for a centered kernel.

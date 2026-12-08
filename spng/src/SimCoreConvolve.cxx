@@ -8,6 +8,21 @@
 
 namespace WireCell::SPNG::Sim {
 
+    int64_t ladder_size(int64_t n, bool fine)
+    {
+        if (n <= 16) return n;
+        static const int64_t fine_rungs[] = {16, 18, 20, 24, 28, 30};
+        for (int64_t p2 = 1; ; p2 *= 2) {
+            if (!fine) {
+                if (16 * p2 >= n) return 16 * p2;
+                continue;
+            }
+            for (auto r : fine_rungs) {
+                if (r * p2 >= n) return r * p2;
+            }
+        }
+    }
+
     torch::Tensor laced_convolve(const torch::Tensor& laces,
                                  const torch::Tensor& kernel,
                                  const std::vector<int64_t>& dft_shape)
@@ -25,7 +40,7 @@ namespace WireCell::SPNG::Sim {
         std::vector<int64_t> lin(nd), shape(nd), kdims(nd), odims(nd);
         for (int64_t d = 0; d < nd; ++d) {
             lin[d] = laces.size(d+2) + kernel.size(d+1) - 1;
-            shape[d] = lin[d];
+            shape[d] = ladder_size(lin[d], false);
             if (!dft_shape.empty()) {
                 if ((int64_t)dft_shape.size() != nd || dft_shape[d] < lin[d]) {
                     throw std::invalid_argument("laced_convolve: bad dft_shape");
@@ -40,16 +55,27 @@ namespace WireCell::SPNG::Sim {
         // number of laces G (forming all G products then summing would hold
         // ~2G spectra of the batch).
         auto rk = kernel.to(laces.dtype());
+        const int64_t B = laces.size(0);
+        const int64_t BP = ladder_size(B);
+        auto places = laces;
+        if (BP != B) {
+            std::vector<int64_t> pshape(laces.sizes().begin(), laces.sizes().end());
+            pshape[0] = BP - B;
+            places = torch::cat({laces, torch::zeros(pshape, laces.options())}, 0);
+        }
         torch::Tensor S;
         const int64_t G = laces.size(1);
         for (int64_t g = 0; g < G; ++g) {
             auto Kg = torch::fft::rfftn(rk[g], shape, kdims);
-            auto Lg = torch::fft::rfftn(laces.select(1, g), shape, odims);
+            auto Lg = torch::fft::rfftn(places.select(1, g), shape, odims);
             Lg.mul_(Kg.unsqueeze(0));
             if (g == 0) S = std::move(Lg);
             else S.add_(Lg);
         }
         auto out = torch::fft::irfftn(S, shape, odims);
+        if (BP != B) {
+            out = out.narrow(0, 0, B);
+        }
         for (int64_t d = 0; d < nd; ++d) {
             if (shape[d] != lin[d]) {
                 out = out.narrow(d+1, 0, lin[d]);

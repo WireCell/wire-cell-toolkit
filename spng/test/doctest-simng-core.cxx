@@ -1,6 +1,7 @@
 /** @file doctest-simng-core.cxx
     @brief Unit tests of the simng core (spng/inc/WireCellSpng/Sim/).
  */
+#include <set>
 #include "WireCellSpng/Sim/Block.h"
 #include "WireCellSpng/Sim/Raster.h"
 #include "WireCellSpng/Sim/Response.h"
@@ -348,6 +349,29 @@ TEST_SUITE("spng simng response") {
 
 TEST_SUITE("spng simng convolve") {
 
+    TEST_CASE("ladder_size is a few FFT-friendly sizes") {
+        CHECK(ladder_size(1) == 1);
+        CHECK(ladder_size(16) == 16);
+        CHECK(ladder_size(17) == 18);
+        CHECK(ladder_size(31) == 32);
+        CHECK(ladder_size(5011) == 5120);
+        CHECK(ladder_size(6199) == 7168);
+        std::set<int64_t> seen;
+        for (int64_t n = 17; n <= 8192; ++n) {
+            const int64_t m = ladder_size(n);
+            REQUIRE(m >= n);
+            CHECK(m < 1.26 * n);
+            int64_t r = m;
+            for (int64_t p : {2, 3, 5, 7}) while (r % p == 0) r /= p;
+            CHECK(r == 1);
+            seen.insert(m);
+        }
+        CHECK(seen.size() <= 6 * 10);  // 6 per octave
+        CHECK(ladder_size(17, false) == 32);
+        CHECK(ladder_size(5011, false) == 8192);
+        CHECK(ladder_size(4096, false) == 4096);
+    }
+
     TEST_CASE("laced_convolve equals direct sum of 2D convolutions") {
         auto gen = torch::make_generator<torch::CPUGeneratorImpl>(3);
         auto x = torch::rand({2, 3, 5, 7}, gen, f64);
@@ -364,6 +388,11 @@ TEST_SUITE("spng simng convolve") {
         CHECK(maxabs(y - ref) < 1e-10);
         auto y2 = laced_convolve(x, k, {16, 16});
         CHECK(maxabs(y2 - ref) < 1e-10);
+        // A batch not on the ladder (17 -> 18) is padded internally.
+        auto x17 = torch::rand({17, 3, 5, 7}, gen, f64);
+        auto y17 = laced_convolve(x17, k);
+        REQUIRE(y17.size(0) == 17);
+        CHECK(maxabs(y17[16] - laced_convolve(x17.narrow(0, 16, 1), k)[0]) < 1e-10);
     }
 
     TEST_CASE("block_convolve matches dense laced convolution") {
