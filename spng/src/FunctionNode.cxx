@@ -37,11 +37,12 @@ namespace WireCell::SPNG {
         update(cfg, cfg1);
         update(cfg, cfg2);
 
+        // Same keys as configure() reads.
         for (const auto& [kind, datapath] : m_input_datapath) {
-            cfg["input_datapath"][kind] = datapath;
+            cfg["input_tensors"][kind] = datapath;
         }
         for (const auto& [kind, datapath] : m_output_datapath) {
-            cfg["output_datapath"][kind] = datapath;
+            cfg["output_tensors"][kind] = datapath;
         }
 
         cfg["keep_unselected"] = m_keep_unselected;

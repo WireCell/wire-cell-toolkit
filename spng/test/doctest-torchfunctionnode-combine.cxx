@@ -85,3 +85,27 @@ TEST_CASE("spng torchfunctionnode transform sees set ident and metadata") {
     CHECK(node.seen_md["run"].asInt() == 42);
     CHECK(out->ident() == 7);
 }
+
+namespace {
+    struct Registered : public TorchFunctionNode {
+        Registered() : TorchFunctionNode("TestRegistered") {
+            register_input("traces", "/in/traces");
+            register_output("signal", "/out/signal");
+        }
+        std::string in_dp() const { return input_datapath("traces"); }
+        std::string out_dp() const { return output_datapath("signal"); }
+    };
+}
+
+TEST_CASE("spng functionnode default configuration round trips datapaths") {
+    Registered node;
+    auto cfg = node.default_configuration();
+    // The keys default_configuration() writes are the ones configure() reads.
+    REQUIRE(cfg["input_tensors"]["traces"].asString() == "/in/traces");
+    REQUIRE(cfg["output_tensors"]["signal"].asString() == "/out/signal");
+    cfg["input_tensors"]["traces"] = "/other/traces";
+    cfg["output_tensors"]["signal"] = "/other/signal";
+    node.configure(cfg);
+    CHECK(node.in_dp() == "/other/traces");
+    CHECK(node.out_dp() == "/other/signal");
+}
