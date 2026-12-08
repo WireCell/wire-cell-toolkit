@@ -37,6 +37,15 @@ namespace WireCell::SPNG::SimTools {
     ITorchTensor::vector select_inputs(const TensorIndex& ti, const std::string& datapath,
                                        const std::vector<std::string>& datatypes);
 
+    /** @brief The index without the given tensors and their descendants.
+
+        Descendants are found through the "parent" metadata.  The result
+        keeps the ident and metadata of ti.  Nodes that consume their inputs
+        use this so intermediate tensors (eg each plane's charge) do not
+        accumulate along a pass-through pipeline.
+    */
+    TensorIndex without(const TensorIndex& ti, const ITorchTensor::vector& drop);
+
     /// The "chids" tensor associated with a "traces" tensor: same datapath
     /// with the last element replaced by "chids", else the only "chids" in
     /// the index, else nullptr.

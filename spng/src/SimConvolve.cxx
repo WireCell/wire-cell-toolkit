@@ -113,4 +113,20 @@ namespace WireCell::SPNG {
         }
         return out;
     }
+
+    ITorchTensor::vector SimConvolve::consumed(const TensorIndex& ti) const
+    {
+        return SimTools::match_plane(
+            SimTools::select_inputs(ti, input_datapath("charge"), {"charge"}),
+            m_anode_ident, m_face_ident, m_cfg.plane);
+    }
+
+    TensorIndex SimConvolve::combine_tensors(TensorIndex input, TensorIndex produced) const
+    {
+        if (m_cfg.keep_input) {
+            return TorchFunctionNode::combine_tensors(std::move(input), std::move(produced));
+        }
+        auto kept = SimTools::without(input, consumed(input));
+        return TorchFunctionNode::combine_tensors(std::move(kept), std::move(produced));
+    }
 }

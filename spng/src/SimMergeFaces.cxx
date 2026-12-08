@@ -8,7 +8,6 @@
 #include "WireCellUtil/Exceptions.h"
 
 #include <map>
-#include <set>
 
 WIRECELL_FACTORY(SPNGSimMergeFaces,
                  WireCell::SPNG::SimMergeFaces,
@@ -114,16 +113,12 @@ namespace WireCell::SPNG {
 
     TensorIndex SimMergeFaces::combine_tensors(TensorIndex input, TensorIndex produced) const
     {
-        std::set<ITorchTensor::pointer> drop;
+        ITorchTensor::vector drop;
         for (const auto& ten : consumed(input)) {
-            drop.insert(ten);
-            if (auto ch = SimTools::find_chids(input, ten)) drop.insert(ch);
+            drop.push_back(ten);
+            if (auto ch = SimTools::find_chids(input, ten)) drop.push_back(ch);
         }
-        ITorchTensor::vector keep;
-        for (const auto& ten : input.tensors()) {
-            if (!drop.count(ten)) keep.push_back(ten);
-        }
-        for (const auto& ten : produced.tensors()) keep.push_back(ten);
-        return TensorIndex(input.ident(), input.metadata(), keep);
+        auto kept = SimTools::without(input, drop);
+        return TorchFunctionNode::combine_tensors(std::move(kept), std::move(produced));
     }
 }

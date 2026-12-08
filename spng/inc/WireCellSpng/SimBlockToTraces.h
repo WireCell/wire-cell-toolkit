@@ -19,11 +19,13 @@ namespace WireCell::SPNG {
         std::string tag{"signal"};
         std::string datapath_format{"/sim/{anode}/{face}/{plane}/{tag}/traces"};
         std::string chids_datapath_format{"/sim/{anode}/{face}/{plane}/{tag}/chids"};
+        /// Keep the consumed input tensors in the output set (default: drop them).
+        bool keep_input{false};
     };
 }
 BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimBlockToTracesConfig, anode, face, plane,
                         long_responses, long_padding, tick, tag,
-                        datapath_format, chids_datapath_format);
+                        datapath_format, chids_datapath_format, keep_input);
 
 namespace WireCell::SPNG {
 
@@ -39,7 +41,11 @@ namespace WireCell::SPNG {
         virtual WireCell::Configuration default_configuration() const;
         virtual void configure(const WireCell::Configuration& cfg);
         virtual TensorIndex transform_tensors(TensorIndex ti) const;
+        /// Drops the consumed inputs unless keep_input.
+        virtual TensorIndex combine_tensors(TensorIndex input, TensorIndex produced) const;
     private:
+        /// The input tensors this node consumes.
+        ITorchTensor::vector consumed(const TensorIndex& ti) const;
         SimBlockToTracesConfig m_cfg;
         torch::Tensor m_chids, m_wire2row;
         int64_t m_nwires{0};

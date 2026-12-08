@@ -26,11 +26,13 @@ namespace WireCell::SPNG {
         double threshold{-1.0};         ///< drop output chunks not above this |value|
         std::string tag{"signal"};
         std::string datapath_format{"/sim/{anode}/{face}/{plane}/{tag}"};
+        /// Keep the consumed input tensors in the output set (default: drop them).
+        bool keep_input{false};
     };
 }
 BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimBlockConvolveConfig, geometry, field_response,
                         plane, anode, face, short_responses, overall_short_padding, tick, response_file,
-                        nimp, batch_size, threshold, tag, datapath_format);
+                        nimp, batch_size, threshold, tag, datapath_format, keep_input);
 
 namespace WireCell::SPNG {
 
@@ -50,7 +52,11 @@ namespace WireCell::SPNG {
         virtual WireCell::Configuration default_configuration() const;
         virtual void configure(const WireCell::Configuration& cfg);
         virtual TensorIndex transform_tensors(TensorIndex ti) const;
+        /// Drops the consumed inputs unless keep_input.
+        virtual TensorIndex combine_tensors(TensorIndex input, TensorIndex produced) const;
     private:
+        /// The input tensors this node consumes.
+        ITorchTensor::vector consumed(const TensorIndex& ti) const;
         SimBlockConvolveConfig m_cfg;
         torch::Tensor m_kernel;
         std::vector<int64_t> m_steps;

@@ -1,6 +1,7 @@
 /** @file SimTools.cxx
     @brief simng node-side helpers.  See SimTools.h.
  */
+#include <set>
 #include "WireCellSpng/SimTools.h"
 
 #include "WireCellIface/IFieldResponse.h"
@@ -53,6 +54,34 @@ namespace WireCell::SPNG::SimTools {
             }
         }
         return ret;
+    }
+
+    TensorIndex without(const TensorIndex& ti, const ITorchTensor::vector& drop)
+    {
+        std::set<std::string> gone;
+        for (const auto& t : drop) {
+            gone.insert(t->metadata()["datapath"].asString());
+        }
+        auto all = ti.tensors();
+        bool grew = true;
+        while (grew) {          // propagate to descendants
+            grew = false;
+            for (const auto& t : all) {
+                const auto& md = t->metadata();
+                const auto dp = md["datapath"].asString();
+                if (gone.count(dp)) continue;
+                const auto pp = md["parent"].asString();
+                if (!pp.empty() && gone.count(pp)) {
+                    gone.insert(dp);
+                    grew = true;
+                }
+            }
+        }
+        ITorchTensor::vector keep;
+        for (const auto& t : all) {
+            if (!gone.count(t->metadata()["datapath"].asString())) keep.push_back(t);
+        }
+        return TensorIndex(ti.ident(), ti.metadata(), keep);
     }
 
     ITorchTensor::pointer find_chids(const TensorIndex& ti, const ITorchTensor::pointer& traces)

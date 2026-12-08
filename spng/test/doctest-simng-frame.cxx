@@ -4,6 +4,8 @@
  */
 #include "WireCellSpng/SimFrame.h"
 #include "WireCellSpng/SimMergeFaces.h"
+#include "WireCellSpng/SimTools.h"
+#include "WireCellSpng/TensorIndex.h"
 #include "WireCellSpng/TdmToFrame.h"
 #include "WireCellSpng/SimpleTorchTensor.h"
 #include "WireCellSpng/SimpleTorchTensorSet.h"
@@ -119,4 +121,21 @@ TEST_CASE("spng simng merge faces sums shared channels") {
     CHECK(traces[0][0].item<double>() == doctest::Approx(1.0));
     CHECK(traces[2][0].item<double>() == doctest::Approx(11.0));
     CHECK(traces[3][0].item<double>() == doctest::Approx(10.0));
+}
+
+TEST_CASE("spng simng without drops tensors and their descendants") {
+    auto mk = [](const std::string& dp, const std::string& parent) {
+        Configuration md;
+        md["datatype"] = "test"; md["datapath"] = dp;
+        if (!parent.empty()) md["parent"] = parent;
+        return std::make_shared<SimpleTorchTensor>(torch::zeros({1}), md);
+    };
+    auto a = mk("/a", ""), a1 = mk("/a/1", "/a"), a11 = mk("/a/1/1", "/a/1"), b = mk("/b", "");
+    Configuration smd; smd["k"] = 1;
+    TensorIndex ti(4, smd, ITorchTensor::vector{a, a1, a11, b});
+    auto kept = SimTools::without(ti, {a});
+    CHECK(kept.ident() == 4);
+    CHECK(kept.metadata()["k"].asInt() == 1);
+    REQUIRE(kept.tensors().size() == 1);
+    CHECK(kept.tensors()[0] == b);
 }

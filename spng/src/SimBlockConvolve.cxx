@@ -98,4 +98,24 @@ namespace WireCell::SPNG {
         }
         return out;
     }
+
+    ITorchTensor::vector SimBlockConvolve::consumed(const TensorIndex& ti) const
+    {
+        ITorchTensor::vector ret;
+        for (const auto& t : SimTools::match_plane(
+                 SimTools::select_inputs(ti, input_datapath("block"), {"block"}),
+                 m_cfg.anode, m_cfg.face, m_cfg.geometry == "plane" ? m_cfg.plane : -1)) {
+            if (t->metadata()["grid"].asString() != "cells") ret.push_back(t);
+        }
+        return ret;
+    }
+
+    TensorIndex SimBlockConvolve::combine_tensors(TensorIndex input, TensorIndex produced) const
+    {
+        if (m_cfg.keep_input) {
+            return TorchFunctionNode::combine_tensors(std::move(input), std::move(produced));
+        }
+        auto kept = SimTools::without(input, consumed(input));
+        return TorchFunctionNode::combine_tensors(std::move(kept), std::move(produced));
+    }
 }
