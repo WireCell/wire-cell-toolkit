@@ -122,12 +122,26 @@ int main(int argc, char* argv[])
 
     std::cout << "ndepos=" << N << " device=" << devname << " batch=" << bsize << "\n";
 
+    // Dense raster alone (gen BinnedDiffusion), then raster + convolution.
+    double traster = timeit(dev, repeat, [&]() {
+        gen_raster(pitch, sigT, time, sigL / speed, q, geom, tb, 3.0, true,
+                   std::nullopt, bsize > 0 ? 100 * bsize : 0);
+    });
+    std::cout << "raster   " << traster << " s  peak " << peak_gb(dev) << " GB\n";
+    LacedConvolver conv(kern);   // float32, cached kernel spectra
+    double tconv = timeit(dev, repeat, [&]() {
+        auto cg = gen_raster(pitch, sigT, time, sigL / speed, q, geom, tb, 3.0, true,
+                             std::nullopt, bsize > 0 ? 100 * bsize : 0);
+        conv(cg.charge.unsqueeze(0));
+    });
+    std::cout << "dense32  " << tconv << " s  peak " << peak_gb(dev) << " GB  (LacedConvolver float32)\n";
+
     // Dense (gen algorithm).
     double ndense = 0;
     double tdense = timeit(dev, repeat, [&]() {
         auto cg = gen_raster(pitch, sigT, time, sigL / speed, q, geom, tb, 3.0, true,
                              std::nullopt, bsize > 0 ? 100 * bsize : 0);
-        auto out = laced_convolve(cg.charge.unsqueeze(0), kern);
+        auto out = laced_convolve(cg.charge.unsqueeze(0), kern);  // float64, uncached
         ndense = out.numel();
     });
     std::cout << "dense    " << tdense << " s  peak " << peak_gb(dev) << " GB  (output " << ndense << " samples)\n";

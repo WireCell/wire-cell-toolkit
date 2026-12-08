@@ -18,6 +18,7 @@
 #include "WireCellIface/IDepo.h"
 #include "WireCellUtil/Configuration.h"
 #include "WireCellSpng/TensorIndex.h"
+#include "WireCellSpng/Sim/Convolve.h"
 
 #include <string>
 #include <vector>
@@ -36,6 +37,14 @@ namespace WireCell::SPNG::SimTools {
     */
     ITorchTensor::vector select_inputs(const TensorIndex& ti, const std::string& datapath,
                                        const std::vector<std::string>& datatypes);
+
+    /** @brief LacedConvolver options from node configuration.
+
+        precision: "float" (default, gen's precision) or "double"; cache and
+        lace budgets in MB.
+    */
+    Sim::LacedConvolver::Options conv_options(const std::string& precision,
+                                              double cache_mb, double lace_mb);
 
     /** @brief The index without the given tensors and their descendants.
 

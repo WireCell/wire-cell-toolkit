@@ -50,11 +50,13 @@ namespace WireCell::SPNG {
                                          m_cfg.overall_short_padding, m_cfg.tick);
         const int64_t R = it.region_size.size();
         m_npad = (int64_t)std::round((R - 1) / 2.0);
-        m_kernel = to(Sim::gen_dense_kernel(it, m_npad));
+        m_conv = std::make_shared<Sim::LacedConvolver>(
+            Sim::gen_dense_kernel(it, m_npad),
+            SimTools::conv_options(m_cfg.precision, m_cfg.cache_mb, m_cfg.lace_mb));
         m_long_pad = (int64_t)(m_cfg.long_padding / m_cfg.tick);
         m_long = torch::Tensor();
         m_long_nticks = -1;
-        log->debug("plane {} kernel {} npad {}", m_cfg.plane, to_string(m_kernel.sizes()), m_npad);
+        log->debug("plane {} kernel {} npad {}", m_cfg.plane, to_string(m_conv->kernel().sizes()), m_npad);
     }
 
     TensorIndex SimConvolve::transform_tensors(TensorIndex ti) const
@@ -70,9 +72,15 @@ namespace WireCell::SPNG {
             const int64_t wire0 = imd["wire0"].asInt64();
             const int64_t tick0 = imd["tick0"].asInt64();
             auto charge = in->tensor();
-            auto traces = torch::zeros({nwires, nticks}, charge.options());
+            auto traces = torch::zeros({nwires, nticks},
+                                       charge.options().dtype(m_conv->options().dtype));
             if (charge.numel() > 0) {
-                auto full = Sim::laced_convolve(charge.unsqueeze(0), m_kernel)[0];
+                // DFT sizes capped at the best length of a whole-plane grid
+                const auto& kern = m_conv->kernel();
+                const std::vector<int64_t> cap{
+                    Sim::smooth_size(nwires + kern.size(1) - 1),
+                    Sim::smooth_size(nticks + kern.size(2) - 1)};
+                auto full = m_conv->capped(charge.unsqueeze(0), cap)[0];
                 // full row r is wire wire0 - npad + r; col c is tick tick0 + c.
                 const int64_t w0 = wire0 - m_npad;
                 const int64_t a = std::max<int64_t>(0, w0);
@@ -84,12 +92,13 @@ namespace WireCell::SPNG {
                 }
             }
             if (! m_cfg.long_responses.empty()) {
-                if (m_long_nticks != nticks) {
-                    m_long = to(SimTools::long_response(m_cfg.long_responses, nticks, m_cfg.tick));
+                if (m_long_nticks != nticks || m_long.device() != traces.device()) {
+                    m_long_n = fft_best_length(nticks + m_long_pad);
+                    auto lr = SimTools::long_response(m_cfg.long_responses, nticks, m_cfg.tick);
+                    m_long = torch::fft::rfft(lr.to(traces.device()).to(traces.scalar_type()), m_long_n, -1);
                     m_long_nticks = nticks;
                 }
-                const int64_t n = fft_best_length(nticks + m_long_pad);
-                traces = Sim::convolve_time(traces, m_long, n);
+                traces = Sim::convolve_time_spectrum(traces, m_long, m_long_n);
             }
 
             // Sum wire segments into channels.

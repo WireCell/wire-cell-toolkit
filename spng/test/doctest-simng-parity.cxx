@@ -665,22 +665,6 @@ TEST_SUITE("spng simng parity") {
             return;
         }
         setup();
-        for (const std::string dev : {"cpu", "gpu"}) {
-            cfgit("SPNGSimCharge:" + dev, [&](Configuration& c) {
-                c["anode"] = "AnodePlane"; c["plane"] = 1; c["tick"] = tick;
-                c["readout_time"] = readout; c["drift_speed"] = drift_speed; c["device"] = dev; });
-            cfgit("SPNGSimConvolve:" + dev, [&](Configuration& c) {
-                c["anode"] = "AnodePlane"; c["plane"] = 1;
-                c["short_responses"][0] = "ColdElecResponse"; c["tick"] = tick; c["device"] = dev; });
-            cfgit("SPNGSimBlockCharge:" + dev, [&](Configuration& c) {
-                c["anode"] = "AnodePlane"; c["plane"] = 1; c["tick"] = tick;
-                c["readout_time"] = readout; c["drift_speed"] = drift_speed; c["device"] = dev; });
-            cfgit("SPNGSimBlockConvolve:" + dev, [&](Configuration& c) {
-                c["plane"] = 1; c["short_responses"][0] = "ColdElecResponse"; c["tick"] = tick;
-                c["device"] = dev; });
-            cfgit("SPNGSimBlockToTraces:" + dev, [&](Configuration& c) {
-                c["anode"] = "AnodePlane"; c["plane"] = 1; c["device"] = dev; });
-        }
         auto depos = make_depos(15, 99);
         Configuration md;
         md["datatype"] = "depos";
@@ -688,20 +672,47 @@ TEST_SUITE("spng simng parity") {
         auto inset = std::make_shared<SimpleTorchTensorSet>(
             0, Configuration(),
             ITorchTensor::vector{std::make_shared<SimpleTorchTensor>(SimTools::depos_tensor(depos), md)});
-        auto dc = of_type(run_chain(inset, {"SPNGSimCharge:cpu", "SPNGSimConvolve:cpu"}), "traces");
-        auto dg = of_type(run_chain(inset, {"SPNGSimCharge:gpu", "SPNGSimConvolve:gpu"}), "traces");
-        auto bc = of_type(run_chain(inset, {"SPNGSimBlockCharge:cpu", "SPNGSimBlockConvolve:cpu",
-                                            "SPNGSimBlockToTraces:cpu"}), "traces");
-        auto bg = of_type(run_chain(inset, {"SPNGSimBlockCharge:gpu", "SPNGSimBlockConvolve:gpu",
-                                            "SPNGSimBlockToTraces:gpu"}), "traces");
-        CHECK(dg.device().is_cuda());
-        CHECK(bg.device().is_cuda());
-        const double sd = dc.abs().max().item<double>();
-        const double sb = bc.abs().max().item<double>();
-        const double ed = (dc - dg.cpu()).abs().max().item<double>();
-        const double eb = (bc - bg.cpu()).abs().max().item<double>();
-        MESSAGE("cpu vs gpu: dense " << ed/sd << " block " << eb/sb);
-        CHECK(ed < 1e-9 * sd);
-        CHECK(eb < 1e-9 * sb);
+        // float (default, gen's precision): rounding-level agreement;
+        // double: CPU and GPU agree to ~1e-15.
+        for (const std::string prec : {"float", "double"}) {
+            CAPTURE(prec);
+            for (const std::string dev : {"cpu", "gpu"}) {
+                const std::string sfx = prec + dev;
+                cfgit("SPNGSimCharge:" + sfx, [&](Configuration& c) {
+                    c["anode"] = "AnodePlane"; c["plane"] = 1; c["tick"] = tick; c["precision"] = prec;
+                    c["readout_time"] = readout; c["drift_speed"] = drift_speed; c["device"] = dev; });
+                cfgit("SPNGSimConvolve:" + sfx, [&](Configuration& c) {
+                    c["anode"] = "AnodePlane"; c["plane"] = 1; c["precision"] = prec;
+                    c["short_responses"][0] = "ColdElecResponse"; c["tick"] = tick; c["device"] = dev; });
+                cfgit("SPNGSimBlockCharge:" + sfx, [&](Configuration& c) {
+                    c["anode"] = "AnodePlane"; c["plane"] = 1; c["tick"] = tick; c["precision"] = prec;
+                    c["readout_time"] = readout; c["drift_speed"] = drift_speed; c["device"] = dev; });
+                cfgit("SPNGSimBlockConvolve:" + sfx, [&](Configuration& c) {
+                    c["plane"] = 1; c["short_responses"][0] = "ColdElecResponse"; c["tick"] = tick;
+                    c["precision"] = prec; c["device"] = dev; });
+                cfgit("SPNGSimBlockToTraces:" + sfx, [&](Configuration& c) {
+                    c["anode"] = "AnodePlane"; c["plane"] = 1; c["device"] = dev; });
+            }
+            auto chain = [&](const std::vector<std::string>& types, const std::string& dev) {
+                std::vector<std::string> tns;
+                for (const auto& t : types) tns.push_back(t + ":" + prec + dev);
+                return of_type(run_chain(inset, tns), "traces").to(torch::kFloat64);
+            };
+            const std::vector<std::string> dense{"SPNGSimCharge", "SPNGSimConvolve"};
+            const std::vector<std::string> block{"SPNGSimBlockCharge", "SPNGSimBlockConvolve",
+                                                 "SPNGSimBlockToTraces"};
+            auto dc = chain(dense, "cpu"), dg = chain(dense, "gpu");
+            auto bc = chain(block, "cpu"), bg = chain(block, "gpu");
+            CHECK(dg.device().is_cuda());
+            CHECK(bg.device().is_cuda());
+            const double sd = dc.abs().max().item<double>();
+            const double sb = bc.abs().max().item<double>();
+            const double ed = (dc - dg.cpu()).abs().max().item<double>();
+            const double eb = (bc - bg.cpu()).abs().max().item<double>();
+            MESSAGE(prec << " cpu vs gpu: dense " << ed/sd << " block " << eb/sb);
+            const double tol = prec == "float" ? 1e-5 : 1e-9;
+            CHECK(ed < tol * sd);
+            CHECK(eb < tol * sb);
+        }
     }
 }

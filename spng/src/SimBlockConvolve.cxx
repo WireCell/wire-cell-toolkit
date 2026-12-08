@@ -51,7 +51,8 @@ namespace WireCell::SPNG {
         else {
             raise<ValueError>("SimBlockConvolve: unknown geometry \"%s\"", m_cfg.geometry);
         }
-        m_kernel = to(m_kernel);
+        m_conv = std::make_shared<Sim::LacedConvolver>(
+            m_kernel, SimTools::conv_options(m_cfg.precision, m_cfg.cache_mb, m_cfg.lace_mb));
         log->debug("kernel {} steps {}", to_string(m_kernel.sizes()), m_steps.size());
     }
 
@@ -74,13 +75,13 @@ namespace WireCell::SPNG {
             auto qb = SimTools::tensors_block(ti, in);
             Sim::Block ib;
             if (qb.empty()) {
-                ib = Sim::block_convolve(qb, m_kernel.to(qb.data.dtype()), m_steps);
+                ib = Sim::block_convolve(qb, *m_conv, m_steps);
             }
             else {
                 const int64_t bs = m_cfg.batch_size > 0 ? m_cfg.batch_size : qb.nbatches();
                 std::vector<Sim::Block> parts;
                 for (const auto& part : Sim::split(qb, bs)) {
-                    parts.push_back(Sim::block_convolve(part, m_kernel.to(qb.data.dtype()), m_steps));
+                    parts.push_back(Sim::block_convolve(part, *m_conv, m_steps));
                 }
                 ib = parts.size() == 1 ? parts[0] : Sim::concat(parts);
                 if (m_cfg.threshold >= 0) {

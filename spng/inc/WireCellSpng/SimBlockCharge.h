@@ -32,6 +32,9 @@ namespace WireCell::SPNG {
         /// Chunk shape in super-grid cells (wires or pixels) and ticks.
         std::vector<int> chunk{2, 256};
         int batch_size{0};       ///< depos per rasterization batch, 0 for all
+        /// Charge block precision after rasterization (which is float64):
+        /// "float" (default) or "double".
+        std::string precision{"float"};
         double threshold{-1.0};  ///< drop chunks not above this |value|
         bool normalize{true};    ///< rescale each box to its charge
         std::string tag{"qblock"};
@@ -41,7 +44,7 @@ namespace WireCell::SPNG {
 BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimBlockChargeConfig, geometry, anode, face, plane,
                         pixel_origin, pixel_pitch, npixels, nimp, tick, start_time,
                         readout_time, drift_speed, nsigma, npoints, chunk, batch_size,
-                        threshold, normalize, tag, datapath_format);
+                        threshold, normalize, tag, datapath_format, precision);
 
 namespace WireCell::SPNG {
 

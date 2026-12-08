@@ -17,6 +17,8 @@
 
 #include "WireCellSpng/Sim/Block.h"
 
+#include <memory>
+
 namespace WireCell::SPNG::Sim {
 
     /** @brief Smallest "ladder" size >= n (sizes up to 16 are returned as is).
@@ -28,6 +30,68 @@ namespace WireCell::SPNG::Sim {
         costs ~0.1 s, far more than executing it for a typical plane.
     */
     int64_t ladder_size(int64_t n, bool fine = true);
+
+    /** @brief Smallest of {2^a, 3 * 2^a} >= n (sizes up to 16 as is).
+
+        The DFT size ladder: at most 1.5x padding per dimension and two
+        sizes per octave, so DFT plans and cached kernel spectra are reused
+        across events.
+    */
+    int64_t snap_size(int64_t n);
+
+    /// Smallest 2^a 3^b 5^c 7^d >= n (an FFT-friendly size with little padding).
+    int64_t smooth_size(int64_t n);
+
+    /** @brief Laced convolution with cached kernel spectra.
+
+        Holds one lace kernel (G, K_1..K_s, KT) and computes the sum over
+        laces of linear convolutions (see laced_convolve()).  Compared with
+        the free function it
+
+        - computes in a chosen precision (float32 by default: gen's own
+          DepoTransform convolves in complex<float>),
+        - caches the kernel spectra per DFT shape and device (LRU, bounded
+          by cache_bytes; an entry larger than half of it is not cached),
+        - transforms as many laces per batched DFT as fit in lace_bytes
+          (memory stays bounded; one lace at a time at worst).
+
+        Not copyable; operator() is safe to call from several threads.
+    */
+    class LacedConvolver {
+    public:
+        struct Options {
+            torch::ScalarType dtype{torch::kFloat32}; ///< kFloat32 or kFloat64
+            int64_t cache_bytes{1536LL << 20};        ///< kernel spectra cache
+            int64_t lace_bytes{1024LL << 20};         ///< signal spectra per batched DFT
+        };
+        LacedConvolver(const torch::Tensor& kernel, Options opt);
+        explicit LacedConvolver(const torch::Tensor& kernel) : LacedConvolver(kernel, Options{}) {}
+        LacedConvolver(const LacedConvolver&) = delete;
+        LacedConvolver& operator=(const LacedConvolver&) = delete;
+
+        /// As laced_convolve(laces, kernel, dft_shape); the result has the
+        /// compute dtype.  An empty dft_shape means snap_size(S+K-1).
+        torch::Tensor operator()(const torch::Tensor& laces,
+                                 const std::vector<int64_t>& dft_shape = {}) const;
+
+        /// As operator() with each DFT size min(snap_size(S+K-1), cap[d]),
+        /// cap[d] >= S+K-1.  With caps set to smooth_size() of the largest
+        /// possible input (eg the whole plane), large inputs share one fixed,
+        /// little-padded shape (one DFT plan, one cached kernel spectrum).
+        torch::Tensor capped(const torch::Tensor& laces, const std::vector<int64_t>& cap) const;
+
+        const torch::Tensor& kernel() const { return m_kernel; }
+        const Options& options() const { return m_opt; }
+        /// Number of cached spectra entries (for tests).
+        size_t ncached() const;
+
+    private:
+        torch::Tensor m_kernel;   // compute dtype, CPU or any device
+        Options m_opt;
+        struct Cache;
+        std::shared_ptr<Cache> m_cache;
+        torch::Tensor spectra(const std::vector<int64_t>& shape, const torch::Device& dev) const;
+    };
 
     /** @brief Sum over laces of linear convolutions.
 
@@ -62,6 +126,10 @@ namespace WireCell::SPNG::Sim {
     Block block_convolve(const Block& signal, const torch::Tensor& kernel,
                          const std::vector<int64_t>& steps);
 
+    /// block_convolve() with a LacedConvolver (cached spectra, its precision).
+    Block block_convolve(const Block& signal, const LacedConvolver& conv,
+                         const std::vector<int64_t>& steps);
+
     /** @brief Reorganize fine-grid boxes into laces.
 
         (B, S_1*n_1, ..., S_s*n_s, T) -> (B, prod(n), S_1..S_s, T), with lace
@@ -78,6 +146,11 @@ namespace WireCell::SPNG::Sim {
     */
     torch::Tensor convolve_time(const torch::Tensor& x, const torch::Tensor& kernel,
                                 int64_t n = -1);
+
+    /// convolve_time() with the kernel given as its rfft of size n (so it can
+    /// be cached); x is transformed in the spectrum's precision.
+    torch::Tensor convolve_time_spectrum(const torch::Tensor& x, const torch::Tensor& kspec,
+                                         int64_t n);
 
 }
 

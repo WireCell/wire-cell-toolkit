@@ -5,6 +5,7 @@
 #define WIRECELL_SPNG_SIMCONVOLVE
 
 #include "WireCellSpng/TorchFunctionNode.h"
+#include "WireCellSpng/Sim/Convolve.h"
 #include "WireCellIface/IAnodePlane.h"
 #include "WireCellUtil/HanaJsonCPP.h"
 #include "WireCellUtil/Units.h"
@@ -20,6 +21,11 @@ namespace WireCell::SPNG {
         std::vector<std::string> long_responses{};   ///< IWaveform, eg RC
         double long_padding{1.5 * units::ms};        ///< gen PIR parameter
         double tick{0.5 * units::us};   ///< readout period
+        /// DFT precision: "float" (gen's own) or "double".  Output traces
+        /// have this precision.
+        std::string precision{"float"};
+        double cache_mb{1536};          ///< kernel spectra cache budget
+        double lace_mb{1024};           ///< signal spectra per batched DFT
         std::string tag{"signal"};
         std::string datapath_format{"/sim/{anode}/{face}/{plane}/{tag}/traces"};
         std::string chids_datapath_format{"/sim/{anode}/{face}/{plane}/{tag}/chids"};
@@ -29,7 +35,8 @@ namespace WireCell::SPNG {
 }
 BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimConvolveConfig, anode, face, plane, field_response,
                         short_responses, overall_short_padding, long_responses, long_padding,
-                        tick, tag, datapath_format, chids_datapath_format, keep_input);
+                        tick, precision, cache_mb, lace_mb, tag, datapath_format,
+                        chids_datapath_format, keep_input);
 
 namespace WireCell::SPNG {
 
@@ -55,14 +62,15 @@ namespace WireCell::SPNG {
         /// The input tensors this node consumes.
         ITorchTensor::vector consumed(const TensorIndex& ti) const;
         SimConvolveConfig m_cfg;
-        torch::Tensor m_kernel;   ///< (G, K, nshort) on device
+        std::shared_ptr<Sim::LacedConvolver> m_conv; ///< kernel (G, K, nshort) + cached spectra
         torch::Tensor m_chids;    ///< (nchannels,) unique channel IDs
         torch::Tensor m_wire2row; ///< (nwires,) channel row of each wire
         int64_t m_npad{0};
         int m_anode_ident{-1}, m_face_ident{-1};
         int64_t m_long_pad{0};
-        mutable torch::Tensor m_long; ///< long response, lazily sized
+        mutable torch::Tensor m_long; ///< rfft of the long response, lazily sized
         mutable int64_t m_long_nticks{-1};
+        mutable int64_t m_long_n{0};  ///< its DFT size
     };
 }
 

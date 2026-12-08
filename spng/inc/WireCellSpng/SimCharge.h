@@ -25,13 +25,15 @@ namespace WireCell::SPNG {
         bool linear{true};       ///< gen "linear" impact split (else 50/50)
         bool fluctuate{false};   ///< gen binomial fluctuation of the patches
         int seed{-1};            ///< generator seed
-        int batch_size{0};       ///< depos per rasterization batch, 0 for all
+        int batch_size{0};       ///< depos per rasterization batch, 0 for no limit
+        /// Charge grid precision: "float" (gen's own) or "double".
+        std::string precision{"float"};
         std::string tag{"charge"};
         std::string datapath_format{"/sim/{anode}/{face}/{plane}/charge"};
     };
 }
 BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimChargeConfig, anode, face, plane, tick, start_time,
-                        readout_time, drift_speed, nsigma, linear, fluctuate, seed, batch_size, tag,
+                        readout_time, drift_speed, nsigma, linear, fluctuate, seed, batch_size, precision, tag,
                         datapath_format);
 
 namespace WireCell::SPNG {

@@ -8,6 +8,7 @@
 #include "WireCellSpng/TdmTools.h"
 #include "WireCellSpng/Util.h"
 #include "WireCellUtil/NamedFactory.h"
+#include "WireCellUtil/Exceptions.h"
 
 WIRECELL_FACTORY(SPNGSimCharge,
                  WireCell::SPNG::SimCharge,
@@ -36,6 +37,9 @@ namespace WireCell::SPNG {
     {
         TorchFunctionNode::configure(cfg);
         from_json(m_cfg, cfg);
+        if (m_cfg.precision != "float" && m_cfg.precision != "double") {
+            raise<ValueError>("SimCharge: precision must be \"float\" or \"double\"");
+        }
         auto anode = Factory::find_tn<IAnodePlane>(m_cfg.anode);
         m_anode_ident = anode->ident();
         m_face = SimTools::find_face(anode, m_cfg.face);
@@ -72,7 +76,8 @@ namespace WireCell::SPNG {
                                   d.index({Slice(), Sim::DepoCol::q}),
                                   m_geom, m_tbins, m_cfg.nsigma, m_cfg.linear,
                                   m_cfg.fluctuate ? m_gen : std::nullopt,
-                                  m_cfg.batch_size);
+                                  m_cfg.batch_size,
+                                  m_cfg.precision == "double" ? torch::kFloat64 : torch::kFloat32);
 
         Configuration md;
         md["datatype"] = "charge";

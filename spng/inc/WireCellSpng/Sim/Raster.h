@@ -78,8 +78,12 @@ namespace WireCell::SPNG::Sim {
                weight ("linear" strategy, the gen default).  Else split 50/50.
         @param fluctuate If given, apply gen's binomial charge fluctuation
                using this generator.
-        @param batch_size Process at most this many depos at once (bounds
-               the (depos, pitch bins, ticks) patch memory); 0 for all.
+        @param batch_size Process at most this many depos at once; 0 for no
+               limit.  Depos are processed in order of patch size, in chunks
+               of at most 2^24 padded cells, so memory is bounded anyway.
+        @param grid_dtype dtype of the patch cells and the accumulated grid:
+               kFloat32 is gen's own precision ((float) cell, complex<float>
+               array); kFloat64 for exact cross-checks.
 
         Exactly reproduces the binning, truncation, normalization and impact
         weights of Gen::BinnedDiffusion_transform::get_charge_vec().  The grid
@@ -95,7 +99,8 @@ namespace WireCell::SPNG::Sim {
                           double nsigma = 3.0,
                           bool linear = true,
                           std::optional<torch::Generator> fluctuate = std::nullopt,
-                          int64_t batch_size = 0);
+                          int64_t batch_size = 0,
+                          torch::ScalarType grid_dtype = torch::kFloat32);
 
     /** @brief Bin depos onto a (wire region, tick) grid with no response:
         the "true signal" of Gen::DepoFluxSplat.

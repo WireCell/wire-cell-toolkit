@@ -208,3 +208,27 @@ so its peak is the running sum plus one lace's spectra, independent of the
 number of laces.  The remaining block-path cost is the kernel halo: every
 chunk is transformed at size chunk + kernel - 1, so chunks should be long
 compared with the response (default 2 wires x 256 ticks).
+
+* Precision and speed
+
+- Precision :: ~SimCharge~, ~SimConvolve~, ~SimBlockCharge~ and
+  ~SimBlockConvolve~ take ~precision~ "float" (default) or "double".  Float
+  is gen's own: DepoTransform casts each patch cell to float, accumulates in
+  a ~complex<float>~ array and convolves in float.  Bin ranges, erf integrals,
+  impact weights and the raw sum stay double either way.  Dense float output
+  agrees with gen DepoTransform to 3e-7 of peak (gen's float floor) and with
+  gen ADC to 1 count in <1e-6 of samples; "double" gives CPU/GPU agreement to
+  1e-15 for exact checks.
+- ~Sim::LacedConvolver~ caches the kernel spectra per DFT shape (LRU,
+  ~cache_mb~), transforms as many laces per batched DFT as fit in ~lace_mb~,
+  and rounds DFT sizes to {2^a, 3 2^a} capped at the best FFT length of the
+  whole plane (~capped()~), so busy events share one little-padded shape and
+  cuFFT plans and kernel spectra are reused.
+- ~gen_raster()~ sorts depos by patch size and processes chunks of at most
+  2^24 padded cells, each padded only to its own largest patch; invalid
+  cells are scattered with zero weight (no masked compaction) and grid
+  bounds come in one host transfer.
+- Ideas taken from torchwc (a PyTorch port of gen + OSP): float32 grids and
+  FFTs, cached kernel spectra per FFT size class, {2^a, 3 2^a} sizes capped
+  at the full plane.  Its fused CUDA diffusion kernel is not used (simng
+  depends on CUDA only through libtorch).

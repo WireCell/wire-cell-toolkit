@@ -204,7 +204,8 @@ TEST_SUITE("spng simng raster") {
         auto ref = gen_reference(pc, ps, tc, ts, q, g, tb, 3.0);
         auto cg = gen_raster(torch::tensor(pc, f64), torch::tensor(ps, f64),
                              torch::tensor(tc, f64), torch::tensor(ts, f64),
-                             torch::tensor(q, f64), g, tb, 3.0);
+                             torch::tensor(q, f64), g, tb, 3.0, true, std::nullopt, 0,
+                             torch::kFloat64);
         double refsum = 0, maxdiff = 0;
         for (auto& [k, v] : ref) {
             auto [r, w, t] = k;
@@ -219,11 +220,18 @@ TEST_SUITE("spng simng raster") {
         CHECK(cg.ndepos == 5); // the pc=100 depo lies beyond the plane
         auto cg2 = gen_raster(torch::tensor(pc, f64), torch::tensor(ps, f64),
                               torch::tensor(tc, f64), torch::tensor(ts, f64),
-                              torch::tensor(q, f64), g, tb, 3.0, true, std::nullopt, 2);
+                              torch::tensor(q, f64), g, tb, 3.0, true, std::nullopt, 2,
+                              torch::kFloat64);
         CHECK(cg2.wire0 == cg.wire0);
         CHECK(cg2.tick0 == cg.tick0);
         REQUIRE(cg2.charge.sizes() == cg.charge.sizes());
         CHECK(maxabs(cg2.charge - cg.charge) < 1e-9);
+        // gen's own float32 grid: the same to float rounding
+        auto cg3 = gen_raster(torch::tensor(pc, f64), torch::tensor(ps, f64),
+                              torch::tensor(tc, f64), torch::tensor(ts, f64),
+                              torch::tensor(q, f64), g, tb, 3.0);
+        CHECK((cg3.charge.scalar_type() == torch::kFloat32));
+        CHECK(maxabs(cg3.charge.to(torch::kFloat64) - cg.charge) < 1e-6 * cg.charge.abs().max().item<double>());
     }
 
     TEST_CASE("gen_raster linear split preserves first moment") {
@@ -393,6 +401,65 @@ TEST_SUITE("spng simng convolve") {
         auto y17 = laced_convolve(x17, k);
         REQUIRE(y17.size(0) == 17);
         CHECK(maxabs(y17[16] - laced_convolve(x17.narrow(0, 16, 1), k)[0]) < 1e-10);
+    }
+
+    TEST_CASE("snap_size is 2^a or 3 2^a") {
+        CHECK(snap_size(10) == 10);
+        CHECK(snap_size(17) == 24);
+        CHECK(snap_size(25) == 32);
+        CHECK(snap_size(1100) == 1536);
+        CHECK(snap_size(6200) == 8192);
+        CHECK(snap_size(6144) == 6144);
+        for (int64_t n = 17; n < 70000; n += 37) {
+            const int64_t m = snap_size(n);
+            REQUIRE(m >= n);
+            CHECK(m <= 1.5 * n + 1);
+        }
+    }
+
+    TEST_CASE("LacedConvolver: cache, lace batching and float32") {
+        auto gen = torch::make_generator<torch::CPUGeneratorImpl>(7);
+        auto x = torch::rand({3, 5, 9, 40}, gen, f64);
+        auto k = torch::rand({5, 7, 30}, gen, f64);
+        auto ref = laced_convolve(x, k);       // float64, one lace at a time
+
+        LacedConvolver::Options o64;
+        o64.dtype = torch::kFloat64;
+        o64.lace_bytes = 1LL << 30;            // all laces in one batched DFT
+        LacedConvolver c64(k, o64);
+        CHECK(c64.ncached() == 0);
+        auto y = c64(x);
+        CHECK(c64.ncached() == 1);
+        CHECK(maxabs(y - ref) < 1e-10);
+        auto y2 = c64(x.narrow(0, 0, 2));      // same DFT shape: cache reused
+        CHECK(c64.ncached() == 1);
+        CHECK(maxabs(y2 - ref.narrow(0, 0, 2)) < 1e-10);
+        c64(torch::rand({1, 5, 30, 40}, gen, f64));  // another shape
+        CHECK(c64.ncached() == 2);
+
+        LacedConvolver c32(k);                 // defaults: float32
+        auto z = c32(x);
+        CHECK((z.scalar_type() == torch::kFloat32));
+        const double scale = ref.abs().max().item<double>();
+        CHECK(maxabs(z.to(torch::kFloat64) - ref) < 1e-5 * scale);
+
+        LacedConvolver::Options tiny;          // nothing cacheable, one lace per DFT
+        tiny.cache_bytes = 0;
+        tiny.lace_bytes = 0;
+        LacedConvolver ct(k, tiny);
+        auto w = ct(x);
+        CHECK(ct.ncached() == 0);
+        CHECK(maxabs(w.to(torch::kFloat64) - ref) < 1e-5 * scale);
+    }
+
+    TEST_CASE("convolve_time_spectrum equals convolve_time") {
+        auto gen = torch::make_generator<torch::CPUGeneratorImpl>(9);
+        auto x = torch::rand({4, 100}, gen, f64);
+        auto k = torch::rand({60}, gen, f64);
+        const int64_t n = 180;
+        auto a = convolve_time(x, k, n);
+        auto b = convolve_time_spectrum(x, torch::fft::rfft(k, n), n);
+        CHECK(maxabs(a - b) < 1e-12);
     }
 
     TEST_CASE("block_convolve matches dense laced convolution") {

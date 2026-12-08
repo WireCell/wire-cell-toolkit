@@ -140,13 +140,17 @@ namespace WireCell::SPNG {
                 blk = Sim::raster_depos(c, sig, d.index({Slice(), C::q}), origin, spacing,
                                         nsigma, m_cfg.normalize);
             }
+            if (m_cfg.precision == "float") {
+                blk = Sim::Block(blk.location, blk.data.to(torch::kFloat32));
+            }
             parts.push_back(Sim::chunksum(blk, chunk, m_cfg.threshold));
         }
         Sim::Block qb;
         if (parts.empty()) {
             std::vector<int64_t> dshape(chunk);
             dshape.insert(dshape.begin(), 0);
-            qb = Sim::Block(torch::zeros({0, D}, torch::kInt64), torch::zeros(dshape, torch::kFloat64));
+            qb = Sim::Block(torch::zeros({0, D}, torch::kInt64),
+                            torch::zeros(dshape, m_cfg.precision == "float" ? torch::kFloat32 : torch::kFloat64));
         }
         else if (parts.size() == 1) {
             qb = parts[0];

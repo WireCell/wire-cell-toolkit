@@ -5,6 +5,7 @@
 #define WIRECELL_SPNG_SIMBLOCKCONVOLVE
 
 #include "WireCellSpng/TorchFunctionNode.h"
+#include "WireCellSpng/Sim/Convolve.h"
 #include "WireCellUtil/HanaJsonCPP.h"
 #include "WireCellUtil/Units.h"
 
@@ -23,6 +24,9 @@ namespace WireCell::SPNG {
         std::string response_file{""};  ///< pixel: (h, h, nt) quadrant .npy
         int nimp{10};                   ///< pixel: impact positions per pixel per axis
         int batch_size{0};              ///< blocks per DFT batch, 0 for all
+        std::string precision{"float"}; ///< DFT precision: "float" or "double"
+        double cache_mb{256};           ///< kernel spectra cache budget
+        double lace_mb{1024};           ///< signal spectra per batched DFT
         double threshold{-1.0};         ///< drop output chunks not above this |value|
         std::string tag{"signal"};
         std::string datapath_format{"/sim/{anode}/{face}/{plane}/{tag}"};
@@ -32,7 +36,8 @@ namespace WireCell::SPNG {
 }
 BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimBlockConvolveConfig, geometry, field_response,
                         plane, anode, face, short_responses, overall_short_padding, tick, response_file,
-                        nimp, batch_size, threshold, tag, datapath_format, keep_input);
+                        nimp, batch_size, precision, cache_mb, lace_mb, threshold, tag,
+                        datapath_format, keep_input);
 
 namespace WireCell::SPNG {
 
@@ -59,6 +64,7 @@ namespace WireCell::SPNG {
         ITorchTensor::vector consumed(const TensorIndex& ti) const;
         SimBlockConvolveConfig m_cfg;
         torch::Tensor m_kernel;
+        std::shared_ptr<Sim::LacedConvolver> m_conv;
         std::vector<int64_t> m_steps;
     };
 }

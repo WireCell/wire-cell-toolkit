@@ -56,6 +56,18 @@ namespace WireCell::SPNG::SimTools {
         return ret;
     }
 
+    Sim::LacedConvolver::Options conv_options(const std::string& precision,
+                                              double cache_mb, double lace_mb)
+    {
+        Sim::LacedConvolver::Options opt;
+        if (precision == "float") opt.dtype = torch::kFloat32;
+        else if (precision == "double") opt.dtype = torch::kFloat64;
+        else raise<ValueError>("precision must be \"float\" or \"double\", got \"%s\"", precision);
+        opt.cache_bytes = (int64_t)(cache_mb * (1 << 20));
+        opt.lace_bytes = (int64_t)(lace_mb * (1 << 20));
+        return opt;
+    }
+
     TensorIndex without(const TensorIndex& ti, const ITorchTensor::vector& drop)
     {
         std::set<std::string> gone;
