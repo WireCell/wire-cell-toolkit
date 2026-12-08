@@ -136,6 +136,22 @@ namespace WireCell::SPNG::SimTools {
         return Sim::Block();
     }
 
+    ITorchTensor::vector match_plane(const ITorchTensor::vector& tens,
+                                     int anode, int face, int plane)
+    {
+        ITorchTensor::vector ret;
+        for (const auto& t : tens) {
+            const auto& md = t->metadata();
+            auto ok = [&](const char* key, int want) {
+                return want < 0 || !md.isMember(key) || md[key].asInt() == want;
+            };
+            if (ok("anode", anode) && ok("face", face) && ok("plane", plane)) {
+                ret.push_back(t);
+            }
+        }
+        return ret;
+    }
+
     IAnodeFace::pointer find_face(const IAnodePlane::pointer& anode, int face)
     {
         auto faces = anode->faces();

@@ -41,6 +41,8 @@ namespace WireCell::SPNG {
         from_json(m_cfg, cfg);
         auto anode = Factory::find_tn<IAnodePlane>(m_cfg.anode);
         auto face = SimTools::find_face(anode, m_cfg.face);
+        m_anode_ident = anode->ident();
+        m_face_ident = face->ident();
         auto wchids = SimTools::plane_chids(SimTools::find_plane(face, m_cfg.plane));
         std::tie(m_chids, m_wire2row) = SimTools::channel_rows(wchids);
         auto it = SimTools::impact_table(m_cfg.field_response, m_cfg.plane,
@@ -58,7 +60,9 @@ namespace WireCell::SPNG {
     TensorIndex SimConvolve::transform_tensors(TensorIndex ti) const
     {
         TensorIndex out;
-        auto ins = SimTools::select_inputs(ti, input_datapath("charge"), {"charge"});
+        auto ins = SimTools::match_plane(
+            SimTools::select_inputs(ti, input_datapath("charge"), {"charge"}),
+            m_anode_ident, m_face_ident, m_cfg.plane);
         for (const auto& in : ins) {
             const auto& imd = in->metadata();
             const int64_t nwires = imd["nwires"].asInt64();

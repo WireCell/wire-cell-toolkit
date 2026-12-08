@@ -62,6 +62,11 @@ namespace WireCell::SPNG::SimTools {
     /** @brief Unpack a "block" tensor and its "location" child from an index. */
     Sim::Block tensors_block(const TensorIndex& ti, const ITorchTensor::pointer& block);
 
+    /// Keep only tensors whose metadata anode/face/plane equal the given
+    /// values (a negative value matches anything; a missing key matches).
+    ITorchTensor::vector match_plane(const ITorchTensor::vector& tens,
+                                     int anode, int face, int plane);
+
     /// Find the face with the given ident (or index if no ident matches).
     IAnodeFace::pointer find_face(const IAnodePlane::pointer& anode, int face);
 

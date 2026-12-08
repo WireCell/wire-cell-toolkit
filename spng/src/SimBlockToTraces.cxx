@@ -37,6 +37,8 @@ namespace WireCell::SPNG {
         from_json(m_cfg, cfg);
         auto anode = Factory::find_tn<IAnodePlane>(m_cfg.anode);
         auto face = SimTools::find_face(anode, m_cfg.face);
+        m_anode_ident = anode->ident();
+        m_face_ident = face->ident();
         auto wchids = SimTools::plane_chids(SimTools::find_plane(face, m_cfg.plane));
         m_nwires = wchids.size(0);
         std::tie(m_chids, m_wire2row) = SimTools::channel_rows(wchids);
@@ -45,7 +47,14 @@ namespace WireCell::SPNG {
     TensorIndex SimBlockToTraces::transform_tensors(TensorIndex ti) const
     {
         TensorIndex out;
-        auto ins = SimTools::select_inputs(ti, input_datapath("block"), {"block"});
+        auto ins = SimTools::match_plane(
+            SimTools::select_inputs(ti, input_datapath("block"), {"block"}),
+            m_anode_ident, m_face_ident, m_cfg.plane);
+        ITorchTensor::vector sig;
+        for (const auto& t : ins) {  // only blocks on the cell grid (convolved)
+            if (t->metadata()["grid"].asString() == "cells") sig.push_back(t);
+        }
+        ins = sig;
         for (const auto& in : ins) {
             const auto& imd = in->metadata();
             auto blk = SimTools::tensors_block(ti, in);

@@ -15,6 +15,8 @@ namespace WireCell::SPNG {
         std::string geometry{"plane"};
         std::string field_response{"FieldResponse"}; ///< plane: IFieldResponse
         int plane{0};                                ///< plane: FR plane id
+        int anode{-1};   ///< only blocks of this anode ident (-1: any)
+        int face{-1};    ///< only blocks of this face ident (-1: any)
         std::vector<std::string> short_responses{};  ///< plane: IWaveform at tick
         double overall_short_padding{100 * units::us};
         double tick{0.5 * units::us};
@@ -27,7 +29,7 @@ namespace WireCell::SPNG {
     };
 }
 BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimBlockConvolveConfig, geometry, field_response,
-                        plane, short_responses, overall_short_padding, tick, response_file,
+                        plane, anode, face, short_responses, overall_short_padding, tick, response_file,
                         nimp, batch_size, threshold, tag, datapath_format);
 
 namespace WireCell::SPNG {

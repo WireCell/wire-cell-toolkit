@@ -53,6 +53,7 @@ namespace WireCell::SPNG {
         torch::Tensor m_chids;    ///< (nchannels,) unique channel IDs
         torch::Tensor m_wire2row; ///< (nwires,) channel row of each wire
         int64_t m_npad{0};
+        int m_anode_ident{-1}, m_face_ident{-1};
         int64_t m_long_pad{0};
         mutable torch::Tensor m_long; ///< long response, lazily sized
         mutable int64_t m_long_nticks{-1};

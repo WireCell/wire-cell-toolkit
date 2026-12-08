@@ -58,8 +58,13 @@ namespace WireCell::SPNG {
     TensorIndex SimBlockConvolve::transform_tensors(TensorIndex ti) const
     {
         TensorIndex out;
-        auto ins = SimTools::select_inputs(ti, input_datapath("block"), {"block"});
-        for (const auto& in : ins) {
+        auto cands = SimTools::match_plane(
+            SimTools::select_inputs(ti, input_datapath("block"), {"block"}),
+            m_cfg.anode, m_cfg.face, m_cfg.geometry == "plane" ? m_cfg.plane : -1);
+        for (const auto& in : cands) {
+            if (in->metadata()["grid"].asString() == "cells") {
+                continue;  // already convolved
+            }
             const auto& imd = in->metadata();
             for (size_t d = 0; d < m_steps.size(); ++d) {
                 if (imd["steps"][(int)d].asInt64() != m_steps[d]) {

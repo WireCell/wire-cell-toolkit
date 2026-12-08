@@ -37,6 +37,7 @@ namespace WireCell::SPNG {
         SimBlockToTracesConfig m_cfg;
         torch::Tensor m_chids, m_wire2row;
         int64_t m_nwires{0};
+        int m_anode_ident{-1}, m_face_ident{-1};
     };
 }
 
