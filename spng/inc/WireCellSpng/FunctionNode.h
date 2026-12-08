@@ -99,6 +99,11 @@ namespace WireCell::SPNG {
         /// subclass.
         virtual TensorIndex transform_tensors(TensorIndex ti) const;
 
+        /// Combine the input index and the transform's produced index
+        /// according to the configured combine_policy.  Called by
+        /// sys_transform_tensors() (including TorchFunctionNode's).
+        virtual TensorIndex combine_tensors(TensorIndex input, TensorIndex produced) const;
+
         /// Apply standard and configurable rename rules.
         virtual TensorIndex rename_tensors(TensorIndex ti) const;
 

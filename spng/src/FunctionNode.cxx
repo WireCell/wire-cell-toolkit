@@ -142,9 +142,15 @@ namespace WireCell::SPNG {
 
     TensorIndex FunctionNode::sys_transform_tensors(TensorIndex ti) const
     {
-        auto new_ti = transform_tensors(std::move(ti));
+        // transform_tensors() takes its argument by value: pass a copy and
+        // keep ti for combining (it was previously used after a move).
+        auto new_ti = transform_tensors(ti.deepcopy());
         logit(new_ti, "transformed");
+        return combine_tensors(std::move(ti), std::move(new_ti));
+    }
 
+    TensorIndex FunctionNode::combine_tensors(TensorIndex ti, TensorIndex new_ti) const
+    {
         if (m_combine_policy == "input_only") {
             return ti;
         }

@@ -42,7 +42,9 @@ namespace WireCell::SPNG {
             }
             ti_dev.add(std::make_shared<SimpleTorchTensor>(ten->tensor().to(dev), ten->metadata()));
         }
-        return this->transform_tensors(std::move(ti_dev));
+        auto produced = this->transform_tensors(std::move(ti_dev));
+        logit(produced, "transformed");
+        return this->combine_tensors(std::move(ti), std::move(produced));
     }
 
 }
