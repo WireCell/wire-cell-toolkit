@@ -29,7 +29,7 @@ namespace WireCell::SPNG {
 
         // Assure tensors are on the configured desired.  
         auto dev = device();
-        TensorIndex ti_dev;
+        TensorIndex ti_dev(ti.ident(), ti.metadata());
 
         for (const auto& node : ti.tree().depth()) {
             if (! node.value) { // skip empty root node

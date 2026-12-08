@@ -154,14 +154,20 @@ namespace WireCell::SPNG {
         if (m_combine_policy == "input_only") {
             return ti;
         }
+        TensorIndex combined;
         if (m_combine_policy == "produced_only") {
-            return new_ti;
+            combined = std::move(new_ti);
         }
-        if (m_combine_policy == "union_keep") {
-            return new_ti.update(ti); // ti wins datapath collisions
+        else if (m_combine_policy == "union_keep") {
+            combined = new_ti.update(ti); // ti wins datapath collisions
         }
-        // default is union_replace.
-        return ti.update(new_ti); // new_ti wins
+        else {                  // default is union_replace.
+            combined = ti.update(new_ti); // new_ti wins
+        }
+        // The output set keeps the input set's ident and metadata whatever
+        // the produced index carries (TensorIndex::update() takes them from
+        // its argument).
+        return TensorIndex(ti.ident(), ti.metadata(), combined.tensors());
     }
 
     TensorIndex FunctionNode::rename_tensors(TensorIndex ti) const
