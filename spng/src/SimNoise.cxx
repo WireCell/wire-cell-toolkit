@@ -148,7 +148,7 @@ namespace WireCell::SPNG {
                 noise.narrow(1, 0, n).add_(w.narrow(1, 0, n).to(traces.dtype()));
             }
             Configuration md;
-            md = TDM::derive_metadata(md, in->metadata(), m_cfg.datapath_format, m_cfg.tag);
+            md = SimTools::derive(md, in->metadata(), m_cfg.datapath_format, m_cfg.tag);
             out.add(std::make_shared<SimpleTorchTensor>(traces + noise, md));
         }
         return out;

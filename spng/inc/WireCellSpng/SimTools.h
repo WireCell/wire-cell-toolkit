@@ -11,6 +11,7 @@
 #include "WireCellSpng/Sim/Depos.h"
 #include "WireCellSpng/Sim/Drift.h"
 #include "WireCellSpng/Sim/Response.h"
+#include "WireCellSpng/Sim/Block.h"
 #include "WireCellIface/IAnodePlane.h"
 #include "WireCellIface/IAnodeFace.h"
 #include "WireCellIface/IWirePlane.h"
@@ -40,6 +41,26 @@ namespace WireCell::SPNG::SimTools {
     /// with the last element replaced by "chids", else the only "chids" in
     /// the index, else nullptr.
     ITorchTensor::pointer find_chids(const TensorIndex& ti, const ITorchTensor::pointer& traces);
+
+    /** @brief TDM::derive_metadata() tolerating non-scalar metadata.
+
+        The datapath format is applied to the scalar attributes only (Fmt
+        rejects arrays and objects).  An empty format keeps the input
+        datapath.
+    */
+    Configuration derive(Configuration md, const Configuration& from,
+                         const std::string& datapath_format, const std::string& tag);
+
+    /// Load a .npy file (float32 or float64) as a float64 tensor.  The file
+    /// is resolved on WIRECELL_PATH.
+    torch::Tensor load_npy(const std::string& filename);
+
+    /** @brief Pack a Block as TDM tensors: a "block" tensor and its child
+        "location" tensor.  md must hold datapath; datatype is set. */
+    ITorchTensor::vector block_tensors(const Sim::Block& block, Configuration md);
+
+    /** @brief Unpack a "block" tensor and its "location" child from an index. */
+    Sim::Block tensors_block(const TensorIndex& ti, const ITorchTensor::pointer& block);
 
     /// Find the face with the given ident (or index if no ident matches).
     IAnodeFace::pointer find_face(const IAnodePlane::pointer& anode, int face);

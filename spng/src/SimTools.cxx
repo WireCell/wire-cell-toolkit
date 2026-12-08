@@ -10,6 +10,11 @@
 #include "WireCellUtil/FFTBestLength.h"
 #include "WireCellUtil/Exceptions.h"
 #include "WireCellUtil/Units.h"
+#include "WireCellUtil/Persist.h"
+#include "WireCellUtil/cnpy.h"
+#include "WireCellSpng/SimpleTorchTensor.h"
+#include "WireCellSpng/TdmTools.h"
+#include "WireCellUtil/Fmt.h"
 
 #include <cmath>
 #include <random>
@@ -61,6 +66,74 @@ namespace WireCell::SPNG::SimTools {
         auto all = ti.of_type("chids");
         if (all.size() == 1) return all[0];
         return nullptr;
+    }
+
+    Configuration derive(Configuration md, const Configuration& from,
+                         const std::string& datapath_format, const std::string& tag)
+    {
+        md = TDM::derive_metadata(md, from, "", tag);
+        if (! datapath_format.empty()) {
+            Configuration scalars;
+            for (const auto& key : md.getMemberNames()) {
+                const auto& v = md[key];
+                if (v.isString() || v.isNumeric() || v.isBool()) {
+                    scalars[key] = v;
+                }
+            }
+            md["datapath"] = Fmt::format(datapath_format, scalars);
+        }
+        return md;
+    }
+
+    torch::Tensor load_npy(const std::string& filename)
+    {
+        const std::string path = Persist::resolve(filename);
+        if (path.empty()) {
+            raise<IOError>("no such npy file: %s", filename);
+        }
+        auto arr = cnpy::npy_load(path);
+        std::vector<int64_t> shape(arr.shape.begin(), arr.shape.end());
+        torch::Tensor t;
+        if (arr.word_size == 4) {
+            t = torch::from_blob(arr.data<float>(), shape, torch::kFloat32).clone();
+        }
+        else if (arr.word_size == 8) {
+            t = torch::from_blob(arr.data<double>(), shape, torch::kFloat64).clone();
+        }
+        else {
+            raise<ValueError>("unsupported npy word size %d in %s", arr.word_size, path);
+        }
+        if (arr.fortran_order) {
+            std::vector<int64_t> rev(shape.rbegin(), shape.rend());
+            std::vector<int64_t> perm;
+            for (int64_t d = shape.size() - 1; d >= 0; --d) perm.push_back(d);
+            t = t.view(rev).permute(perm).contiguous();
+        }
+        return t.to(torch::kFloat64);
+    }
+
+    ITorchTensor::vector block_tensors(const Sim::Block& block, Configuration md)
+    {
+        md["datatype"] = "block";
+        const std::string dp = md["datapath"].asString();
+        Configuration lmd;
+        lmd["datatype"] = "location";
+        lmd["parent"] = dp;
+        lmd["datapath"] = dp + "/location";
+        return {std::make_shared<SimpleTorchTensor>(block.data, md),
+                std::make_shared<SimpleTorchTensor>(block.location, lmd)};
+    }
+
+    Sim::Block tensors_block(const TensorIndex& ti, const ITorchTensor::pointer& block)
+    {
+        for (const auto& child : ti.children(block)) {
+            if (child->metadata()["datatype"].asString() == "location") {
+                return Sim::Block(child->tensor(), block->tensor());
+            }
+        }
+        raise<ValueError>("block %s has no location child",
+                          block->metadata()["datapath"].asString());
+        return Sim::Block();
     }
 
     IAnodeFace::pointer find_face(const IAnodePlane::pointer& anode, int face)

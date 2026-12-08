@@ -26,6 +26,8 @@
 #include "WireCellAux/SimpleDepoSet.h"
 #include "WireCellAux/SimpleFrame.h"
 #include "WireCellAux/SimpleTrace.h"
+#include "WireCellUtil/cnpy.h"
+#include "WireCellSpng/Sim/Depos.h"
 
 #include <map>
 #include <random>
@@ -362,5 +364,148 @@ TEST_SUITE("spng simng parity") {
                 CHECK(worst < 0.05);
             }
         }
+    }
+
+    /// Run a chain of tensor set filters.
+    ITorchTensorSet::pointer run_chain(ITorchTensorSet::pointer in, const std::vector<std::string>& tns)
+    {
+        for (const auto& tn : tns) {
+            auto node = Factory::find_tn<ITorchTensorSetFilter>(tn);
+            ITorchTensorSet::pointer out;
+            REQUIRE((*node)(in, out));
+            in = out;
+        }
+        return in;
+    }
+
+    torch::Tensor of_type(const ITorchTensorSet::pointer& ts, const std::string& dt)
+    {
+        for (const auto& t : *ts->tensors()) {
+            if (t->metadata()["datatype"].asString() == dt) return t->tensor();
+        }
+        return torch::Tensor();
+    }
+
+    TEST_CASE("block chain agrees with dense chain") {
+        setup();
+        auto depos = make_depos(15, 1234);
+        Configuration md;
+        md["datatype"] = "depos";
+        md["datapath"] = "/depos/0";
+        auto dten = std::make_shared<SimpleTorchTensor>(SimTools::depos_tensor(depos), md);
+        auto inset = std::make_shared<SimpleTorchTensorSet>(0, Configuration(),
+                                                            ITorchTensor::vector{dten});
+        // the same depos as zero-length segments
+        auto dt = dten->tensor();
+        namespace DC = Sim::DepoCol;
+        auto seg = torch::stack({dt.select(1, DC::q),
+                                 dt.select(1, DC::t), dt.select(1, DC::x), dt.select(1, DC::y), dt.select(1, DC::z),
+                                 dt.select(1, DC::t), dt.select(1, DC::x), dt.select(1, DC::y), dt.select(1, DC::z),
+                                 dt.select(1, DC::L), dt.select(1, DC::T)}, 1);
+        Configuration smd;
+        smd["datatype"] = "segments";
+        smd["datapath"] = "/segments/0";
+        auto segset = std::make_shared<SimpleTorchTensorSet>(
+            0, Configuration(), ITorchTensor::vector{std::make_shared<SimpleTorchTensor>(seg, smd)});
+
+        for (int p = 0; p < 3; ++p) {
+            CAPTURE(p);
+            const std::string ps = std::to_string(p);
+            for (int bs : {0, 7}) {
+                cfgit("SPNGSimBlockCharge:p" + ps + "b" + std::to_string(bs), [&](Configuration& c) {
+                    c["anode"] = "AnodePlane";
+                    c["plane"] = p;
+                    c["tick"] = tick;
+                    c["readout_time"] = readout;
+                    c["drift_speed"] = drift_speed;
+                    c["batch_size"] = bs; });
+            }
+            cfgit("SPNGSimBlockConvolve:p" + ps, [&](Configuration& c) {
+                c["plane"] = p;
+                c["short_responses"][0] = "ColdElecResponse";
+                c["tick"] = tick;
+                c["batch_size"] = 5; });
+            cfgit("SPNGSimBlockToTraces:p" + ps, [&](Configuration& c) {
+                c["anode"] = "AnodePlane";
+                c["plane"] = p; });
+
+            auto dense = of_type(run_chain(inset, {"SPNGSimCharge:p" + ps, "SPNGSimConvolve:p" + ps}),
+                                 "traces").to(torch::kFloat64);
+            auto blk0 = of_type(run_chain(inset, {"SPNGSimBlockCharge:p" + ps + "b0",
+                                                  "SPNGSimBlockConvolve:p" + ps,
+                                                  "SPNGSimBlockToTraces:p" + ps}), "traces");
+            auto blk7 = of_type(run_chain(inset, {"SPNGSimBlockCharge:p" + ps + "b7",
+                                                  "SPNGSimBlockConvolve:p" + ps,
+                                                  "SPNGSimBlockToTraces:p" + ps}), "traces");
+            auto blks = of_type(run_chain(segset, {"SPNGSimBlockCharge:p" + ps + "b0",
+                                                   "SPNGSimBlockConvolve:p" + ps,
+                                                   "SPNGSimBlockToTraces:p" + ps}), "traces");
+            REQUIRE(blk0.sizes() == dense.sizes());
+            const double scale = dense.abs().max().item<double>();
+            const double dbatch = (blk0 - blk7).abs().max().item<double>();
+            const double ddense = (blk0 - dense).abs().max().item<double>();
+            const double dseg = (blks - blk0).abs().max().item<double>();
+            const double sd = dense.sum().item<double>(), sb = blk0.sum().item<double>();
+            MESSAGE("plane " << p << " block vs dense max|diff|/max " << ddense/scale
+                    << " batch " << dbatch/scale << " segments vs depos " << dseg/scale
+                    << " sums " << sd << " " << sb);
+            // Batching changes box sizes (set by the widest depo of a batch)
+            // and so the 3-sigma truncation, a 1e-3 level effect.
+            CHECK(dbatch < 2e-3 * scale);
+            // impact-bin centered charge with bin-averaged response vs gen's
+            // linear split between impact positions: a sub-impact difference
+            CHECK(ddense < 0.05 * scale);
+            // 2-point Gauss-Legendre on Gaussians narrower than a bin is
+            // coarse (as in tred): percent-level local differences.
+            CHECK(dseg < 0.1 * scale);
+            if (p == 2) {
+                CHECK(std::abs(sb / sd - 1.0) < 1e-3);
+            }
+        }
+    }
+
+    TEST_CASE("pixel block chain conserves response integral") {
+        setup();
+        // Synthetic ND-LAr-like quadrant: (h, h, nt) with all response at t=0.
+        const int h = 15, nt = 5, nimp = 10;  // full 30x30: 3x3 pixels (odd)
+        std::vector<float> raw(h * h * nt, 0.0f);
+        for (int i = 0; i < h; ++i)
+            for (int j = 0; j < h; ++j)
+                raw[(i * h + j) * nt] = 1.0f;
+        const std::string fname = "/tmp/simng-pixel-quadrant.npy";
+        cnpy::npy_save(fname, raw.data(), {(size_t)h, (size_t)h, (size_t)nt}, "w");
+        cfgit("SPNGSimBlockCharge:pix", [&](Configuration& c) {
+            c["geometry"] = "pixel";
+            c["pixel_origin"][0] = 0.0; c["pixel_origin"][1] = 0.0;
+            c["npixels"][0] = 100; c["npixels"][1] = 100;
+            c["nimp"] = nimp;
+            c["tick"] = 50 * units::ns;
+            c["readout_time"] = 100 * units::us;
+            c["chunk"][0] = 2; c["chunk"][1] = 2; c["chunk"][2] = 32; });
+        cfgit("SPNGSimBlockConvolve:pix", [&](Configuration& c) {
+            c["geometry"] = "pixel";
+            c["response_file"] = fname;
+            c["nimp"] = nimp; });
+        // two segments and a depo-like point segment, already at the anode
+        auto seg = torch::tensor({{1000., 10e3, 0., 50., 60., 12e3, 0., 58., 61., 0.5, 0.4},
+                                  {500., 30e3, 0., 120., 100., 30.5e3, 0., 121., 103., 0.3, 0.3},
+                                  {100., 50e3, 0., 200., 200., 50e3, 0., 200., 200., 0.2, 0.2}},
+                                 torch::kFloat64);
+        Configuration smd;
+        smd["datatype"] = "segments";
+        smd["datapath"] = "/segments/0";
+        auto segset = std::make_shared<SimpleTorchTensorSet>(
+            0, Configuration(), ITorchTensor::vector{std::make_shared<SimpleTorchTensor>(seg, smd)});
+        auto qout = run_chain(segset, {"SPNGSimBlockCharge:pix"});
+        auto q = of_type(qout, "block");
+        REQUIRE(q.defined());
+        CHECK(q.dim() == 4);
+        CHECK(q.sum().item<double>() == doctest::Approx(1600.0).epsilon(1e-3));
+        auto iout = run_chain(qout, {"SPNGSimBlockConvolve:pix"});
+        auto cur = of_type(iout, "block");
+        REQUIRE(cur.defined());
+        // each lace kernel sums to npx^2 = 9
+        CHECK(cur.sum().item<double>() == doctest::Approx(9 * 1600.0).epsilon(1e-3));
+        std::remove(fname.c_str());
     }
 }

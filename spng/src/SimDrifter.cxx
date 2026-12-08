@@ -69,7 +69,7 @@ namespace WireCell::SPNG {
             Configuration md;
             md["datatype"] = dt;
             md["ndropped"] = (Json::Int64)(in->tensor().size(0) - res.tensor.size(0));
-            md = TDM::derive_metadata(md, in->metadata(), m_cfg.datapath_format, m_cfg.tag);
+            md = SimTools::derive(md, in->metadata(), m_cfg.datapath_format, m_cfg.tag);
             auto ten = std::make_shared<SimpleTorchTensor>(res.tensor, md);
             out.add(ten);
             Configuration imd;

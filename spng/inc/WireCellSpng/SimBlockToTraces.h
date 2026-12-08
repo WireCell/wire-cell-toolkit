@@ -1,0 +1,43 @@
+/** @file SimBlockToTraces.h
+    @brief simng node: densify a wire-plane signal block to a per-channel traces tensor.
+ */
+#ifndef WIRECELL_SPNG_SIMBLOCKTOTRACES
+#define WIRECELL_SPNG_SIMBLOCKTOTRACES
+
+#include "WireCellSpng/TorchFunctionNode.h"
+#include "WireCellUtil/HanaJsonCPP.h"
+
+namespace WireCell::SPNG {
+    struct SimBlockToTracesConfig {
+        std::string anode{""};  ///< IAnodePlane type:name (channel IDs)
+        int face{0};            ///< face ident (or index)
+        int plane{0};           ///< plane index
+        std::string tag{"signal"};
+        std::string datapath_format{"/sim/{anode}/{face}/{plane}/{tag}/traces"};
+        std::string chids_datapath_format{"/sim/{anode}/{face}/{plane}/{tag}/chids"};
+    };
+}
+BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimBlockToTracesConfig, anode, face, plane, tag,
+                        datapath_format, chids_datapath_format);
+
+namespace WireCell::SPNG {
+
+    /** Scatter a (wire, tick) "block" (from SimBlockConvolve, geometry
+        "plane") into a dense plane, sum wire segments into channels and emit
+        "traces" + "chids" as SimConvolve does.
+     */
+    class SimBlockToTraces : public TorchFunctionNode {
+    public:
+        SimBlockToTraces();
+        virtual ~SimBlockToTraces() = default;
+        virtual WireCell::Configuration default_configuration() const;
+        virtual void configure(const WireCell::Configuration& cfg);
+        virtual TensorIndex transform_tensors(TensorIndex ti) const;
+    private:
+        SimBlockToTracesConfig m_cfg;
+        torch::Tensor m_chids, m_wire2row;
+        int64_t m_nwires{0};
+    };
+}
+
+#endif

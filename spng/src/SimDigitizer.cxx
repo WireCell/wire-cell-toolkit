@@ -65,7 +65,7 @@ namespace WireCell::SPNG {
             const double bl = (float)m_cfg.baselines[ib];
             auto adc = Sim::digitize(in->tensor(), torch::tensor(bl, in->tensor().options().dtype(torch::kFloat64)), p);
             Configuration md;
-            md = TDM::derive_metadata(md, imd, m_cfg.datapath_format, m_cfg.tag);
+            md = SimTools::derive(md, imd, m_cfg.datapath_format, m_cfg.tag);
             out.add(std::make_shared<SimpleTorchTensor>(adc, md));
         }
         return out;

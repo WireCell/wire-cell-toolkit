@@ -99,13 +99,12 @@ namespace WireCell::SPNG {
             md["tbin"] = 0;
             md["period"] = imd["tick"];
             md["time"] = imd["time"];
-            md = TDM::derive_metadata(md, imd, m_cfg.datapath_format, m_cfg.tag);
+            md = SimTools::derive(md, imd, m_cfg.datapath_format, m_cfg.tag);
             out.add(std::make_shared<SimpleTorchTensor>(traces, md));
 
             Configuration cmd;
             cmd["datatype"] = "chids";
-            cmd = TDM::derive_metadata(cmd, imd, "", m_cfg.tag);
-            cmd["datapath"] = Fmt::format(m_cfg.chids_datapath_format, cmd);
+            cmd = SimTools::derive(cmd, imd, m_cfg.chids_datapath_format, m_cfg.tag);
             out.add(std::make_shared<SimpleTorchTensor>(to(m_chids), cmd));
         }
         return out;

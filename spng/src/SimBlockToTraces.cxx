@@ -1,0 +1,74 @@
+/** @file SimBlockToTraces.cxx
+    @brief See SimBlockToTraces.h.
+ */
+#include "WireCellSpng/SimBlockToTraces.h"
+#include "WireCellSpng/SimTools.h"
+#include "WireCellSpng/SimpleTorchTensor.h"
+#include "WireCellSpng/TdmTools.h"
+#include "WireCellIface/IAnodePlane.h"
+#include "WireCellUtil/NamedFactory.h"
+#include "WireCellUtil/Fmt.h"
+
+WIRECELL_FACTORY(SPNGSimBlockToTraces,
+                 WireCell::SPNG::SimBlockToTraces,
+                 WireCell::SPNG::ITorchTensorSetFilter,
+                 WireCell::IConfigurable,
+                 WireCell::INamed);
+
+using namespace WireCell::HanaJsonCPP;
+
+namespace WireCell::SPNG {
+
+    SimBlockToTraces::SimBlockToTraces() : TorchFunctionNode("SimBlockToTraces")
+    {
+        register_input("block", "");
+    }
+
+    WireCell::Configuration SimBlockToTraces::default_configuration() const
+    {
+        auto cfg = TorchFunctionNode::default_configuration();
+        update(cfg, to_json(m_cfg));
+        return cfg;
+    }
+
+    void SimBlockToTraces::configure(const WireCell::Configuration& cfg)
+    {
+        TorchFunctionNode::configure(cfg);
+        from_json(m_cfg, cfg);
+        auto anode = Factory::find_tn<IAnodePlane>(m_cfg.anode);
+        auto face = SimTools::find_face(anode, m_cfg.face);
+        auto wchids = SimTools::plane_chids(SimTools::find_plane(face, m_cfg.plane));
+        m_nwires = wchids.size(0);
+        std::tie(m_chids, m_wire2row) = SimTools::channel_rows(wchids);
+    }
+
+    TensorIndex SimBlockToTraces::transform_tensors(TensorIndex ti) const
+    {
+        TensorIndex out;
+        auto ins = SimTools::select_inputs(ti, input_datapath("block"), {"block"});
+        for (const auto& in : ins) {
+            const auto& imd = in->metadata();
+            auto blk = SimTools::tensors_block(ti, in);
+            const int64_t nticks = imd["nticks"].asInt64();
+            auto wires = Sim::to_dense(blk, {0, 0}, {m_nwires, nticks});
+            auto traces = torch::zeros({m_chids.size(0), nticks}, wires.options());
+            traces.index_add_(0, m_wire2row.to(wires.device()), wires);
+
+            Configuration md;
+            md["datatype"] = "traces";
+            md["tbin"] = 0;
+            md["period"] = imd["tick"];
+            md = SimTools::derive(md, imd, m_cfg.datapath_format, m_cfg.tag);
+            for (const char* k : {"axes", "origin", "spacing", "ncells", "grid"}) {
+                md.removeMember(k);
+            }
+            out.add(std::make_shared<SimpleTorchTensor>(traces, md));
+
+            Configuration cmd;
+            cmd["datatype"] = "chids";
+            cmd = SimTools::derive(cmd, imd, m_cfg.chids_datapath_format, m_cfg.tag);
+            out.add(std::make_shared<SimpleTorchTensor>(to(m_chids), cmd));
+        }
+        return out;
+    }
+}

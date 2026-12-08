@@ -85,7 +85,7 @@ namespace WireCell::SPNG {
         md["tick"] = m_tbins.size;
         md["time"] = m_tbins.min;
         md["ndepos"] = (Json::Int64)cg.ndepos;
-        md = TDM::derive_metadata(md, in->metadata(), m_cfg.datapath_format, m_cfg.tag);
+        md = SimTools::derive(md, in->metadata(), m_cfg.datapath_format, m_cfg.tag);
         out.add(std::make_shared<SimpleTorchTensor>(cg.charge, md));
         log->debug("call={} plane={} {} depos -> charge {}", get_count(), m_cfg.plane,
                    cg.ndepos, to_string(cg.charge.sizes()));
