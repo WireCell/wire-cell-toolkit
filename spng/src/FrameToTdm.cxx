@@ -327,10 +327,11 @@ namespace WireCell::SPNG {
                         tbeg = tbin;
                         tend = tbin+nbins;
                     }
+                    else {
+                      if (tbeg < tbin) { tbeg = tbin; }
+                      if (tend < tbin+nbins) { tend = tbin+nbins;}
+                    }
                     group_tirs.emplace_back(TIR{trace, summary_index, row});
-
-                    if (tbeg < tbin) { tbeg = tbin; }
-                    if (tend < tbin+nbins) { tend = tbin+nbins;}
 
                 }
                 int nrows = group.chid2row.size(); // span all channels as traces may be sparse
