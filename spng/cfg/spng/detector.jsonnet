@@ -442,6 +442,14 @@ local known_detectors = import "detectors.jsonnet";
         view_wpids=null,
         filters=null,
         crossview_thresholds=null,
+        // Per-view ROI padding in ticks, applied to the final ROI masks
+        // (SPNGThreshold "pad") before they gate the signal.  Unpadded ROIs
+        // end on the signal and SPNGRebaseliner then removes charge.
+        roi_pads=[0, 0, 0],
+        // RMS estimate of threshold-made ROIs (SPNGThreshold rms_method):
+        // "std", "percentile" or "mad".  "std" is inflated by the signal on
+        // busy channels.
+        roi_rms_method="std",
         // FIXME: temporary! function called on tcp to produce a full original
         // signal processing subgraph.  FIXME: factor this out so that a
         // detector only provides static info not dependent on "tpc" nor
@@ -477,6 +485,10 @@ local known_detectors = import "detectors.jsonnet";
 
             // Configuration for Threshold for input to CrossViews
             crossview_thresholds: crossview_thresholds,
+
+            // Per-view ROI padding in ticks (see tpc() argument).
+            roi_pads: roi_pads,
+            roi_rms_method: roi_rms_method,
 
             // derived info below
 

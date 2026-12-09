@@ -36,7 +36,9 @@ function(control, pg)
     ///
     /// The subgraph is very DNNROI specific and bakes in pre/post processing
     /// around the "forward" node.  It is assumed the source to be connected to
-    dnnroi_subgraph(name, forward, mps=["mp2", "mp3"], rebin=4, scale=1.0/4000.0)::
+    /// pad_ticks: widen the DNN ROI mask by this many ticks on each side
+    /// (rounded up to whole rebinned bins).
+    dnnroi_subgraph(name, forward, mps=["mp2", "mp3"], rebin=4, scale=1.0/4000.0, pad_ticks=0)::
         local this_name = name;
         local nmps = std.length(mps);
 
@@ -141,6 +143,7 @@ function(control, pg)
             name: this_name+'_roi',
             data: {
                 nominal: 0.5,   // FIXME: a study is needed to best set this
+                pad: std.ceil(pad_ticks / rebin),
                 tag: "roi",
                 datapath_format: "/traces/Threshold/" + this_name+'_roi'
             } + control
@@ -224,8 +227,8 @@ function(control, pg)
     /// assumed the caller connects them in some way.
     connect_dnnroi(name, forward,
                     crossviews, gauss, dense, forward,
-                    mps=["mp2", "mp3"])::
-        local guts = $.dnnroi_subgraph(name, forward, mps=mps);
+                    mps=["mp2", "mp3"], pad_ticks=0)::
+        local guts = $.dnnroi_subgraph(name, forward, mps=mps, pad_ticks=pad_ticks);
         pg.intern(centernodes=[crossviews, dense, gauss,
                                guts.crossviews, guts.dense, guts.gauss],
                   outnodes=[guts.signals],

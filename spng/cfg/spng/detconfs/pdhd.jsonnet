@@ -166,6 +166,14 @@ local tpcs = [
             view_wpids=view_wpids,
             filters=filters,
             crossview_thresholds=cvts,
+            // ROI padding in ticks: the final ROI masks are widened so
+            // Rebaseliner's end points sit off the signal (OSP pads too; its
+            // PDHD tune uses r_pad 20 on W).  W ROIs use an OSP-style robust
+            // RMS ("mad") so busy channels do not raise their own threshold.
+            // On synthetic PDHD tracks these take SPNG U/V/W charge from
+            // 62/52/48% to 99/90/101% of truth (KB, SPNG low charge).
+            roi_pads=[12, 12, 20],
+            roi_rms_method="mad",
             osp_subgraphs=osp)
     for anode in anodes ];
 

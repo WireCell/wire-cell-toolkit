@@ -67,7 +67,7 @@ function(tpc, control, view_crossed=[1,1,0], pg=real_pg)
     local threshold_wfull = pg.pnode({
         type: 'SPNGThreshold',
         name: tpc.name + 'wfull',
-        data: tpc.crossview_thresholds[2] + control
+        data: tpc.crossview_thresholds[2] + { pad: tpc.roi_pads[2], rms_method: tpc.roi_rms_method } + control
     }, nin=1, nout=1);
     local roi_w = pg.intern(centernodes=[ww[1]],
                             outnodes=[threshold_wfull],
@@ -114,7 +114,8 @@ function(tpc, control, view_crossed=[1,1,0], pg=real_pg)
         roi_nodes.connect_dnnroi(tpc.name + "v" + std.toString(vi.value), forward,
                                  pg.oport_node(crossviews_stage, vi.value),
                                  pg.oport_node(gauss_filter_stage, vi.value),
-                                 pg.oport_node(dnnroi_filter_stage, vi.index))
+                                 pg.oport_node(dnnroi_filter_stage, vi.index),
+                                 pad_ticks=tpc.roi_pads[vi.value])
         for vi in wc.enumerate(crossed_view_indices)
     ] + [
         // fixme: I don't want to hardwire "W" but rather go off threshold_view_indices.

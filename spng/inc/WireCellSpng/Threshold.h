@@ -38,16 +38,36 @@ namespace WireCell::SPNG {
         /// to zero and remaining values are left unchanged from input.
         bool binary = true;
 
+        /// Widen each above-threshold region by this many samples on each
+        /// side along pad_axis (a 1D dilation of the mask, clipped at the
+        /// array ends).  Default 0: the mask is exactly the samples above
+        /// threshold.  ROIs whose ends sit on the signal lose charge in a
+        /// following SPNGRebaseliner (it subtracts the line through the ROI
+        /// end samples); OSP pads its ROIs for this reason (troi_pad, r_pad).
+        /// In non-binary mode padded samples keep their input values.
+        int pad = 0;
 
-        /// Note, OSP calculates RMS in a "creative" way.  We may want too add
-        /// an option to invoke creativity.  For now, RMS is calculated in the
-        /// simple torch::std().
+        /// The dimension along which to pad (negative counts from the end).
+        int pad_axis = -1;
+
+
+        /// How the RMS is estimated along rms_axis:
+        ///
+        /// - "std" (default) :: torch::std() of all samples (after
+        ///   rms_max_value exclusion).  A strong signal inflates it, so on
+        ///   busy channels the threshold rises and ROIs shrink.
+        /// - "percentile" :: as OSP ROI_formation::cal_RMS(): sigma0 from
+        ///   the 16/50/84 percentile spread, then the RMS of samples with
+        ///   |x| < 5 sigma0.
+        /// - "mad" :: as OSP with roi_mad_rms: sigma0 = 1.4826 MAD, then the
+        ///   same truncated RMS.  Robust up to ~50% signal occupancy.
+        std::string rms_method = "std";
 
     };
 
 }
 
-BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::ThresholdConfig, nominal, rms_nsigma, rms_axis, rms_max_value, binary);
+BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::ThresholdConfig, nominal, rms_nsigma, rms_axis, rms_max_value, binary, pad, pad_axis, rms_method);
 
 namespace WireCell::SPNG {
 
@@ -69,6 +89,12 @@ namespace WireCell::SPNG {
         torch::Tensor rms_threshold(torch::Tensor tensor);
         // Apply just nominal.
         torch::Tensor nominal_threshold(torch::Tensor tensor);
+        /// Boolean mask of samples above the configured threshold.
+        torch::Tensor above(const torch::Tensor& tensor) const;
+        /// RMS along rms_axis (keepdim) by rms_method.
+        torch::Tensor rms(const torch::Tensor& tensor) const;
+        /// Dilate a Boolean mask by pad samples along pad_axis.
+        torch::Tensor dilate(const torch::Tensor& mask) const;
 
 
     private:

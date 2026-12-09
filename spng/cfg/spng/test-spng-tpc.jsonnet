@@ -33,8 +33,14 @@ local wrapped_pnode(class_wrappers)=
 /// view_crossed :: which views should be subject to crossviews
 ///
 /// dump :: if given, a list of tiers to dump.  See pipeline definition below for labels
+///
+/// roi_pads :: if given, "u,v,w" ROI padding in ticks overriding the detector's
+///
+/// roi_rms_method :: if given, overrides the detector's (std, percentile, mad)
 function(input, output, tpcid=0, view_crossed=[1,1,0],
          dump="",
+         roi_pads="",
+         roi_rms_method="",
          detname='pdhd',
          // fixme: add seeds=[1,2,3,4]
          engine='Pgrapher', device='cpu', verbosity=0, semaphore=1)
@@ -43,7 +49,9 @@ function(input, output, tpcid=0, view_crossed=[1,1,0],
 
     local det = detector.subset(detconf[detname], [tpcid_num]);
     // subset() returns only the selected TPC, re-indexed to position 0.
-    local tpc = det.tpcs[0];
+    local tpc = det.tpcs[0] + (if roi_pads == "" then {}
+                               else { roi_pads: [std.parseInt(p) for p in std.split(roi_pads, ",")] })
+              + (if roi_rms_method == "" then {} else { roi_rms_method: roi_rms_method });
 
     local controls = control_module(device=device,
                                     verbosity=wc.intify(verbosity),
