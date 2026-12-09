@@ -273,3 +273,56 @@ one call (0 means one at a time, as ~TensorForward~).
   one tensor set.  Measurements: KB (simng batching).
 - Not batched: events.  A tensor set is one event; batching events would
   need a queued (N in, 1 out) tensor-set node, which SPNG does not have.
+
+* DFT axes, sizes and streaming
+
+How each simng convolution treats its axes, in the terms of SPNG
+~KernelConvolveAxisConfig~:
+
+- Wire (transverse) axis :: linear, never cyclic.  simng, like gen's
+  ~ImpactTransform~, convolves per face over wire *segments* in pitch order
+  (padding of (K-1)/2 wires each side, output cropped to the face's wires).
+  A face edge is a physical edge, so the wire index of one face is not
+  periodic.  Wrapped U/V planes are handled after the convolution: segments
+  are summed into their channel (~wire2row~), and ~SimMergeFaces~ sums the
+  two faces.  SPNG sigproc's cyclic transverse axis is in *channel* space,
+  where the channels of a wrapped plane form a ring; that differs from
+  simulation by design.  (Dense parity with gen on wrapped PDSP planes:
+  3e-7 of peak.)
+- Time axis, short responses (field x electronics) :: linear.  The DFT size
+  is at least box + kernel - 1 in both "snap" and "plane" modes, and
+  ~LacedConvolver~ returns the full linear result (T + KT - 1 ticks, time
+  origin unchanged).  The node crops it to the readout window, dropping the
+  tail as gen does.
+- Time axis, long responses (RC) :: as gen, *not* linear: the DFT length is
+  ~fft_best_length(nticks + long_padding)~ (1.5 ms), so the RC undershoot
+  beyond that lag wraps to the start of the window.  Needed for gen parity.
+- Block path :: per-chunk linear convolutions summed back onto the grid,
+  i.e. overlap-add in wire and time.
+
+Chunked streaming (not implemented) stays possible:
+
+- Overlap-add / overlap-save :: the core already returns full linear
+  outputs; a streaming node would keep the T + KT - 1 tail and add it to the
+  next chunk instead of cropping it.  ~SimCharge~ would rasterize each chunk
+  window with the depo time extent as margin (today it clips to the readout
+  window, as gen).
+- Overlap-crop :: works for the short responses (overlap >= KT, about
+  100-200 us).  The long RC responses (ms scale) make the overlap large;
+  streaming should apply them linearly with carried state (overlap-save) or
+  as a recursive filter, which departs from gen's wrap at the level above.
+- DFT sizes: a fixed chunk length gives fixed time sizes by construction,
+  which is what the GPU wants (see below).
+
+Plans and spectra:
+
+- cuFFT plans are cached by torch per device, process-wide (LRU of 4096,
+  keyed by shape, batch, dtype and strides), so every node and thread,
+  simng and SPNG alike, shares them.  A new shape costs 40-150 ms to plan
+  against 0.04-2 ms to execute (KB obs-fq0c6r6x85); hence "plane" on GPU.
+  MKL on CPU has no comparable plan cost, but smoothness of the size does
+  matter there.  A batched call (B members) is a different plan from B = 1.
+- Kernel spectra are cached per ~LacedConvolver~, i.e. per node.  Nodes
+  with the same response do not share them (SPNG kernels are shared
+  ~ITorchSpectrum~ components with their own cache); batching members into
+  one node per response group avoids the duplication.
