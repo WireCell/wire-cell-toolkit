@@ -22,6 +22,7 @@ local sg_js = import "spng/subgraphs.jsonnet";
 // @param device The name of the device for SPNG nodes, default "cpu" or "gpu", "gpu1", etc. 
 // @param dump List of graph points to dump to files.
 // @param verbosity The verbosity level for additional logging.
+// @param roi_pad Widen the DNN ROI mask by this many ticks per side (default 4).
 //
 // The only required TLA is "input".
 //
@@ -37,7 +38,8 @@ function(input,
          engine='Pgrapher',
          device='cpu',
          dump="",
-         verbosity=0)
+         verbosity=0,
+         roi_pad=4)
     
     local controls = control_js(device=device, verbosity=wc.intify(verbosity));
     local det = detector.subset(detconf[detname], [wc.numberify(tpcid)]);
@@ -89,7 +91,8 @@ function(input,
     local head = sg.frame_to_tdm(extra_name="_TOTDM");
     local tail = sg.tdm_to_frame(extra_name="_FROMTDM");
 
-    local infer = sg.dnnroi_inference_cat(modelfile=model_file, do_transpose=false);
+    local infer = sg.dnnroi_inference_cat(modelfile=model_file, do_transpose=false,
+                                          roi_pad_ticks=wc.intify(roi_pad));
     local pack = sg.tensor_packer(multiplicity=1, extra_name="_signals");
     local guts = pg.shuntlines([infer, pack]);
     local body = sg.wrap_bypass(guts);

@@ -1107,7 +1107,9 @@ function(tpc, control={}, pg=real_pg, context_name="") {
     ///
     /// FIXME: There is likely a mismatch in the feature order between what is
     /// provided and what OG DNNROI expects.
-    dnnroi_forward_view(model, view, do_transpose=true, extra_name="")::
+    /// pad: widen the thresholded ROI mask by this many bins (of the
+    /// DNN's, possibly rebinned, time axis) on each side.
+    dnnroi_forward_view(model, view, do_transpose=true, extra_name="", pad=0)::
         local prefix = "v"+std.toString(view)+"_dnnroi";
         
         local pre_ops = [
@@ -1177,6 +1179,7 @@ function(tpc, control={}, pg=real_pg, context_name="") {
             name: thresh_name,
             data: {
                 nominal: 0.5,   // FIXME: a study is needed to best set this
+                pad: pad,
                 tag: "roi",
                 datapath_format: "/traces/Threshold/" + thresh_name,
             } + control
@@ -1679,13 +1682,18 @@ function(tpc, control={}, pg=real_pg, context_name="") {
     /// The forward, unbin and apply-ROI nodes are the per-view blocks reused at
     /// multiplicity one; their "v0" name prefix is nominal and does not mean
     /// view 0 -- the tensor spans all views.
+    /// roi_pad_ticks: widen the DNN ROI mask by this many ticks on each
+    /// side (rounded up to rebinned bins) so Rebaseliner's ROI end points
+    /// sit off the signal.
     dnnroi_inference_cat(modelfile="unet-l23-cosmic500-e50.ts", views=[0,1,2],
-                         rebin=4, scale=1.0/4000, do_transpose=true, extra_name="")::
+                         rebin=4, scale=1.0/4000, do_transpose=true, extra_name="",
+                         roi_pad_ticks=0)::
         local pre = $.gauss_dense_cat_preface(views=views, rebin=rebin, scale=scale,
                                               extra_name=extra_name+'_PRE');
 
         local model = $.dnnroi_model(modelfile);
         local dnnroifwd = $.dnnroi_forward_view(model, view=0,
+                                                pad=std.ceil(roi_pad_ticks / rebin),
                                                 do_transpose=do_transpose,
                                                 extra_name=extra_name+'_FWD');
         local unbin = $.unbin_views(rebin=rebin, views=[0],

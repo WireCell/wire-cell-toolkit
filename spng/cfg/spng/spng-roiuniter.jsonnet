@@ -14,18 +14,22 @@
 //        current roiuniter models do not, matching adc-to-spng.jsonnet.
 // @param rebin Downsample factor of the "dense" branch fed to the DNN.
 // @param scale Multiplicative scale applied to the dense DNN input.
+// @param roi_pad_ticks Widen the DNN ROI mask by this many ticks per side
+//        (default 4, one rebinned bin: best on PDHD tracks with model
+//        training_results_0_934; without it Rebaseliner removes 5-10% of W).
 
 local wc = import "wirecell.jsonnet";
 local real_pg = import "pgraph.jsonnet";
 local sg_js = import "spng/subgraphs.jsonnet";
 
-function(model_file, do_transpose=false, rebin=4, scale=1.0/4000, pg=real_pg)
+function(model_file, do_transpose=false, rebin=4, scale=1.0/4000, roi_pad_ticks=4, pg=real_pg)
     function(tpc, control)
         local sg = sg_js(tpc, control, pg);
         local head = sg.frame_to_tdm(extra_name="_TOTDM");
         local tail = sg.tdm_to_frame(extra_name="_FROMTDM");  // traces_tag="signal"
         local infer = sg.dnnroi_inference_cat(modelfile=model_file,
                                               rebin=rebin, scale=scale,
+                                              roi_pad_ticks=roi_pad_ticks,
                                               do_transpose=do_transpose);
         local pack = sg.tensor_packer(multiplicity=1, extra_name="_signals");
         local body = sg.wrap_bypass(pg.shuntlines([infer, pack]));
