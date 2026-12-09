@@ -232,3 +232,44 @@ compared with the response (default 2 wires x 256 ticks).
   FFTs, cached kernel spectra per FFT size class, {2^a, 3 2^a} sizes capped
   at the full plane.  Its fused CUDA diffusion kernel is not used (simng
   depends on CUDA only through libtorch).
+
+* Batching
+
+simng follows the SPNG batching conventions (~TorchFans~ ~FaninTensors~,
+~KernelConvolve~, ~TensorForward~): a batch is a leading dimension over
+parallel members of the same kind, and ~nbatch~ bounds how many go through
+one call (0 means one at a time, as ~TensorForward~).
+
+- ~SPNGSimConvolve~ takes ~members~, a list of ~{anode, face}~ whose plane
+  charge it convolves (default: its own ~anode~, ~face~).  All members must
+  share the node's response: the faces of an anode, or anodes of one field
+  response (PDHD APA0 has its own; APA1-3 share one).  Up to ~nbatch~
+  member grids are placed in their common (wire, tick) box, stacked into
+  ~(B, G, W, T)~ and convolved in one ~LacedConvolver~ call (one set of
+  DFTs, one cached kernel spectrum); the long (RC) response is applied to
+  the stacked traces too.  Each member still gets its own unbatched
+  "traces" and "chids", so downstream nodes are unchanged.  Batched output
+  equals unbatched output to float rounding (the common box can change the
+  DFT size); test "batched dense convolution equals per-member convolution".
+- ~SPNGSimNoise~ ~anode~ restricts noise to one anode's traces, so several
+  anodes may share one tensor set (one ~SimNoise~ per anode, each with its
+  anode's models).
+- ~simng.jsonnet~: ~batched_sim(omni, anodes, nbatch=...)~ simulates several
+  anodes in one tensor set (~response_groups()~ groups anodes by response;
+  one ~SimConvolve~ per group and plane), ~batched_to_frame()~ makes one
+  IFrame of all of them.  ~test-simng.jsonnet~ selects it with
+  ~anodeid=all~ (or a comma list) and ~nbatch~.
+- ~SPNGSimConvolve~ ~dft_shape~: "snap" sizes each DFT to the charge box
+  (rounded to {2^a, 3 2^a}, capped at the whole plane); "plane" always uses
+  the whole-plane size, so there is one DFT shape per batch size (one cuFFT
+  plan, one cached kernel spectrum).  On a GPU, plan creation for the
+  varying shapes of small events costs more than transforming the whole
+  plane, so ~simng.jsonnet~ defaults to "plane" on GPU and "snap" on CPU.
+- When batching pays: on an RTX 4090 a whole-plane laced DFT already fills
+  the GPU, so nbatch > 1 does not speed up the convolution (and raises peak
+  memory and first-event time); the "plane" shape is what removes the
+  small-event overhead.  Batching remains useful where per-call overhead
+  dominates (smaller planes, slower launch paths) and to run a detector as
+  one tensor set.  Measurements: KB (simng batching).
+- Not batched: events.  A tensor set is one event; batching events would
+  need a queued (N in, 1 out) tensor-set node, which SPNG does not have.

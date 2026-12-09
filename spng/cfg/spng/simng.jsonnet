@@ -21,6 +21,14 @@ local sensitive_faces(anode) =
 
 local readout(binning) = binning.spacing * binning.number;
 
+// SPNGSimConvolve dft_shape for null ("auto"): whole-plane DFT sizes on a
+// GPU (one cuFFT plan and kernel spectrum; plan creation dominates small
+// events), snapped sizes on a CPU (less work for small events).
+local auto_shape(shape, control) =
+    if std.type(shape) != "null" && shape != "auto" then shape
+    else local dev = wc.get(control, "device", "cpu");
+    if std.startsWith(dev, "gpu") || std.startsWith(dev, "cuda") then "plane" else "snap";
+
 {
     /// IDepoSet -> tensor set with a "depos" tensor.
     depos_to_tdm(name="", control={})::
@@ -69,15 +77,26 @@ local readout(binning) = binning.spacing * binning.number;
         }, nin=1, nout=1, uses=[anode]),
 
     /// Dense laced convolution of one plane's charge to traces.
-    convolve(omni, anode, face, plane, binning=omni.binning.sim, control={})::
+    /// dft_shape: "snap", "plane" or null for the device default.
+    ///
+    /// Batching: "members" lists the [anode, face] pairs this one node
+    /// convolves (default: just [anode, face]); they must share anode's
+    /// response.  Up to "nbatch" members are stacked along a batch
+    /// dimension per DFT (0: one at a time).  See batched_signal().
+    convolve(omni, anode, face, plane, binning=omni.binning.sim, control={},
+             members=[], nbatch=0, dft_shape=null, name=null)::
         local res = omni.responses(anode, "sim", binning);
+        local mems = if std.length(members) == 0 then [[anode, face]] else members;
         pg.pnode({
             type: 'SPNGSimConvolve',
-            name: '%s-f%d-p%d' % [anode.name, face, plane],
+            name: if std.type(name) == "null" then '%s-f%d-p%d' % [anode.name, face, plane] else name,
             data: {
                 anode: wc.tn(anode),
                 face: face,
                 plane: plane,
+                members: [{anode: wc.tn(m[0]), face: m[1]} for m in mems],
+                nbatch: nbatch,
+                dft_shape: auto_shape(dft_shape, control),
                 field_response: wc.tn(res.fr[0]),
                 short_responses: [wc.tn(er) for er in res.er],
                 overall_short_padding: 200 * wc.us,
@@ -85,7 +104,8 @@ local readout(binning) = binning.spacing * binning.number;
                 long_padding: 1.5 * wc.ms,
                 tick: binning.spacing,
             } + ctl(control),
-        }, nin=1, nout=1, uses=[anode] + res.fr + res.er + res.rc),
+        }, nin=1, nout=1, uses=std.set([m[0] for m in mems] + [anode], function(a) a.name)
+                                + res.fr + res.er + res.rc),
 
     /// Block-sparse charge of one plane from depos or segments.
     block_charge(omni, anode, face, plane, binning=omni.binning.sim,
@@ -169,6 +189,7 @@ local readout(binning) = binning.spacing * binning.number;
                 nsamples: binning.number,
                 recycle: recycle,
                 seed: seed,
+                anode: anode.data.ident,
             } + ctl(control),
         }, nin=1, nout=1, uses=[model]),
 
@@ -285,4 +306,56 @@ local readout(binning) = binning.spacing * binning.number;
                     + (if noise then [$.noise(omni, anode, binning, recycle=recycle, seed=seed, control=control)] else [])
                     + (if digitize then [$.digitizer(omni, anode.name, control)] else []),
                     "simng-" + anode.name),
+
+    /// Group anodes by the identity of their "sim" responses, as a list of
+    /// lists of anodes (in input order of first appearance).  Anodes of one
+    /// group may share a batched convolution.
+    response_groups(omni, anodes, binning=omni.binning.sim)::
+        local key(a) = std.manifestJsonEx(omni.responses(a, "sim", binning), "");
+        local keys = std.uniq(std.sort([key(a) for a in anodes]));
+        local firsts = std.sort([std.find(k, [key(a) for a in anodes])[0] for k in keys]);
+        [[a for a in anodes if key(a) == key(anodes[i])] for i in firsts],
+
+    /// Signal of all planes of all sensitive faces of several anodes (one
+    /// tensor set), with batched dense convolution: per response group
+    /// and plane, one SPNGSimConvolve whose members are all the group's
+    /// (anode, face) pairs, nbatch of them per DFT.  nbatch=0 (or 1)
+    /// gives one convolution per (anode, face, plane), as signal().
+    /// Ends face-merged, per anode and plane.
+    /// dft_shape: "snap", "plane" (see SPNGSimConvolve) or null for the
+    /// device's default (plane on GPU, snap on CPU).
+    batched_signal(omni, anodes, binning=omni.binning.sim, nbatch=0, dft_shape=null, control={})::
+        local charges = [$.charge(omni, a, f, p, binning, control=control)
+                         for a in anodes for f in sensitive_faces(a) for p in [0, 1, 2]];
+        local groups = $.response_groups(omni, anodes, binning);
+        local convs = [
+            local g = groups[gi];
+            local mems = [[a, f] for a in g for f in sensitive_faces(a)];
+            $.convolve(omni, g[0], mems[0][1], p, binning, control,
+                       members=mems, nbatch=nbatch, dft_shape=dft_shape,
+                       name='%s-g%d-p%d-b%d' % [g[0].name, gi, p, nbatch])
+            for gi in std.range(0, std.length(groups) - 1) for p in [0, 1, 2]];
+        pg.pipeline(charges + convs + [$.merge_faces(anodes[0], "signal", control)],
+                    "simng-batched-signal"),
+
+    /// Full simulation of several anodes in one tensor set with batched
+    /// dense convolution (see batched_signal()), noise per anode.
+    batched_sim(omni, anodes, binning=omni.binning.sim, nbatch=0, dft_shape=null,
+                noise=true, digitize=true, seed=-1, fluctuate=true, recycle=true, control={})::
+        pg.pipeline([$.depos_to_tdm("batched", control),
+                     $.drifter(omni, "batched", fluctuate=fluctuate, seed=seed, control=control),
+                     $.batched_signal(omni, anodes, binning, nbatch, dft_shape, control)]
+                    + (if noise then [$.noise(omni, a, binning, recycle=recycle,
+                                              seed=(if seed < 0 then seed else 100 * seed + a.data.ident),
+                                              control=control)
+                                      for a in anodes] else [])
+                    + (if digitize then [$.digitizer(omni, "batched", control)] else []),
+                    "simng-batched"),
+
+    /// One IFrame holding the traces of several anodes from one tensor set
+    /// (per anode to_frame(), then a FrameFanin).
+    batched_to_frame(anodes, tag="adc", outtag="", control={})::
+        pg.fan.pipe('SPNGFanoutTensorSets',
+                    [$.to_frame(a, tag, outtag, control) for a in anodes],
+                    'FrameFanin', "simng-batched-to-frame-" + tag),
 }

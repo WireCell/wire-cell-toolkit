@@ -396,6 +396,54 @@ TEST_SUITE("spng simng parity") {
         return torch::Tensor();
     }
 
+    TEST_CASE("noise with an anode applies only to that anode's traces") {
+        setup();
+        auto params = Persist::load("pgrapher/experiment/pdsp/params.jsonnet");
+        cfgit("EmpiricalNoiseModel:anodesel", [&](Configuration& c) {
+            c["anode"] = "AnodePlane";
+            c["spectra_file"] = params["files"]["noise"];
+            c["chanstat"] = "";
+            c["nsamples"] = nticks;
+            c["period"] = tick; });
+        cfgit("SPNGSimNoise:anodesel", [&](Configuration& c) {
+            c["models"][0] = "EmpiricalNoiseModel:anodesel";
+            c["nsamples"] = nticks;
+            c["anode"] = 0;
+            c["seed"] = 7; });
+        auto anode = Factory::find_tn<IAnodePlane>("AnodePlane");
+        auto [chids, w2r] = SimTools::channel_rows(
+            SimTools::plane_chids(SimTools::find_plane(SimTools::find_face(anode, 0), 2)));
+        const int64_t R = chids.size(0);
+        ITorchTensor::vector tens;
+        for (int a : {0, 1}) {
+            const std::string base = "/sim/" + std::to_string(a) + "/-1/2/signal/";
+            Configuration tmd, cmd;
+            tmd["datatype"] = "traces";
+            tmd["datapath"] = base + "traces";
+            tmd["anode"] = a;
+            tmd["plane"] = 2;
+            cmd["datatype"] = "chids";
+            cmd["datapath"] = base + "chids";
+            cmd["anode"] = a;
+            tens.push_back(std::make_shared<SimpleTorchTensor>(
+                               torch::zeros({R, (int64_t)nticks}, torch::kFloat32), tmd));
+            tens.push_back(std::make_shared<SimpleTorchTensor>(chids, cmd));
+        }
+        auto inset = std::make_shared<SimpleTorchTensorSet>(0, Configuration(), tens);
+        auto out = run_chain(inset, {"SPNGSimNoise:anodesel"});
+        int ntraces = 0;
+        for (const auto& t : *out->tensors()) {
+            const auto& md = t->metadata();
+            if (md["datatype"].asString() != "traces") continue;
+            ++ntraces;
+            const double rms = t->tensor().to(torch::kFloat64).pow(2).mean().sqrt().item<double>();
+            CAPTURE(md["datapath"].asString());
+            if (md["anode"].asInt() == 0) CHECK(rms > 0);
+            else CHECK(rms == 0);
+        }
+        CHECK(ntraces == 2);
+    }
+
     TEST_CASE("splat reproduces gen DepoFluxSplat") {
         setup();
         auto depos = make_depos(15, 4321);
@@ -713,6 +761,107 @@ TEST_SUITE("spng simng parity") {
             const double tol = prec == "float" ? 1e-5 : 1e-9;
             CHECK(ed < tol * sd);
             CHECK(eb < tol * sb);
+        }
+    }
+
+    TEST_CASE("batched dense convolution equals per-member convolution") {
+        setup();
+        // PDSP anodes are single-faced: batch APA0's face 0 with APA1's
+        // face 1 (the same response, as for faces of one anode).
+        // make_depos() puts depos at APA0's response plane; mirror a second
+        // set to APA1's.
+        auto params = Persist::load("pgrapher/experiment/pdsp/params.jsonnet");
+        const double respx1 = params["det"]["volumes"][1]["faces"][1]["response"].asDouble();
+        static bool a1 = false;
+        if (! a1) {
+            a1 = true;
+            cfgit("AnodePlane:a1", [&](Configuration& c) {
+                c["ident"] = 1;
+                c["wire_schema"] = "WireSchemaFile";
+                c["faces"] = params["det"]["volumes"][1]["faces"]; });
+        }
+        const std::vector<std::string> anodes{"AnodePlane", "AnodePlane:a1"};
+        auto depos = make_depos(10, 4321);
+        for (const auto& d : make_depos(8, 8765)) {
+            const auto p = d->pos();
+            depos.push_back(std::make_shared<Aux::SimpleDepo>(
+                                d->time(), Point(respx1, p.y(), p.z()), d->charge(), nullptr,
+                                d->extent_long(), d->extent_tran()));
+        }
+        Configuration md;
+        md["datatype"] = "depos";
+        md["datapath"] = "/depos/0";
+        auto inset = std::make_shared<SimpleTorchTensorSet>(
+            0, Configuration(),
+            ITorchTensor::vector{std::make_shared<SimpleTorchTensor>(SimTools::depos_tensor(depos), md)});
+
+        for (const std::string prec : {"float", "double"}) {
+            CAPTURE(prec);
+            auto common = [&](Configuration& c) {
+                c["anode"] = "AnodePlane"; c["plane"] = 1; c["precision"] = prec;
+                c["field_response"] = "FieldResponse";
+                c["short_responses"][0] = "ColdElecResponse";
+                c["long_responses"][0] = "RCResponse";
+                c["tick"] = tick; };
+            for (int f = 0; f < 2; ++f) {
+                const std::string sfx = "bf" + std::to_string(f) + prec;
+                cfgit("SPNGSimCharge:" + sfx, [&](Configuration& c) {
+                    c["anode"] = anodes[f]; c["face"] = f; c["plane"] = 1; c["tick"] = tick;
+                    c["precision"] = prec; c["readout_time"] = readout;
+                    c["drift_speed"] = drift_speed; });
+                cfgit("SPNGSimConvolve:" + sfx, [&](Configuration& c) {
+                    common(c); c["anode"] = anodes[f]; c["face"] = f; });
+            }
+            // One node for both members: one at a time (nbatch 0, the
+            // TensorForward meaning), batched (nbatch 2), and batched with
+            // whole-plane DFT sizes.
+            const std::vector<std::pair<int, std::string>> variants{{0, "snap"}, {2, "snap"}, {2, "plane"}};
+            for (const auto& [nb, shape] : variants) {
+                cfgit("SPNGSimConvolve:bb" + std::to_string(nb) + shape + prec, [&](Configuration& c) {
+                    common(c);
+                    for (int f = 0; f < 2; ++f) {
+                        c["members"][f]["anode"] = anodes[f];
+                        c["members"][f]["face"] = f;
+                    }
+                    c["nbatch"] = nb;
+                    c["dft_shape"] = shape; });
+            }
+            auto charged = run_chain(inset, {"SPNGSimCharge:bf0" + prec, "SPNGSimCharge:bf1" + prec});
+            auto ref = run_chain(charged, {"SPNGSimConvolve:bf0" + prec, "SPNGSimConvolve:bf1" + prec});
+            auto traces_by_path = [](const ITorchTensorSet::pointer& ts) {
+                std::map<std::string, torch::Tensor> m;
+                for (const auto& t : *ts->tensors()) {
+                    const auto& tmd = t->metadata();
+                    const auto dt = tmd["datatype"].asString();
+                    CHECK(dt != "charge");  // consumed inputs are dropped
+                    if (dt == "traces" || dt == "chids") m[tmd["datapath"].asString()] = t->tensor();
+                }
+                return m;
+            };
+            auto want = traces_by_path(ref);
+            REQUIRE(want.size() == 4);  // traces + chids per face
+            for (const auto& [nb, shape] : variants) {
+                CAPTURE(nb);
+                CAPTURE(shape);
+                auto got = traces_by_path(run_chain(charged, {"SPNGSimConvolve:bb" + std::to_string(nb) + shape + prec}));
+                REQUIRE(got.size() == want.size());
+                for (const auto& [path, w] : want) {
+                    CAPTURE(path);
+                    REQUIRE(got.count(path));
+                    const auto& g = got[path];
+                    REQUIRE(g.sizes() == w.sizes());
+                    if (! w.is_floating_point()) {
+                        CHECK(torch::equal(g, w));
+                        continue;
+                    }
+                    const double scale = w.abs().max().item<double>();
+                    const double diff = (g.to(torch::kFloat64) - w.to(torch::kFloat64)).abs().max().item<double>();
+                    MESSAGE(prec << " nbatch " << nb << " " << shape << " " << path << " peak " << scale
+                            << " rel diff " << diff / scale);
+                    CHECK(scale > 0);
+                    CHECK(diff <= (prec == "float" ? 1e-5 : 1e-9) * scale);
+                }
+            }
         }
     }
 }

@@ -69,3 +69,38 @@ PYEOF
     echo "$output"
     [ "$status" -eq 0 ]
 }
+
+# All PDHD anodes in one simng tensor set with batched dense convolution
+# (simng.batched_sim): the frame holds every channel, and batched (nbatch 6)
+# and unbatched (nbatch 0) ADC agree to float rounding (1 ADC).
+@test "simng dense batched all anodes" {
+    cd_tmp
+    local depos="$(resolve_file test/data/muon-depos.npz)"
+    local cfg="$(relative_path test-simng.jsonnet)"
+    for nb in 0 6 ; do
+        wire-cell -l batch-$nb.log -L info \
+            -A name=pdhd -A anodeid=all -A input=$depos -A output=batch-$nb.npz \
+            -A strategy=dense -A noise=no -A nbatch=$nb $cfg
+        [[ -s batch-$nb.npz ]]
+    done
+    run python3 - <<'PYEOF'
+import numpy as np
+def load(fn):
+    f = np.load(fn)
+    k = [x for x in f.files if x.startswith('frame')][0]
+    i = k.split('_')[-1]
+    c = f['channels_*_' + i]
+    o = np.argsort(c)
+    return f[k][o].astype(int), c[o]
+a, ac = load('batch-0.npz')
+b, bc = load('batch-6.npz')
+assert len(ac) == 10240, len(ac)
+assert np.array_equal(ac, bc)
+d = np.abs(a - b)
+print("max |adc diff|", d.max(), "nonzero", (d > 0).sum())
+assert d.max() <= 1
+assert (d > 0).mean() < 1e-5
+PYEOF
+    echo "$output"
+    [ "$status" -eq 0 ]
+}

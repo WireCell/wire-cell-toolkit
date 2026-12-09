@@ -32,12 +32,16 @@ namespace WireCell::SPNG {
         /// As gen: the ring is freshened at twice this fraction.
         double replacement_percentage{0.02};
         int seed{-1};          ///< generator seed
+        /// Only traces whose metadata "anode" is this ident get noise (and
+        /// are replaced); -1: all traces.  With several anodes in one tensor
+        /// set, use one SimNoise per anode, each with that anode's models.
+        int anode{-1};
         std::string tag{"noisy"};
         std::string datapath_format{""};  ///< "" replaces the input traces
     };
 }
 BOOST_HANA_ADAPT_STRUCT(WireCell::SPNG::SimNoiseConfig, mode, models, nsamples, recycle,
-                        replacement_percentage, seed, tag, datapath_format);
+                        replacement_percentage, seed, anode, tag, datapath_format);
 
 namespace WireCell::SPNG {
 

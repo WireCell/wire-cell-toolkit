@@ -124,7 +124,9 @@ namespace WireCell::SPNG {
             }
         }
         TensorIndex out;
-        auto ins = SimTools::select_inputs(ti, input_datapath("traces"), {"traces"});
+        auto ins = SimTools::match_plane(
+            SimTools::select_inputs(ti, input_datapath("traces"), {"traces"}),
+            m_cfg.anode, -1, -1);
         for (const auto& in : ins) {
             auto chten = SimTools::find_chids(ti, in);
             if (!chten) {
