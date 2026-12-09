@@ -443,10 +443,16 @@ local known_detectors = import "detectors.jsonnet";
         view_nchans=null,
         filters=null,
         crossview_thresholds=null,
-        // Per-view ROI padding in ticks, applied to the final ROI masks
-        // (SPNGThreshold "pad") before they gate the signal.  Unpadded ROIs
-        // end on the signal and SPNGRebaseliner then removes charge.
-        roi_pads=[0, 0, 0],
+        // Views whose ROIs get a local baseline subtracted
+        // (SPNGMaskRebaseliner); the others get signal*roi.  Rebaselining
+        // removes the low-frequency remnant of the bipolar induction
+        // response, so it is for induction-like planes: typically [0, 1].
+        // A plane that acts as collection (eg the V plane of PDHD's "bad"
+        // APA) should be left out.  OSP does not rebaseline collection.
+        rebaseline_views=[0, 1, 2],
+        // Overrides of subgraphs.rebaseline_default (SPNGMaskRebaseliner
+        // anchor_pad, anchor_width, keep_pad, ...).
+        rebaseline_options={},
         // RMS estimate of threshold-made ROIs (SPNGThreshold rms_method):
         // "std", "percentile" or "mad".  "std" is inflated by the signal on
         // busy channels.
@@ -488,7 +494,8 @@ local known_detectors = import "detectors.jsonnet";
             crossview_thresholds: crossview_thresholds,
 
             // Per-view ROI padding in ticks (see tpc() argument).
-            roi_pads: roi_pads,
+            rebaseline_views: rebaseline_views,
+            rebaseline_options: rebaseline_options,
             roi_rms_method: roi_rms_method,
 
             // derived info below

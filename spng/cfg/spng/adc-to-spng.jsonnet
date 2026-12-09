@@ -26,7 +26,7 @@ local sg_js = import "spng/subgraphs.jsonnet";
 // @param rebaseline_pad Samples outside the ROI at which the per-ROI baseline is anchored, default 4.
 // @param rebaseline_width Samples averaged per baseline anchor, default 1.
 // @param rebaseline_keep_pad (--tla-code) Output the ROI dilated by rebaseline_pad instead of the tight ROI, default false.
-// @param rebaseline_views (--tla-code) Views that are rebaselined, default [0,1,2]; others get gauss*mask.
+// @param rebaseline_views (--tla-code) Views that are rebaselined; others get gauss*mask.  Default null: the detector's tpc.rebaseline_views (PDHD [0,1]; bad APA [0,2]).
 // @param rebaseline_legacy (--tla-code) Use the legacy SPNGRebaseliner (anchors on the ROI edge samples), default false.
 //
 // The only required TLA is "input".
@@ -48,7 +48,7 @@ function(input,
          rebaseline_pad=4,
          rebaseline_width=1,
          rebaseline_keep_pad=false,
-         rebaseline_views=[0,1,2],
+         rebaseline_views=null,
          rebaseline_legacy=false)
     
     local controls = control_js(device=device, verbosity=wc.intify(verbosity));
@@ -108,7 +108,7 @@ function(input,
         anchor_pad: wc.intify(rebaseline_pad),
         anchor_width: wc.intify(rebaseline_width),
         keep_pad: rebaseline_keep_pad,
-        views: rebaseline_views,
+        views: if rebaseline_views == null then sg.rebaseline_default.views else rebaseline_views,
     };
     local infer = sg.dnnroi_inference_cat(modelfile=model_file, do_transpose=false,
                                           threshold=wc.numberify(threshold),

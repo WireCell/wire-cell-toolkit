@@ -217,6 +217,11 @@ local tpcs = [
             // filters=(if ianode == 0 then filters_ap1 else filters),
             filters=filters,
             crossview_thresholds=(if ianode == 0 then cvts_apa1 else cvts),
+            roi_rms_method="mad",
+            // Rebaseline induction-like planes only.  On the bad APA (index
+            // 0 here) the V plane acts as a collection plane, so U and W are
+            // rebaselined there and V is not.
+            rebaseline_views=(if ianode == 0 then [0, 2] else [0, 1]),
             osp_subgraphs=osp)
     for ianode in std.range(0, std.length(anodes)-1)];
 

@@ -1338,14 +1338,16 @@ function(tpc, control={}, pg=real_pg, context_name="") {
     /// ROI on the unmasked waveform (the legacy SPNGRebaseliner anchors on the
     /// ROI's own edge samples, which sit on the pulse and so remove charge).
     /// "views" lists the views that are rebaselined; others get waveform*mask.
+    /// It comes from tpc.rebaseline_views and tpc.rebaseline_options (any of
+    /// the other fields) override these (see detector.tpc()).
     rebaseline_default:: {
         anchor_pad: 4,
         anchor_width: 1,
         min_roi_size: 1,
         keep_pad: false,
         remove_negative: false,
-        views: [0, 1, 2],
-    },
+        views: if std.objectHas(tpc, "rebaseline_views") then tpc.rebaseline_views else [0, 1, 2],
+    } + (if std.objectHas(tpc, "rebaseline_options") then tpc.rebaseline_options else {}),
 
     /// Translate a list of views into [begin,end) channel-row ranges of a
     /// tensor formed by concatenating cat_views along the channel dimension.
@@ -1363,11 +1365,12 @@ function(tpc, control={}, pg=real_pg, context_name="") {
     /// oport=0.
     ///
     /// With rebaseline=null the legacy pair SPNGReduce(mul)+SPNGRebaseliner is
-    /// used.  Otherwise rebaseline is an object like $.rebaseline_default and a
+    /// used.  Otherwise (the default) rebaseline is an object like
+    /// $.rebaseline_default and a
     /// single SPNGMaskRebaseliner node is used.  rows restricts rebaselining
     /// to [begin,end) channel-row ranges (empty = all) and enabled, if not
     /// null, overrides the per-view enable derived from rebaseline.views.
-    applyroi_view(view, extra_name="", rebaseline=null, rows=[], enabled=null)::
+    applyroi_view(view, extra_name="", rebaseline=$.rebaseline_default, rows=[], enabled=null)::
         local name = $.this_name(extra_name, "v"+std.toString(view)+"_applyroi");
         local mul = pg.pnode({
             type: 'SPNGReduce',
@@ -1407,7 +1410,7 @@ function(tpc, control={}, pg=real_pg, context_name="") {
     /// ROIs in the middle.  All inputs/outputs are size that of views.  See
     /// applyroi_view() for rebaseline; rows_per_view gives the rows argument
     /// for each view.
-    applyroi_views(views=[0,1,2], extra_name="", rebaseline=null, rows_per_view=null, enabled=null)::
+    applyroi_views(views=[0,1,2], extra_name="", rebaseline=$.rebaseline_default, rows_per_view=null, enabled=null)::
         local perview = [
             $.applyroi_view(views[i], extra_name, rebaseline=rebaseline,
                             rows=if rows_per_view == null then [] else rows_per_view[i],

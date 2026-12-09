@@ -34,12 +34,21 @@ local wrapped_pnode(class_wrappers)=
 ///
 /// dump :: if given, a list of tiers to dump.  See pipeline definition below for labels
 ///
-/// roi_pads :: if given, "u,v,w" ROI padding in ticks overriding the detector's
+/// rebaseline_views :: if given, "0,1" views to rebaseline overriding the detector's
+///
+/// rebaseline_keep_pad :: if "true" or "false", overrides the graph's keep_pad
+///
+/// rebaseline_pad :: if given, overrides the graph's rebaseline anchor_pad (ticks)
+///
+/// threshold_roi_pad :: if given, overrides the graph's W threshold ROI pad (ticks)
 ///
 /// roi_rms_method :: if given, overrides the detector's (std, percentile, mad)
 function(input, output, tpcid=0, view_crossed=[1,1,0],
          dump="",
-         roi_pads="",
+         rebaseline_views="",
+         rebaseline_keep_pad="",
+         rebaseline_pad="",
+         threshold_roi_pad="",
          roi_rms_method="",
          detname='pdhd',
          // fixme: add seeds=[1,2,3,4]
@@ -49,8 +58,9 @@ function(input, output, tpcid=0, view_crossed=[1,1,0],
 
     local det = detector.subset(detconf[detname], [tpcid_num]);
     // subset() returns only the selected TPC, re-indexed to position 0.
-    local tpc = det.tpcs[0] + (if roi_pads == "" then {}
-                               else { roi_pads: [std.parseInt(p) for p in std.split(roi_pads, ",")] })
+    local tpc = det.tpcs[0] + (if rebaseline_views == "" then {}
+                               else { rebaseline_views: [std.parseInt(v) for v in std.split(rebaseline_views, ",")] })
+
               + (if roi_rms_method == "" then {} else { roi_rms_method: roi_rms_method });
 
     local controls = control_module(device=device,
@@ -94,7 +104,13 @@ function(input, output, tpcid=0, view_crossed=[1,1,0],
             
 
     local source = io.frame_array_source(input);
-    local spng = spng_mod(tpc, control, view_crossed, wpg);
+    local rb_opts = {anchor_pad: 12, keep_pad: true}
+                    + (if rebaseline_keep_pad == "" then {} else { keep_pad: rebaseline_keep_pad == "true" })
+                    + (if rebaseline_pad == "" then {} else { anchor_pad: std.parseInt(rebaseline_pad) });
+    local spng = spng_mod(tpc, control, view_crossed, wpg,
+                          rebaseline_options=rb_opts,
+                          threshold_roi_pad=if threshold_roi_pad == "" then 10
+                                            else std.parseInt(threshold_roi_pad));
     local sink = io.frame_array_sink(output);
 
     local graph = pg.pipeline([

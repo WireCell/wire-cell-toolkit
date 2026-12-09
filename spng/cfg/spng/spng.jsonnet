@@ -5,10 +5,18 @@ local real_pg = import "pgraph.jsonnet";
 local fans_mod = import "spng/fans.jsonnet";
 local roi_mod = import "spng/roi.jsonnet";
 local tpc_mod = import "spng/tpc.jsonnet";
+local sg_mod = import "spng/subgraphs.jsonnet";
 
 
 /// Return a 1->1 node consuming ADC IFrame from one anode and producing a signal IFrame.
-function(tpc, control, view_crossed=[1,1,0], pg=real_pg)
+/// rebaseline_options: overrides of subgraphs.rebaseline_default for this
+/// graph.  The per-view U-Net DNNROI masks here are narrower than the signal,
+/// so the ROI output is widened (keep_pad) by anchor_pad ticks.
+///
+/// threshold_roi_pad: ticks by which the threshold-made ROI (W) is widened.
+function(tpc, control, view_crossed=[1,1,0], pg=real_pg,
+         rebaseline_options={anchor_pad: 12, keep_pad: true},
+         threshold_roi_pad=10)
 
     // A list of view indices for views that have crossviews calculated for DNNROI type ROIs.
     local crossed_view_indices = [x.index for x in wc.enumerate(view_crossed) if x.value == 1];
@@ -18,6 +26,10 @@ function(tpc, control, view_crossed=[1,1,0], pg=real_pg)
     local tpc_nodes = tpc_mod(tpc, control, pg=pg);
     local roi_nodes = roi_mod(control, pg=pg);
     local fan_nodes = fans_mod(control);
+    // ROI application: SPNGMaskRebaseliner (baseline anchored outside the
+    // ROI), rebaselining only tpc.rebaseline_views.
+    local rebaseline = sg_mod(tpc, control, pg).rebaseline_default + rebaseline_options;
+    local rebaselined(view) = std.member(rebaseline.views, view);
 
     // This node seems to introduce some magic but it is a mirage.  See
     // tpc.jsonnet comments for clarification.  For here, see "unpack" and
@@ -67,7 +79,7 @@ function(tpc, control, view_crossed=[1,1,0], pg=real_pg)
     local threshold_wfull = pg.pnode({
         type: 'SPNGThreshold',
         name: tpc.name + 'wfull',
-        data: tpc.crossview_thresholds[2] + { pad: tpc.roi_pads[2], rms_method: tpc.roi_rms_method } + control
+        data: tpc.crossview_thresholds[2] + { rms_method: tpc.roi_rms_method, pad: threshold_roi_pad } + control
     }, nin=1, nout=1);
     local roi_w = pg.intern(centernodes=[ww[1]],
                             outnodes=[threshold_wfull],
@@ -115,12 +127,15 @@ function(tpc, control, view_crossed=[1,1,0], pg=real_pg)
                                  pg.oport_node(crossviews_stage, vi.value),
                                  pg.oport_node(gauss_filter_stage, vi.value),
                                  pg.oport_node(dnnroi_filter_stage, vi.index),
-                                 pad_ticks=tpc.roi_pads[vi.value])
+                                 rebaseline=rebaseline,
+                                 rebaseline_enabled=rebaselined(vi.value))
         for vi in wc.enumerate(crossed_view_indices)
     ] + [
         // fixme: I don't want to hardwire "W" but rather go off threshold_view_indices.
         roi_nodes.connect_threshold(tpc.name + "v2", roi_w, 
-                                    pg.oport_node(gauss_filter_stage, 2))
+                                    pg.oport_node(gauss_filter_stage, 2),
+                                    rebaseline=rebaseline,
+                                    rebaseline_enabled=rebaselined(2))
     ];
     local signals = pg.crossline(view_signals);
 

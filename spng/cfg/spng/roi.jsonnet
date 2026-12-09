@@ -36,9 +36,12 @@ function(control, pg)
     ///
     /// The subgraph is very DNNROI specific and bakes in pre/post processing
     /// around the "forward" node.  It is assumed the source to be connected to
-    /// pad_ticks: widen the DNN ROI mask by this many ticks on each side
-    /// (rounded up to whole rebinned bins).
-    dnnroi_subgraph(name, forward, mps=["mp2", "mp3"], rebin=4, scale=1.0/4000.0, pad_ticks=0)::
+    /// rebaseline: null for the legacy SPNGReduce(mul) + SPNGRebaseliner
+    /// (baseline anchored on the ROI edge samples), else an object like
+    /// subgraphs.rebaseline_default for SPNGMaskRebaseliner (anchors outside
+    /// the ROI).  rebaseline_enabled false gives gauss*roi, no rebaseline.
+    dnnroi_subgraph(name, forward, mps=["mp2", "mp3"], rebin=4, scale=1.0/4000.0,
+                    rebaseline=null, rebaseline_enabled=true)::
         local this_name = name;
         local nmps = std.length(mps);
 
@@ -143,7 +146,6 @@ function(control, pg)
             name: this_name+'_roi',
             data: {
                 nominal: 0.5,   // FIXME: a study is needed to best set this
-                pad: std.ceil(pad_ticks / rebin),
                 tag: "roi",
                 datapath_format: "/traces/Threshold/" + this_name+'_roi'
             } + control
@@ -160,27 +162,14 @@ function(control, pg)
                 datapath_format: "/traces/Rebinner/" + this_name+'_unbin'
             } + control
         }, nin=1, nout=1);
-        // ApplyROI: gauss+roi in, signals out.  this provides the oport.
-        local mul = pg.pnode({
-            type: 'SPNGReduce',
-            name: this_name+"_applyroi",
-            data: {
-                operation: 'mul',
-            } + control
-        }, nin=2, nout=1);
-        local rbl = pg.pnode({
-            type: 'SPNGRebaseliner',
-            name: this_name,
-            data: {
-                tag: "signal",
-                datapath_format: "/traces/Rebaseliner/" + this_name
-            } + control
-        }, nin=1, nout=1);
-        local pipe = pg.pipeline([rebinner, scaler, stack, pre, fwd, post, thresh, unbinner, mul, rbl]);
+        // ApplyROI: gauss (iport 0) + roi (iport 1) in, signals out.
+        local apply = $.apply_roi(this_name, rebaseline, rebaseline_enabled);
+        local pipe = pg.pipeline([rebinner, scaler, stack, pre, fwd, post, thresh, unbinner]);
         {
             /// This pnode will hold all the nodes we made here, exposing only
             /// the final output.
-            signals: pg.intern(outnodes=[pipe]),
+            signals: pg.intern(centernodes=[pipe], outnodes=[apply],
+                               edges=[pg.edge(pipe, apply, 0, 1)]),
 
             /// A "sink" pnode that exposes the iport of the extract node.  This
             /// connects to stack, avoiding iport[0] which will have the input
@@ -193,7 +182,7 @@ function(control, pg)
                                   ]),
 
             /// A "sink" pnode that exposes the iport of the apply ROI multiply that was left open.
-            gauss: pg.intern(iports=[mul.iports[1]]),
+            gauss: pg.intern(iports=[apply.iports[0]]),
 
             /// A "sink" pnode that exposes the  0th iport of the stack op.
             dense: pg.intern(innodes=[rebinner],
@@ -208,7 +197,7 @@ function(control, pg)
                 extract:ex,
                 rebinner:rebinner, scaler:scaler, stack:stack, // prep
                 pre:pre, fwd:fwd, post:post,                   // dnnroi
-                thresh:thresh, unbinner:unbinner, mul:mul, rbl:rbl // apply
+                thresh:thresh, unbinner:unbinner, apply:apply // apply
             }
         },
     
@@ -227,8 +216,9 @@ function(control, pg)
     /// assumed the caller connects them in some way.
     connect_dnnroi(name, forward,
                     crossviews, gauss, dense, forward,
-                    mps=["mp2", "mp3"], pad_ticks=0)::
-        local guts = $.dnnroi_subgraph(name, forward, mps=mps, pad_ticks=pad_ticks);
+                    mps=["mp2", "mp3"], rebaseline=null, rebaseline_enabled=true)::
+        local guts = $.dnnroi_subgraph(name, forward, mps=mps, rebaseline=rebaseline,
+                                       rebaseline_enabled=rebaseline_enabled);
         pg.intern(centernodes=[crossviews, dense, gauss,
                                guts.crossviews, guts.dense, guts.gauss],
                   outnodes=[guts.signals],
@@ -246,28 +236,52 @@ function(control, pg)
     /// For connection using a DNNROI-like "forward", see connect_forward().
     ///
     /// Name must be unique to the view.
-    connect_threshold(name, threshold, gauss)::
+    connect_threshold(name, threshold, gauss, rebaseline=null, rebaseline_enabled=true)::
         // gauss+roi in, signals out.  this provides the oport.
-        local mul = pg.pnode({
-            type: 'SPNGReduce',
-            name: name,
-            data: {
-                operation: 'mul',
-            } + control,
-        }, nin=2, nout=1);
-        local rbl = pg.pnode({
-            type: 'SPNGRebaseliner',
-            name: name,
-            data: {
-                tag: "signal",
-                datapath_format: "/traces/Rebaseliner/" + name
-            } + control
-        }, nin=1, nout=1);
-        pg.intern(centernodes=[threshold, gauss, mul],
-                  outnodes=[rbl],
+        local apply = $.apply_roi(name, rebaseline, rebaseline_enabled);
+        pg.intern(centernodes=[threshold, gauss],
+                  outnodes=[apply],
                   edges=[
-                      pg.edge(gauss,     mul, 0, 0),
-                      pg.edge(threshold, mul, 0, 1),
-                      pg.edge(mul, rbl)
+                      pg.edge(gauss,     apply, 0, 0),
+                      pg.edge(threshold, apply, 0, 1),
                   ]),
+
+    /// A 2->1 pnode applying an ROI mask: waveform on iport 0, mask on iport
+    /// 1, signal out.  See dnnroi_subgraph() for rebaseline and
+    /// rebaseline_enabled.
+    apply_roi(name, rebaseline=null, rebaseline_enabled=true)::
+        if rebaseline == null then
+            local mul = pg.pnode({
+                type: 'SPNGReduce',
+                name: name,
+                data: {
+                    operation: 'mul',
+                } + control,
+            }, nin=2, nout=1);
+            if ! rebaseline_enabled then mul
+            else
+                local rbl = pg.pnode({
+                    type: 'SPNGRebaseliner',
+                    name: name,
+                    data: {
+                        tag: "signal",
+                        datapath_format: "/traces/Rebaseliner/" + name
+                    } + control
+                }, nin=1, nout=1);
+                pg.intern(innodes=[mul], outnodes=[rbl], edges=[pg.edge(mul, rbl)])
+        else
+            pg.pnode({
+                type: 'SPNGMaskRebaseliner',
+                name: name,
+                data: {
+                    anchor_pad: rebaseline.anchor_pad,
+                    anchor_width: rebaseline.anchor_width,
+                    min_roi_size: rebaseline.min_roi_size,
+                    keep_pad: rebaseline.keep_pad,
+                    remove_negative: rebaseline.remove_negative,
+                    enabled: rebaseline_enabled,
+                    tag: "signal",
+                    datapath_format: "/traces/MaskRebaseliner/" + name,
+                } + control
+            }, nin=2, nout=1),
 }
