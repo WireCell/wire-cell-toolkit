@@ -1430,7 +1430,9 @@ void OmnibusSigProc::pad_data(int plane) {
   //Copy the data
   auto temp_data = m_r_data[plane];
 
-  int base_rows = m_r_data[plane].rows();
+  // Real wires start at row m_pad_nwires (see load_data()).
+  int row0 = m_pad_nwires[plane];
+  int base_rows = m_nwires[plane];
   int base_cols = m_r_data[plane].cols();
 
   //Get the average baseline for all of these wires
@@ -1438,7 +1440,7 @@ void OmnibusSigProc::pad_data(int plane) {
   for (int i = 0; i < base_rows; ++i) {
     Waveform::realseq_t signal(base_cols);
     for (int j = 0; j < base_cols; j++) {
-      signal.at(j) = m_r_data[plane](i, j);
+      signal.at(j) = m_r_data[plane](row0 + i, j);
     }
     float median = WireCell::Waveform::median(signal);
     baseline += median;
@@ -1452,7 +1454,7 @@ void OmnibusSigProc::pad_data(int plane) {
   int total_pad_wires = base_rows + npad_blocks*m_avg_response_nwires;
   m_r_data[plane].resize(total_pad_wires, base_cols);
 
-  int source_index = 0;
+  int source_index = row0;
   int target_index = m_avg_response_nwires;
   for (int i = 0; i < npad_blocks; ++i) {
     //Fill with baseline
