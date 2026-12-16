@@ -112,6 +112,11 @@ DEPMAP = {
     "LIBTORCH": _cmake("Torch", ["${TORCH_LIBRARIES}"], includes=["${TORCH_INCLUDE_DIRS}"],
                        found="Torch_FOUND"),
     "CUDA":     _cmake("CUDAToolkit", ["CUDA::cudart"], found="CUDAToolkit_FOUND"),
+    # edep-sim's CMake config also finds the ROOT and Geant4 it was built with.
+    "EDEPSIM":  _cmake("EDepSim 4.5.0",
+                       ["EDepSim::edepsim_service", "EDepSim::edepsim",
+                        "EDepSim::edepsim_io", "${Geant4_LIBRARIES}"],
+                       includes=["${Geant4_INCLUDE_DIRS}"], found="EDepSim_FOUND"),
     "PTHREAD":  _cmake("Threads", ["Threads::Threads"], found="Threads_FOUND"),
     # HDF5: CMake's FindHDF5 is unreliable; WCT resolves it via the hdf5 .pc.
     "HDF5":     _pc("HDF5", "hdf5"),
