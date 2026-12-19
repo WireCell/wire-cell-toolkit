@@ -40,7 +40,19 @@ def unwrap(lst):
     return lst
 
 
-def load_wires(fn):
+def wire_grid(tails, heads):
+    """the wires of one plane as the C++ numbers them (WireSchema.cxx, its default corrections order, direction and pitch): the mean wire direction, even spacing over the whole plane, anchored at the middle
+    wire -> order of the wires, pitch direction, the place of wire 0, spacing, the largest distance of a wire from its even place (wires).  The geometry files keep 6 digits: beyond 10 m the coordinates
+    are rounded to 0.1 mm, and the median spacing with the first wire's direction (load_wires' default) is off by up to 3 wires at the far end of a plane (pr_ml doc 110 step 1b, doc 109 labwire_r2)."""
+    c = 0.5 * (tails + heads); d = heads - tails; d = d * np.where((d * d[np.argmax(np.linalg.norm(d, axis=1))]).sum(1) < 0, -1.0, 1.0)[:, None]
+    w = d.sum(0); w[0] = 0.0; w /= np.linalg.norm(w); p = np.array([0.0, -w[2], w[1]])
+    if (c[-1] - c[0]) @ p < 0:
+        p = -p
+    o = np.argsort(c @ p, kind="stable"); s = c[o] @ p; n = len(s); pitch = float((s[-1] - s[0]) / (n - 1)); h = n // 2
+    return o, p, c[o][h] - h * pitch * p, pitch, float(np.abs((s - s[h]) / pitch + h - np.arange(n)).max())
+
+
+def load_wires(fn, grid=False):
     """{anode ident: {face index: {plane index: dict(chan, wire_pos (N,3) centers, pitch_dir, pitch, wdir, x)}}}"""
     d = json.load(bz2.open(fn))["Store"]
     anodes, faces, planes, wires = d["anodes"], d["faces"], d["planes"], d["wires"]
@@ -76,6 +88,13 @@ def load_wires(fn):
                                                cen0=cen[0], x=float(np.median(cen[:, 0])),
                                                ymin=float(min(tails[:, 1].min(), heads[:, 1].min())), ymax=float(max(tails[:, 1].max(), heads[:, 1].max())),
                                                zmin=float(min(tails[:, 2].min(), heads[:, 2].min())), zmax=float(max(tails[:, 2].max(), heads[:, 2].max())))
+                if grid and len(ws) > 2:              # --wire-grid (pr_ml doc 109): first wire, direction and spacing by wire_grid; order, channels, extents and x stay
+                    o_, p_, c_, pt_, dev = wire_grid(tails, heads); ch_ = np.array([w["channel"] for w in ws])[o_]; n_ = len(ws); old = out[A["ident"]][fi][pi]
+                    if p_ @ old["pdir"] < 0:
+                        c_ = c_ + (n_ - 1) * pt_ * p_; p_ = -p_; ch_ = ch_[::-1]
+                    if dev > 0.05 or not np.array_equal(ch_, old["chan"]):
+                        raise RuntimeError(f"wire grid: module {A['ident']} face {fi} plane {pi}: a wire is {dev:.2f} from its even place, or the order differs")
+                    old.update(pdir=p_, cen0=c_, pitch=pt_, s=np.arange(n_) * pt_)
     return out
 
 

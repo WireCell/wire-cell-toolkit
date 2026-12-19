@@ -21,6 +21,7 @@
   (m) --step-order (pr_ml doc 109): a muon, a shower, a folded conversion electron and a curling electron at 3 ms, stored last-first
       with float32 times; an event at time zero is unchanged
   (n) --face-contain (pr_ml doc 109): which readout module a deposit near a border is given to, on two modules and on the real FD wires
+  (r) a track run whose points match no own deposit of the track;  (o) --edge-start, (p) --image-frame, (q) --wire-grid (pr_ml doc 109): showers that come in from outside; what moves by half a slice and what must not; wire numbers on rounded coordinates and on the real FD wires
 Run: python3 selftest_v2.py [wires file]; exit 0 when every check passes, prints FAIL lines otherwise."""
 import os, sys
 import numpy as np
@@ -611,11 +612,99 @@ def test_n():
         check(bo > 0 and bn == 0, f"{nm[:4]}: 30 mm inside each border of the {len(F)} faces, {bo} of {len(rows)} go to a module that does not hold them off, {bn} on")
 
 
+def entering():
+    """two electrons that meet at the top edge (7 mm apart there) and run apart, and a muon, all coming in through the top, an electron that starts inside, a proton -> pion vertex, a free muon -> (event, y of the top edge)"""
+    Y1 = evio.V2.load_wires(WIRES)[0][0][0]["ymax"]; B = Builder(); V = np.array([-1500.0, 0.0, 1200.0])
+    B.particle(1, 11, 0, "primary", (-1500, Y1 + 20, 2000), (-1500, Y1 - 180, 2060), 250.0); B.particle(2, 11, 0, "primary", (-1494, Y1 + 20, 2012), (-1494, Y1 - 180, 1912), 250.0)
+    B.particle(3, 13, 0, "primary", (-1300, Y1 + 20, 3000), (-1300, Y1 - 300, 3000), 500.0); B.particle(4, 11, 0, "primary", (-1200, 0, 3000), (-1200, 150, 3100), 200.0)
+    B.particle(5, 2212, 0, "primary", (-1600, 0, 1000), V, 800.0); B.particle(6, 211, 5, "hadElastic", V, V + [100.0, 100.0, 100.0], 300.0, t_start=300 / C)
+    B.particle(7, 13, 0, "primary", (-1580, 600, 1000), (-1580, 600, 1400), 2000.0); return B.event(drop=[((-1400.0, Y1 + 1e6, 2000.0), 1e6)]), Y1      # no image point outside the module
+
+
+def test_o():
+    print("--- (o) --edge-start: a shower that comes in from outside starts at its first visible point (pr_ml doc 109, Xin 2026-12-19)")
+    from labels_v2 import c7
+    ev, Y1 = entering(); P = {}
+    for nm, prm in (("off", dict(c7=True)), ("on", dict(c7=True, edge_start=True))):
+        R, pt, kps, kpt = run(ev, prm); A, _ = c7.build(ev, R, pt, kps, "sbnd"); P[nm] = (R, pt, kps, kpt, A)
+    S = {nm: np.column_stack([p[2]["kp_x"], p[2]["kp_y"], p[2]["kp_z"]])[p[2]["kp_kind"] == KP["shower_start"]] for nm, p in P.items()}; n = {nm: p[2]["kp_kind"].tolist() for nm, p in P.items()}
+    check(len(S["off"]) == 1 and len(S["on"]) == 3, f"shower starts off {len(S['off'])} (only the one inside), on {len(S['on'])}")
+    e = S["on"][S["on"][:, 1] > Y1 - 50]; check(len(e) == 2 and (e[:, 1] <= Y1).all() and (e[:, 1] > Y1 - 5).all(), f"the two new starts lie just inside the edge ({np.round(Y1 - e[:, 1], 1).tolist()} mm)")
+    fl = {nm: p[0].table["inst_flags"] for nm, p in P.items()}; i = [inst_of(P["on"][0], t) for t in (1, 2, 4)]
+    check((fl["on"][i[:2]] & rules.FL_EDGE_START > 0).all() and not fl["on"][i[2]] & rules.FL_EDGE_START and not (fl["off"] & rules.FL_EDGE_START).any() and (fl["on"] & ~rules.FL_EDGE_START == fl["off"]).all(), "the flag marks these two and nothing else")
+    check(n["on"].count(KP["vertex"]) == n["off"].count(KP["vertex"]) and n["on"].count(KP["track_end"]) == n["off"].count(KP["track_end"]), "two showers entering side by side make no vertex; the entering muon gets no start")
+    check(P["on"][0].log["n_edge_start"] == 2 and all(15 < d < 30 for _g, d in P["on"][0].log["edge_start_mm"]) and "n_edge_start" not in P["off"][0].log, f"log: {P['on'][0].log.get('edge_start_mm')}")
+    check(all(np.array_equal(P["off"][4][k], P["on"][4][k], equal_nan=np.asarray(P["off"][4][k]).dtype.kind == "f") for k in P["off"][4]), "every C7 member is the same: the places were there already")
+    PL = P["off"][4]["pl_xyz"]; check((np.linalg.norm(PL - e[0], axis=1) < 12).any(), "and one lies at the entering shower")
+    R = rules.label_event(ev, "sbnd", dict(edge_start=True)); R.P.nslices = 0; kps, _ = keypoints.build(ev, R, R.table)
+    check(kps["kp_kind"].tolist().count(KP["shower_start"]) == 1, "a first deposit outside the readout window as well: no start is invented")
+    # a delta that is a shower (two pieces, as in (k)) and enters 4 mm outside the top edge with its muon: its attachment point is not seen, its first visible point lies 7 mm on (pr_ml doc 109, labsw_edge_r1: six such got no key point at all)
+    B = Builder(); s = np.array([-1400.0, Y1 + 4, 2500.0]); u = np.array([0.0, -0.6, 0.8]); B.particle(1, 13, 0, "primary", s, s - (0, 300, 0), 2000.0); B.particle(11, 11, 1, "muIoni", s, s + 30 * u, 15.0, t_start=1 / C, q_per_step=2500.0); m = 60
+    B.dep.append((11, (s + 70 * u) + np.outer(np.linspace(0, 30, m), u), np.full(m, 120 / C), np.full(m, 2500.0), np.full(m, 2500.0 / 2.4e4))); ev = B.event(drop=[((-1400.0, Y1 + 1e6, 2500.0), 1e6)]); K = {}
+    for nm, prm in (("off", dict(c7=True)), ("on", dict(c7=True, edge_start=True))):
+        R, pt, kps, _ = run(ev, prm); j = inst_of(R, 11); K[nm] = [(int(k), np.array([x, y, z])) for x, y, z, k, v in zip(kps["kp_x"], kps["kp_y"], kps["kp_z"], kps["kp_kind"], kps["kp_inst"]) if v == j]
+    check(j >= 0 and R.table["inst_cls_obj"][j] == OBJ["shower"] and R.table["inst_kind"][j] == 1 and R.table["inst_flags"][j] & rules.FL_RESOLVED and K["off"] == [], "setup: the entering delta is a resolved shower and has no key point off")
+    check(len(K["on"]) == 1 and K["on"][0][0] == KP["shower_start"] and 4 < np.linalg.norm(K["on"][0][1] - s) < 10 and K["on"][0][1][1] <= Y1, "entering delta shower: its start is the first visible point, though less than 10 mm from the attachment point nobody sees")
+
+
+def test_p():
+    print("--- (p) --image-frame: positions made from deposits move half a slice towards the wires, and nothing else does (pr_ml doc 109, Xin 2026-12-19)")
+    from labels_v2 import c7
+    ev, Y1 = entering(); h = SPEED * 1.0; P = {}
+    for nm, prm in (("off", dict(c7=True)), ("on", dict(c7=True, image_frame=True))):
+        R, pt, kps, kpt = run(ev, prm); A, _ = c7.build(ev, R, pt, kps, "sbnd"); P[nm] = (R, pt, kps, kpt, A)
+    dx, half = ev.image_shift(); check(half == 1.0 and np.allclose(dx, -h), f"the move is {dx[0]:.3f} mm: half of 4 ticks of 0.5 us, towards the wires")
+    check(len(P["on"][0].kp_dx) > 4 and np.allclose(P["on"][0].kp_dx, -h) and not P["off"][0].kp_dx.any(), "every key point carries it, vertices too; off: none")
+    t0, t1 = P["off"][0].table, P["on"][0].table; m = np.isfinite(t0["inst_start_x"])
+    check(np.allclose((t1["inst_start_x"] - t0["inst_start_x"])[m], -h, atol=1e-3) and np.allclose((t1["inst_end_x"] - t0["inst_end_x"])[m], -h, atol=1e-3) and all(np.array_equal(t0[k], t1[k], equal_nan=np.asarray(t0[k]).dtype.kind == "f") for k in t0 if k.startswith("inst_") and k not in ("inst_start_x", "inst_end_x")), "the instance table: start and end in x, nothing else")
+    check(all(np.array_equal(P["off"][1][k], P["on"][1][k], equal_nan=np.asarray(P["off"][1][k]).dtype.kind == "f") for k in P["off"][1]), "no class, instance or distance to a deposit changes at any point")
+    A0, A1 = P["off"][4], P["on"][4]; free = ("pl_xyz", "pt_c7_place_dist", "pc_e0", "pc_e1")
+    check(all(np.array_equal(A0[k], A1[k], equal_nan=np.asarray(A0[k]).dtype.kind == "f") for k in A0 if k not in free), "places, pieces and segments: the same memberships")
+    d = (A1["pl_xyz"] - A0["pl_xyz"]).astype(float); at = lambda p: int(np.argmin(np.linalg.norm(A0["pl_xyz"] - np.asarray(p, float), axis=1)))      # noqa: E731
+    check(np.abs(d[:, 1:]).max() == 0.0 and abs(d[at((-1500, 0, 1200)), 0] + h) < 1e-3 and abs(d[at((-1200, 0, 3000)), 0] + h) < 1e-3, "the proton-pion vertex and the start of the shower inside move by it")
+    check(d[at((-1500, Y1, 2006)), 0] == 0.0 and d[at((-1580, 600, 1000)), 0] == 0.0 and d[at((-1580, 600, 1400)), 0] == 0.0, "a first visible point and the free ends of a track sit on the image points already: they stay")
+    X = ev.pts["X"]; check(np.allclose(A1["pt_c7_place_dist"], np.linalg.norm(X[:, None] - A1["pl_xyz"][None], axis=2).min(1), atol=1e-2), "the distance to the nearest place is taken from the moved places")
+    k = P["on"][2]; near = keypoints.points_to_kp(ev, np.c_[k["kp_x"] + P["on"][0].kp_dx, k["kp_y"], k["kp_z"]], k["kp_kind"]); check((np.abs(near["kp_dist"] - P["off"][3]["kp_dist"]) > 0.1).any() and ((near["kp_dist"] <= 10.0) == (near["kp_type"] > 0)).all(), "the points' key-point distance and type follow the moved key points together")
+    ev.tickinfo = np.array([0.0, 1000.0, 0.0])
+    try:
+        ev.image_shift(); check(False, "another tick must be refused")
+    except RuntimeError as x:
+        check("half a slice is 2.0 us" in str(x), "a tick of 1 us is refused")
+
+
+def test_q():
+    print("--- (q) --wire-grid: the wires numbered as the C++ does (pr_ml doc 109, Xin 2026-12-19)")
+    V2 = evio.V2; n = 900; th = np.radians(30.0); w = np.array([0.0, np.cos(th), np.sin(th)]); p = np.array([0.0, -w[2], w[1]]); c = np.array([5.0, 0.0, 12000.0]) + np.arange(n)[:, None] * 4.79 * p; L = np.linspace(40.0, 3000.0, n)[:, None]
+    r = lambda a: np.round(a, 1); o, pd, c0, pitch, dev = V2.wire_grid(r(c - L * w), r(c + L * w)); s = ((c + 700.0 * w) - c0) @ pd / pitch; want = np.arange(n) if pd @ p > 0 else np.arange(n)[::-1]      # noqa: E731
+    check(np.abs(s - want).max() < 0.05 and dev < 0.05, f"coordinates rounded to 0.1 mm: every wire found within {np.abs(s - want).max():.3f} of its number")
+    b = c.copy(); b[450] += 0.1 * 4.79 * p; check(V2.wire_grid(b - L * w, b + L * w)[4] > 0.05 or V2.wire_grid(np.delete(b, 300, 0) - np.delete(L, 300, 0) * w, np.delete(b, 300, 0) + np.delete(L, 300, 0) * w)[4] > 0.05, "a displaced or a missing wire is seen in the largest deviation")
+    for nm, far in (("FDHD_WIRES", range(8, 12)), ("FDVD_WIRES", range(56, 112))):
+        f = os.path.join(os.path.dirname(WIRES), globals()[nm]); a, g = V2.load_wires(f), V2.load_wires(f, grid=True); dm = {}; same = True
+        for an, fs in a.items():
+            for fi, pl in fs.items():
+                for pi, u in pl.items():
+                    v = g[an][fi][pi]; same &= np.array_equal(u["chan"], v["chan"]) and all(u[k] == v[k] for k in ("x", "ymin", "ymax", "zmin", "zmax")) and u["pdir"] @ v["pdir"] > 0
+                    q = np.array([[0.0, y, z] for y in (u["ymin"], u["ymax"]) for z in (u["zmin"], u["zmax"])]); num = lambda t: (q - t["cen0"])[:, 1:] @ t["pdir"][1:] / t["pitch"]; dm[an] = max(dm.get(an, 0.0), float(np.abs(num(u) - num(v)).max()))      # noqa: E731
+        check(same, f"{nm[:4]}: order, channels, extents and x stay"); check(min(dm[a_] for a_ in far) > max(v for a_, v in dm.items() if a_ not in far), f"{nm[:4]}: the numbers change most in modules {min(far)}-{max(far)} (by {min(dm[a_] for a_ in far):.2f} to {max(dm[a_] for a_ in far):.2f} wires)")
+
+
+def test_r():
+    print("--- (r) a track's second run whose points match no deposit of the track's own id (pr_ml doc 109, labsw_gate_r2 2026-12-19: an IndexError there)")
+    from labels_v2 import c7
+    B = Builder(); B.particle(1, 13, 0, "primary", (-1500, 0, 1000), (-1500, 0, 1400), 2000.0); B.particle(2, 11, 1, "eIoni", (-1500, 35, 1150), (-1500, 35, 1250), 20.0, t_start=150 / C)
+    ev = B.event(fold={2: 1}); P = {}; far = np.abs(ev.pts["X"][:, 1] - 35.0) < 1.0      # 35 mm from the muon: a run of its own (G 30)
+    for nm, prm in (("off", dict(c7=True)), ("on", dict(c7=True, image_frame=True))):
+        R, pt, kps, _ = run(ev, prm); A, _ = c7.build(ev, R, pt, kps, "sbnd"); P[nm] = A; i1 = inst_of(R, 1)
+    k = np.unique(P["off"]["pt_c7_piece"][far]); check(len(k) == 1 and k[0] >= 0 and P["off"]["pc_inst"][k[0]] == i1 and P["off"]["pc_type"][k[0]] == OBJ["track"] and not (ev.otid[pt["dep"][far]] == 1).any(), "setup: the run is a track piece of the muon's instance, and none of its points matches a deposit of the muon's own id")
+    e = [np.r_[A["pc_e0"][k[0]], A["pc_e1"][k[0]]].astype(float).reshape(2, 3) for A in P.values()]
+    check(np.array_equal(e[0], e[1]) and np.allclose(e[0][:, 1], 35.0) and abs(abs(e[0][1, 2] - e[0][0, 2]) - 100.0) < 5.0, "its two ends are image points: --image-frame leaves them")
+
+
 def main():
     global WIRES
     if len(sys.argv) > 1 and not sys.argv[1].startswith("--"):
         WIRES = sys.argv[1]
-    for t in (test_a, test_b, test_c, test_d, test_e, test_f, test_g, test_h, test_i, test_j, test_k, test_l, test_m, test_n):
+    for t in (test_a, test_b, test_c, test_d, test_e, test_f, test_g, test_h, test_i, test_j, test_k, test_l, test_m, test_n, test_o, test_p, test_q, test_r):
         t()
     print("selftest_v2:", "PASS" if not FAILS else f"{len(FAILS)} FAIL")
     return 0 if not FAILS else 1

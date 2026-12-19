@@ -245,7 +245,7 @@ class Event:
     """everything the labeler reads for one event, loaded once"""
 
     @classmethod
-    def synthetic(cls, det, wires, D, I, P3, T0, truth, points, inputs, tj, tickinfo=(0.0, 500.0, 0.0), bad=None, face_contain=False):
+    def synthetic(cls, det, wires, D, I, P3, T0, truth, points, inputs, tj, tickinfo=(0.0, 500.0, 0.0), bad=None, face_contain=False, wire_grid=False):
         """an event from arrays (the selftests): D (n, 7) drifted rows, I (n, 4) [id, pdg, gen 0, child], P3 true positions,
         T0 G4 times, truth = truth_table.read_truth_npz-like dict (truth_pf, sed_ids, sed_energy, gen_labels, truth_nu),
         points = dict(X, tid, orig_tid, ...), inputs = dict(depo_toff_us, reco_toff_us, speed_mmus), tj = truth.json dict"""
@@ -257,7 +257,7 @@ class Event:
         self.nticks = NTICKS_DEFAULT.get(det, 6000); self.nticks_source = "default"
         self.D, self.I, self.P3, self.T0 = np.asarray(D, np.float64), np.asarray(I, np.int64), np.asarray(P3, np.float64), np.asarray(T0, np.float64)
         self.truth = truth
-        self._finish(face_contain)
+        self._finish(face_contain, wire_grid)
         n = len(points["X"])
         self.pts = dict(X=np.asarray(points["X"], np.float64), cl=np.asarray(points.get("cl", np.zeros(n)), np.int64), node=np.asarray(points.get("node", np.zeros(n)), np.int64),
                         tid=np.asarray(points["tid"], np.int64), orig_tid=np.asarray(points["orig_tid"], np.int64), pf_node=np.asarray(points.get("pf_node", np.full(n, -1)), np.int64),
@@ -266,7 +266,7 @@ class Event:
         self.meta_inputs = {"synthetic": "synthetic"}
         return self
 
-    def __init__(self, d, root=None, wires_dir=None, stagea_root=None, tmpdir=None, face_contain=False):
+    def __init__(self, d, root=None, wires_dir=None, stagea_root=None, tmpdir=None, face_contain=False, wire_grid=False):
         self.d = d.rstrip("/")
         self.ev = os.path.basename(self.d); self.det = os.path.basename(os.path.dirname(self.d))
         self.root = root or os.path.dirname(os.path.dirname(self.d))
@@ -302,13 +302,13 @@ class Event:
         # deposits + truth
         self.D, self.I, self.P3, self.T0 = load_depos(self.depo_file)
         self.truth = TT.read_truth_npz(self.truth_file)
-        self._finish(face_contain)
+        self._finish(face_contain, wire_grid)
         # pctree points
         self.pts = load_points(self.pctree_file)
         self.meta_inputs = {os.path.basename(self.depo_file): F.stream_sha(F.find("sim-depos.tar")[0]),
                             self.truth_id: sha_file(self.truth_file), "pr-pctree.tar.gz": F.stream_sha("mlpr_v1/pr-pctree.tar.gz")}
 
-    def _finish(self, face_contain=False):
+    def _finish(self, face_contain=False, wire_grid=False):
         """deposit ids, charge, energy, geometry, faces and the reco-frame placement"""
         pf, c = self.truth["truth_pf"], TT.pf_col
         sed = self.truth["sed_ids"]
@@ -323,7 +323,7 @@ class Event:
         self.q = np.abs(self.D[:, 1])
         self.n = len(self.D)
         # geometry and the reco-frame placement (steiner_truth.build_trajectories' convention)
-        self.geo = V2.load_wires(self.wires)
+        self.geo = V2.load_wires(self.wires, grid=True) if wire_grid else V2.load_wires(self.wires)     # --wire-grid (pr_ml doc 109)
         self.faces = load_faces(self.wires)
         self.da, self.df = V2.assign_faces(self.D, self.geo, contain=bool(face_contain))     # --face-contain (pr_ml doc 109)
         self.placed = self.da >= 0
@@ -338,7 +338,7 @@ class Event:
     def _place(self):
         """reco-frame position of every deposit: x from the arrival time on its own face (as build_trajectories), y z drifted"""
         keys, dface = assign_depo_faces(self.D, self.faces)
-        x = np.full(self.n, np.nan)
+        x = np.full(self.n, np.nan); self.drift_side = np.zeros(self.n)
         toff = float(self.inputs["depo_toff_us"]); roff = float(self.inputs["reco_toff_us"]); speed = float(self.inputs["speed_mmus"])
         for ki, k in enumerate(keys):
             sel = dface == ki
@@ -346,8 +346,16 @@ class Event:
                 continue
             xo = self.faces[k]["xorig"]
             dirx = float(np.sign(np.median(self.D[sel, 2] - xo))) or 1.0
-            x[sel] = xo + dirx * (self.D[sel, 0] / US + toff + roff) * speed
+            x[sel] = xo + dirx * (self.D[sel, 0] / US + toff + roff) * speed; self.drift_side[sel] = dirx
         return np.column_stack([x, self.D[:, 3], self.D[:, 4]])
+
+    def image_shift(self):
+        """--image-frame (pr_ml doc 109, Xin 2026-12-19): the image calls a time slice by its START, the placing uses the arrival time itself, so a position made from deposits lies half a slice farther from the
+        wires than the image of the same charge.  -> (dx per deposit, mm; half a slice, us).  A slice is the projection's 4 ticks; the tick is the event's.  Xreco itself is not touched"""
+        half = 4.0 * float(self.tickinfo[1]) / US / 2.0
+        if abs(half - 1.0) > 1e-6:
+            raise RuntimeError(f"image frame: half a slice is {half} us, not 1 us: this setup was never checked")
+        return -self.drift_side * float(self.inputs["speed_mmus"]) * half, half
 
     def close(self):
         if self.files is not None:

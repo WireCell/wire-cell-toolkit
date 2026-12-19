@@ -136,6 +136,8 @@ def build(ev, R, pt, kps, det):
     others = [i for i in insts if co[i] not in (OBJ["track"], OBJ["stub"])]
     Pk = dict(kind=[], inst=[], n=[], length=[], e0=[], e1=[], graph=[], tag0=[], tag1=[], vtx0=[], vtx1=[], cl=[])
     nan3 = np.full(3, np.nan)
+    dx = ev.image_shift()[0] if R.prm.get("image_frame") else np.zeros(ev.n); MV = {}     # --image-frame (pr_ml doc 109): what each position made from deposits moves along x.  Every decision below uses the
+    #                                                            unmoved positions; a candidate carries its move (cs), a place moves by the mean over the candidates it is the mean of.  MV: piece -> moves of (end 0, end 1, tip 0, tip 1)
 
     def new_piece(kind, i, rows, length=0.0, e0=nan3, e1=nan3, graph=True, tag0=0, tag1=0, vtx0=nan3, vtx1=nan3, cl=None):
         k = len(Pk["kind"])
@@ -197,6 +199,8 @@ def build(ev, R, pt, kps, det):
             lo_, up_ = float(sa[0]), float(sa[-1]); length = up_ - lo_
             e0 = np.median(Xr[du[sa <= lo_ + V["end_w"]]], axis=0) if len(du) else X[rr[0]].copy()
             e1 = np.median(Xr[du[sa >= up_ - V["end_w"]]], axis=0) if len(du) else X[rr[-1]].copy()
+            md = lambda w, e: float(np.median(Xr[w, 0] + dx[w]) - e[0])      # noqa: E731
+            m0, m1 = (md(du[sa <= lo_ + V["end_w"]], e0), md(du[sa >= up_ - V["end_w"]], e1)) if len(du) else (0.0, 0.0)      # no own deposit matched: the ends are image points already
             fr_ = free[rr]
             if i in unres_set and len(rr) >= V["min_pts"] and length < V["L_trk_steps"] * step and int(fr_.sum()) >= 2:   # D4 (C7L9): free span
                 Q_ = X[rr][fr_]; sf_ = ss[fr_]; c_ = Q_ - Q_.mean(0); t_ = c_ @ np.linalg.svd(c_, full_matrices=False)[2][0]; span = float(t_.max() - t_.min())
@@ -204,7 +208,7 @@ def build(ev, R, pt, kps, det):
                     a_lo = t_ <= t_.min() + V["end_w"]; a_hi = t_ >= t_.max() - V["end_w"]
                     if sf_[a_lo].mean() > sf_[a_hi].mean():
                         a_lo, a_hi = a_hi, a_lo
-                    e0 = np.median(Q_[a_lo], axis=0); e1 = np.median(Q_[a_hi], axis=0); length = span
+                    e0 = np.median(Q_[a_lo], axis=0); e1 = np.median(Q_[a_hi], axis=0); length = span; m0 = m1 = 0.0
             if len(rr) < V["min_pts"] or length < V["L_trk_steps"] * step:
                 short.append((rr, i)); continue
             if len(du):                                   # K1: the place of an end is where the piece's points stop
@@ -235,6 +239,7 @@ def build(ev, R, pt, kps, det):
                 t1 = tip(e1, np.median(Xr[i1], axis=0) if len(i1) else e0, ss >= up_ - V["end_w"])
             else:
                 t0, t1 = e0, e1
+            mt0, mt1 = m0 if t0 is e0 else 0.0, m1 if t1 is e1 else 0.0      # a tip lies on the image points; only where it gives the end itself back does it move with it
             h0 = any(0 <= ss[0] - up <= V["hid_join_steps"] * step and rk[a_] == rc_ for lo, up, rc_ in cuts); h1 = any(0 <= lo - ss[-1] <= V["hid_join_steps"] * step and rk[a_] == rc_ for lo, up, rc_ in cuts)
             def tag(side, hid):
                 if hid:
@@ -246,9 +251,9 @@ def build(ev, R, pt, kps, det):
                 return TG_EDGE if (not len(bey) or not ev.inside[bey].any()) else TG_BREAK
             tg0, tg1 = tag(0, h0), tag(1, h1)
             if tg0 == TG_PHYS:                            # the particle's own start is seen: the candidate sits at its first own deposit, the true end of its charge
-                e0 = Xr[own[0]].astype(np.float64)
+                e0 = Xr[own[0]].astype(np.float64); m0 = float(dx[own[0]])
             if tg1 == TG_PHYS:
-                e1 = Xr[own[-1]].astype(np.float64)
+                e1 = Xr[own[-1]].astype(np.float64); m1 = float(dx[own[-1]])
             v0 = T.S0[r].astype(np.float64) if pre + lo_ <= V["vertex_reco"] else nan3
             v1 = T.S1[r].astype(np.float64) if post + stot - up_ <= V["vertex_reco"] else nan3
             if len(du) >= 2:                              # the centre line: the matched own deposits in bins of bw along the path
@@ -257,7 +262,7 @@ def build(ev, R, pt, kps, det):
                 C = np.vstack([e0, C[1:-1], e1]) if len(ub) > 2 else np.vstack([e0, e1])
             else:
                 C = np.vstack([e0, e1])
-            TIP[new_piece(OBJ["track"], i, rr, length, e0, e1, True, tg0, tg1, v0, v1, C)] = (t0, t1)
+            kn = new_piece(OBJ["track"], i, rr, length, e0, e1, True, tg0, tg1, v0, v1, C); TIP[kn] = (t0, t1); MV[kn] = (m0, m1, mt0, mt1)
     # ---- every other instance that keeps its own piece (P2, S1), with E1
     for i in sorted(others + stub_keep):
         rows = rows_of[i]; g = co[i] in (OBJ["stub"], OBJ["delta"], OBJ["michel"], OBJ["shower"])
@@ -359,11 +364,11 @@ def build(ev, R, pt, kps, det):
     for i in unres_kept:                                  # D2: an unresolved track in its own piece
         r_ = rows_of[i]; own_ = piece[r_] >= 0; own_[own_] = pki[piece[r_][own_]] == i; flag[r_[own_]] |= FL_UNRKEEP
     # ---- candidates
-    npc = len(Pk["kind"]); cx, ck, ct, cp, ce, cv, cex = [], [], [], [], [], [], []       # position, kind, tag, piece, end, true vertex, exact position
+    npc = len(Pk["kind"]); cs = []; cx, ck, ct, cp, ce, cv, cex = [], [], [], [], [], [], []       # position, kind, tag, piece, end, true vertex, exact position
     for k in range(npc):
         if Pk["kind"][k] == OBJ["track"] and Pk["graph"][k]:
             for e, pos, tg, vt in ((0, Pk["e0"][k], Pk["tag0"][k], Pk["vtx0"][k]), (1, Pk["e1"][k], Pk["tag1"][k], Pk["vtx1"][k])):
-                cx.append(pos); ck.append(1); ct.append(tg); cp.append(k); ce.append(e); cv.append(vt); cex.append(tg == TG_PHYS)
+                cx.append(pos); ck.append(1); ct.append(tg); cp.append(k); ce.append(e); cv.append(vt); cex.append(tg == TG_PHYS); cs.append(MV[k][e] if k in MV else 0.0)
     pin = {}
     for k in range(npc):
         pin.setdefault(Pk["inst"][k], []).append(k)
@@ -371,7 +376,7 @@ def build(ev, R, pt, kps, det):
     folded = set(stub_fold) | set(unres) | set(buried)
     for j in range(len(KX)):
         kd, i = int(KK[j]), int(KI[j])
-        if kd not in (2, 3, 4, 5) or i < 0 or i in folded or i not in pin:
+        if kd not in (2, 3, 4, 5) or i < 0 or i in folded or i not in pin or R.kp_edge[j]:      # an --edge-start key point is no candidate: D3 below puts the place at its image points
             continue
         ks = [k for k in pin[i] if Pk["kind"][k] == co[i]]
         if not ks or not Pk["graph"][ks[0]]:
@@ -385,7 +390,7 @@ def build(ev, R, pt, kps, det):
             vt = P3[d_].astype(np.float64) if d_ >= 0 else nan3
         else:
             vt = T.S0[r].astype(np.float64) if r < nr else nan3
-        cx.append(KX[j]); ck.append(kd); ct.append(0); cp.append(k); ce.append(0); cv.append(vt); cex.append(True)
+        cx.append(KX[j]); ck.append(kd); ct.append(0); cp.append(k); ce.append(0); cv.append(vt); cex.append(True); cs.append(float(R.kp_dx[j]))
     # D3 (Xin 2026-11-17, doc 86a D3 (a); C7L7: Xin's ruling after doc 86 round d3s): a piece in the graph that is not a track and has no
     # candidate gets one at its first own deposit: of its points of its own instance (no point moved in), with a matched deposit, told
     # apart in a wire view or not (C7L6 required told apart, which put the place past an overlapped first stretch), the deposit with the
@@ -413,7 +418,8 @@ def build(ev, R, pt, kps, det):
         d0 = int(od[hit[0]]) if len(hit) else int(dd[np.lexsort((dd, ev.tkey[dd]))[0]]); pos = np.median(X[rows[dd == d0]], axis=0)
         e_ = int(od[0]) if len(od) else -1; tg = TG_VIS | (TG_EDGE if (e_ < 0 or not ev.inside[e_] or start_outside(i)) else 0)
         n_d3 += 1; n_d3_edge += int((tg & TG_EDGE) > 0); d3.append(len(cx))
-        cx.append(pos); ck.append(KD3[Pk["kind"][k]]); ct.append(tg); cp.append(k); ce.append(0); cv.append(P3[d0].astype(np.float64)); cex.append(False)
+        cx.append(pos); ck.append(KD3[Pk["kind"][k]]); ct.append(tg); cp.append(k); ce.append(0); cv.append(P3[d0].astype(np.float64)); cex.append(False); cs.append(0.0)
+    cs = np.array(cs, np.float64)
     nc = len(cx); cx = np.array(cx, np.float64).reshape(-1, 3); ck = np.array(ck, np.int64); ct = np.array(ct, np.int64); cp = np.array(cp, np.int64); ce = np.array(ce, np.int64)
     cv = np.array(cv, np.float64).reshape(-1, 3); cex = np.array(cex, bool)
     # ---- places: single linkage at R_merge, one place per true vertex, a shower's start with the boundary it took
@@ -441,12 +447,13 @@ def build(ev, R, pt, kps, det):
         npl, cpl = connected_components(coo_matrix((np.ones(len(pr)), (pr[:, 0], pr[:, 1])), shape=(nc, nc)), directed=False)
     else:
         npl, cpl = 0, np.zeros(0, np.int64)
+    PS = np.zeros(npl)                                    # what each place moves
     PL = np.zeros((npl, 3)); pl_kinds = np.zeros(npl, np.int64); pl_tag = np.zeros(npl, np.int64)
     for u in range(npl):
-        m = cpl == u; mm = m & cex; PL[u] = cx[mm].mean(0) if mm.any() else cx[m].mean(0)
+        m = cpl == u; mm = m & cex; PL[u] = cx[mm].mean(0) if mm.any() else cx[m].mean(0); PS[u] = cs[mm].mean() if mm.any() else cs[m].mean()
         pl_kinds[u] = int(np.bitwise_or.reduce(1 << ck[m])); pl_tag[u] = int(np.bitwise_or.reduce(ct[m]))
         if m.sum() == 1 and ck[m][0] == 1 and int(cp[m][0]) in TIP:      # a free end of a track piece: the place is where its points stop
-            PL[u] = TIP[int(cp[m][0])][int(ce[m][0])]
+            PL[u] = TIP[int(cp[m][0])][int(ce[m][0])]; PS[u] = MV[int(cp[m][0])][2 + int(ce[m][0])]
     # X2: a place shared by two or more pieces that lies more than host_r from every member piece's points moves onto them: to the median
     # of the member pieces' points within end_w of the member point nearest to it (doc 86 X2; 19 places on dev, at most 20 mm off)
     n_x2 = 0
@@ -459,7 +466,7 @@ def build(ev, R, pt, kps, det):
             continue
         dm = np.linalg.norm(X[rm] - PL[u], axis=1); jn = int(np.argmin(dm))
         if dm[jn] > V["host_r"]:
-            PL[u] = np.median(X[rm[np.linalg.norm(X[rm] - X[rm[jn]], axis=1) <= V["end_w"]]], axis=0); n_x2 += 1
+            PL[u] = np.median(X[rm[np.linalg.norm(X[rm] - X[rm[jn]], axis=1) <= V["end_w"]]], axis=0); n_x2 += 1; PS[u] = 0.0
     d3only = np.zeros(npl, bool); d3par = {}
     if nc:
         isd3 = np.zeros(nc, bool); isd3[d3] = True; par = np.asarray(tab["inst_parent_inst"]).astype(np.int64)
@@ -511,11 +518,14 @@ def build(ev, R, pt, kps, det):
         if len(tk):
             kq = min(48, len(cs)); d_, j = cKDTree(cs).query(X[tk], k=kq, distance_upper_bound=V["R_zone"]); d_ = d_.reshape(len(tk), -1); j = j.reshape(len(tk), -1)
             flag[tk[(np.isfinite(d_) & (cid[np.minimum(j, len(cs) - 1)] != piece[tk][:, None])).any(1)]] |= FL_ZONE
+    PE = [[(TIP[k][e] if k in TIP else Pk[f"e{e}"][k]) for k in range(npc)] for e in (0, 1)]
+    if R.prm.get("image_frame"):
+        PL = PL + np.c_[PS, np.zeros((npl, 2))]; PE = [[v + np.array([MV[k][2 + e] if k in TIP else 0.0, 0.0, 0.0]) for k, v in enumerate(PE[e])] for e in (0, 1)]
     pd = cKDTree(PL).query(X)[0] if npl else np.full(npt, -1.0)
     mem = np.unique(np.c_[cpl, cp], axis=0) if nc else np.zeros((0, 2), np.int64)
     out = dict(pt_c7_piece=piece, pt_c7_flag=flag, pt_c7_place_dist=np.asarray(pd, np.float32),
                pc_type=np.array(Pk["kind"], np.int64), pc_inst=np.array(Pk["inst"], np.int64), pc_link=g4[np.array(Pk["inst"], np.int64)] if npc else np.zeros(0, np.int64),
-               pc_graph=np.array(Pk["graph"], bool), pc_len=np.array(Pk["length"], np.float32), pc_e0=np.array([TIP[k][0] if k in TIP else Pk["e0"][k] for k in range(npc)], np.float32).reshape(-1, 3), pc_e1=np.array([TIP[k][1] if k in TIP else Pk["e1"][k] for k in range(npc)], np.float32).reshape(-1, 3),
+               pc_graph=np.array(Pk["graph"], bool), pc_len=np.array(Pk["length"], np.float32), pc_e0=np.array(PE[0], np.float32).reshape(-1, 3), pc_e1=np.array(PE[1], np.float32).reshape(-1, 3),
                pc_place0=p0, pc_place1=p1, pl_xyz=PL.astype(np.float32), pl_kinds=pl_kinds, pl_tag=pl_tag, pl_member_place=mem[:, 0].astype(np.int64), pl_member_piece=mem[:, 1].astype(np.int64),
                seg_a=np.array(ea, np.int64), seg_b=np.array(eb, np.int64), seg_piece=np.array(ep, np.int64))
     rb = np.bincount(rule[cnt], minlength=8)

@@ -20,7 +20,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .objects import KIND
-from .rules import OBJ, FL_BURIED, FL_SWALLOWED, FL_HIDDEN_START, FL_HIDDEN_END, FL_HIDDEN_ATTACH, FL_RESOLVED, FL_VISIBLE, FL_UNRESOLVED
+from .rules import OBJ, FL_BURIED, FL_SWALLOWED, FL_HIDDEN_START, FL_HIDDEN_END, FL_HIDDEN_ATTACH, FL_RESOLVED, FL_VISIBLE, FL_UNRESOLVED, FL_EDGE_START
 
 KP = {"track_end": 1, "stub_start": 2, "shower_start": 3, "michel_start": 4, "delta_attach": 5, "nu_vertex": 6, "vertex": 7}
 PHYS_MM = 10.0
@@ -84,6 +84,8 @@ def build(ev, R, table):
     o_r, st_r = R.o_r, R.st_r
     kp_x, kp_kind, kp_inst = [], [], []
     starts = []                                              # (position, instance) of every visible instance start, for vertices
+    dx = ev.image_shift()[0] if R.prm.get("image_frame") else np.zeros(ev.n)      # --image-frame: what every position moves at the end; all tests below use the unmoved ones
+    kp_dx, kp_edge, sdx, far = [], [], [], []                   # per key point its move and the edge-start mark; per start its move; (G4 id, mm) of every edge start
     inst_of_root = {int(r): i for i, r in enumerate(R.inst_root.tolist())}
 
     seen = R.P.seen.any(1)
@@ -101,8 +103,15 @@ def build(ev, R, table):
         """a key point is a target only where its deposit is seen (inside the active volume and the readout, in a live pixel): G7"""
         return j >= 0 and bool(seen[j])
 
-    def add(p, kind, inst):
-        kp_x.append(np.asarray(p, np.float64)); kp_kind.append(kind); kp_inst.append(inst)
+    def first_seen(j):
+        """--edge-start (pr_ml doc 109, Xin 2026-12-19: label the first visible point): the first deposit, in the order of time, of the segment of deposit j that is seen; -1 unless j was refused because it
+        lies outside every module while the readout was open"""
+        if not R.prm.get("edge_start") or j < 0 or ev.inside[j] or not 0 <= R.P.tk[j] < 4 * R.P.nslices:
+            return -1
+        m = np.flatnonzero((R.piece_id == R.piece_id[j]) & seen & np.isfinite(Xr[:, 0])); return int(m[np.argmin(ev.tkey[m])]) if len(m) else -1
+
+    def add(p, kind, inst, d, edge=False):
+        kp_x.append(np.asarray(p, np.float64)); kp_kind.append(kind); kp_inst.append(inst); kp_dx.append(float(d)); kp_edge.append(edge)
 
     NI = len(table["inst_q"])
     for i in range(NI):
@@ -123,12 +132,12 @@ def build(ev, R, table):
                 continue
             if cls == OBJ["track"]:
                 if ps and not (fl & FL_HIDDEN_START) and vis(own[0]):
-                    add(p0, KP["track_end"], i); starts.append((p0, i))
+                    add(p0, KP["track_end"], i, dx[own[0]]); starts.append((p0, i)); sdx.append(dx[own[0]])
                 if pe and not (fl & FL_HIDDEN_END) and vis(own[-1]):
-                    add(p1, KP["track_end"], i)
+                    add(p1, KP["track_end"], i, dx[own[-1]])
             elif cls == OBJ["stub"]:
                 if ps and vis(own[0]):
-                    add(p0, KP["stub_start"], i); starts.append((p0, i))
+                    add(p0, KP["stub_start"], i, dx[own[0]]); starts.append((p0, i)); sdx.append(dx[own[0]])
         elif k in (KIND["DELTA"], KIND["MICHEL"]):
             if not (fl & FL_RESOLVED):
                 continue
@@ -137,19 +146,26 @@ def build(ev, R, table):
                 continue
             p0 = Xr[own[0]]
             if not (fl & FL_HIDDEN_ATTACH) and vis(own[0]):          # the attachment point (delta) / start (Michel), also for a delta that is a shower
-                add(p0, KP["michel_start"] if k == KIND["MICHEL"] else KP["delta_attach"], i)
-            starts.append((p0, i))
+                add(p0, KP["michel_start"] if k == KIND["MICHEL"] else KP["delta_attach"], i, dx[own[0]])
+            starts.append((p0, i)); sdx.append(dx[own[0]])
             if cls == OBJ["shower"]:                        # a resolved delta with >= 2 segments: also its shower start when distinct
                 e = R.eidx[r]; j = R.seg_start_dep[e] if e >= 0 else -1
                 if j >= 0 and np.isfinite(Xr[j, 0]) and vis(j) and np.linalg.norm(Xr[j] - p0) > RADIUS_MM and not (fl & FL_HIDDEN_ATTACH):
-                    add(Xr[j], KP["shower_start"], i)
+                    add(Xr[j], KP["shower_start"], i, dx[j])
+                elif not (fl & FL_HIDDEN_ATTACH) and not (j >= 0 and np.isfinite(Xr[j, 0]) and vis(j)):
+                    e2 = first_seen(j)
+                    if e2 >= 0 and (not vis(own[0]) or np.linalg.norm(Xr[e2] - p0) > RADIUS_MM):      # close to an attachment point that is written: that one says it; not seen either: the start is all there is
+                        add(Xr[e2], KP["shower_start"], i, dx[e2], True); table["inst_flags"][i] |= FL_EDGE_START; far.append((int(T.tt[r]), float(np.linalg.norm(ev.P3[e2] - ev.P3[j]))))
         elif k == KIND["EM"]:
             if cls != OBJ["shower"]:
                 continue
             e = R.eidx[r]; j = R.seg_start_dep[e] if e >= 0 else -1
             if j < 0 or not np.isfinite(Xr[j, 0]) or not vis(j):     # a shower starting outside the active volume / readout: a boundary point, no target (G7)
+                e2 = first_seen(j)                             # --edge-start: its first visible point instead; not a start for the vertices below
+                if e2 >= 0:
+                    add(Xr[e2], KP["shower_start"], i, dx[e2], True); table["inst_flags"][i] |= FL_EDGE_START; far.append((int(T.tt[r]), float(np.linalg.norm(ev.P3[e2] - ev.P3[j]))))
                 continue
-            add(Xr[j], KP["shower_start"], i); starts.append((Xr[j], i))
+            add(Xr[j], KP["shower_start"], i, dx[j]); starts.append((Xr[j], i)); sdx.append(dx[j])
     # neutrino vertices: median of the primaries' first deposits per interaction (all truth_nu rows; as steiner_truth)
     # only interaction rows with a neutrino pdg (cosmic-rain and particle-gun rows carry pdg 0), and only where >= 2 primaries
     # start together (within VERTEX_MM of the median): a scattered "rain" group gives no vertex
@@ -164,16 +180,16 @@ def build(ev, R, table):
         if pdg_nu not in (12, 14, 16):
             continue
         prim = np.flatnonzero((T.nu_row == nu) & (T.mot == 0))
-        S = []
+        S = []; Sd = []
         for r in prim.tolist():
             own = own_sorted(r) if st_r[r + 1] > st_r[r] else np.zeros(0, np.int64)
             if len(own) and seen[own[0]]:
-                S.append(Xr[own[0]])
+                S.append(Xr[own[0]]); Sd.append(dx[own[0]])
         if len(S) >= 1:
             c = np.median(np.array(S), axis=0)
             near = sum(1 for p in S if np.linalg.norm(p - c) <= VERTEX_MM)
             if near >= 2 or len(S) == 1:
-                add(c, KP["nu_vertex"], -1)
+                add(c, KP["nu_vertex"], -1, np.median(np.array(S)[:, 0] + np.array(Sd)) - c[0] if R.prm.get("image_frame") else 0.0)
     # secondary vertices: >= 2 instance starts within VERTEX_MM (single linkage), away from a nu vertex
     if len(starts) >= 2:
         SP = np.array([s[0] for s in starts]); SI = np.array([s[1] for s in starts])
@@ -191,10 +207,20 @@ def build(ev, R, table):
                 p = SP[m].mean(0)
                 if len(nuv) and np.linalg.norm(nuv - p, axis=1).min() <= VERTEX_MM:
                     continue
-                add(p, KP["vertex"], -1)
+                add(p, KP["vertex"], -1, np.array(sdx)[m].mean())
     KX = np.array(kp_x) if kp_x else np.zeros((0, 3))
     KK = np.array(kp_kind, np.int8) if kp_x else np.zeros(0, np.int8)
     KI = np.array(kp_inst, np.int64) if kp_x else np.zeros(0, np.int64)
+    if R.prm.get("edge_start"):
+        R.log["n_edge_start"] = len(far); R.log["edge_start_mm"] = [[g, round(d, 1)] for g, d in sorted(far)]
+    kps = dict(kp_x=KX[:, 0] if len(KX) else np.zeros(0), kp_y=KX[:, 1] if len(KX) else np.zeros(0), kp_z=KX[:, 2] if len(KX) else np.zeros(0),
+               kp_kind=KK, kp_inst=KI)
+    R.kp_dx, R.kp_edge = np.array(kp_dx, np.float64), np.array(kp_edge, bool)      # for c7 and label(): not written as such
+    return kps, points_to_kp(ev, KX, KK)
+
+
+def points_to_kp(ev, KX, KK):
+    """per point: the type and index of the nearest key point within RADIUS_MM, and its distance"""
     # per point
     X = ev.pts["X"]; npt = len(X)
     kp_type = np.zeros(npt, np.int8); kp_dist = np.full(npt, -1.0, np.float32); kp_index = np.full(npt, -1, np.int64)
@@ -202,5 +228,4 @@ def build(ev, R, table):
         d, j = cKDTree(KX).query(X)
         near = d <= RADIUS_MM
         kp_type[near] = KK[j[near]]; kp_dist[:] = d; kp_index[near] = j[near]
-    return dict(kp_x=KX[:, 0] if len(KX) else np.zeros(0), kp_y=KX[:, 1] if len(KX) else np.zeros(0), kp_z=KX[:, 2] if len(KX) else np.zeros(0),
-                kp_kind=KK, kp_inst=KI), dict(kp_type=kp_type, kp_dist=kp_dist, kp_index=kp_index)
+    return dict(kp_type=kp_type, kp_dist=kp_dist, kp_index=kp_index)

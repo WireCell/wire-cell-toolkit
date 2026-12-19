@@ -37,8 +37,8 @@ OV_NOTFREE, OV_SHRING, OV_FOLDED, OV_ABSORBED, OV_SWALLOWED = 1, 2, 4, 8, 16
 # stretch codes
 STR_NONE, STR_TRAVERSED, STR_HIDDEN_END, STR_SWALLOWED, STR_BURIED = 0, 1, 2, 3, 4
 # instance flags
-FL_ORPHAN, FL_BURIED, FL_HIDDEN_START, FL_HIDDEN_END, FL_VERTEX_STUB, FL_ABSORBED, FL_SWALLOWED, FL_RESOLVED, FL_HIDDEN_ATTACH, FL_PRIMARY, FL_NODELTA_TRUTH, FL_VISIBLE, FL_UNRESOLVED = (
-    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096)
+FL_ORPHAN, FL_BURIED, FL_HIDDEN_START, FL_HIDDEN_END, FL_VERTEX_STUB, FL_ABSORBED, FL_SWALLOWED, FL_RESOLVED, FL_HIDDEN_ATTACH, FL_PRIMARY, FL_NODELTA_TRUTH, FL_VISIBLE, FL_UNRESOLVED, FL_EDGE_START = (
+    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192)
 EDGE = {"none": 0, "delta": 1, "michel": 2, "daughter": 3, "absorbed": 4, "swallowed": 5}
 
 
@@ -481,7 +481,7 @@ def instance_table(ev, T, R, NI, uroots, inst):
                                                    "start_x", "start_y", "start_z", "end_x", "end_y", "end_z", "g4_start_x", "g4_start_y", "g4_start_z", "g4_end_x", "g4_end_y", "g4_end_z")}
     for k in ("start_x", "start_y", "start_z", "end_x", "end_y", "end_z", "g4_start_x", "g4_start_y", "g4_start_z", "g4_end_x", "g4_end_y", "g4_end_z"):
         fcols[k][:] = np.nan
-    Xr = ev.Xreco
+    Xr = ev.Xreco; dx = ev.image_shift()[0] if R.prm.get("image_frame") else None
     origins = []; oidx = {}
     root_inst = {int(r): i for i, r in enumerate(uroots.tolist())}
     qi = np.bincount(inst, weights=q, minlength=NI); ei = np.bincount(inst, weights=ev.energy, minlength=NI); ni = np.bincount(inst, minlength=NI)
@@ -516,6 +516,8 @@ def instance_table(ev, T, R, NI, uroots, inst):
             if R.prm.get("start_tie_order"):   # pr_ml doc 71: the depo file stores float32 times, a ms-scale (cosmic) particle's deposits tie over cm;
                 o_i = o_i[tie_order(ev.tkey[o_i], ev.P3[o_i])]   # order each tied run along the track before taking the first / last.  Absent = as before.
             fcols["start_x"][i], fcols["start_y"][i], fcols["start_z"][i] = Xr[o_i[0]]; fcols["end_x"][i], fcols["end_y"][i], fcols["end_z"][i] = Xr[o_i[-1]]
+            if dx is not None:                 # --image-frame
+                fcols["start_x"][i] += dx[o_i[0]]; fcols["end_x"][i] += dx[o_i[-1]]
         fcols["g4_start_x"][i], fcols["g4_start_y"][i], fcols["g4_start_z"][i] = T.S0[r]; fcols["g4_end_x"][i], fcols["g4_end_y"][i], fcols["g4_end_z"][i] = T.S1[r]
         cols["cls_obj"][i] = R.cls_row[r]; cols["pdg"][i] = T.pdg[r]
         fcols["ke_mev"][i] = T.ke[r]; fcols["vis_frac"][i] = own_e[r] / T.ke[r] if T.ke[r] > 0 else 0.0
