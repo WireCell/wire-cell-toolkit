@@ -53,7 +53,7 @@ def kinks(ev, R, table, w_mm=KINK_W_MM, deg=KINK_DEG):
         mem = o_r[st_r[r]:st_r[r + 1]]; own = mem[(ev.otid[mem] == T.tt[r]) & np.isfinite(ev.P3[mem]).all(1)]
         if len(own) < 3:
             continue
-        own = own[np.argsort(ev.T0[own], kind="stable")]; own = own[tie_order(ev.T0[own], ev.P3[own])]; V = ev.P3[own]
+        own = own[np.argsort(ev.tkey[own], kind="stable")]; own = own[tie_order(ev.tkey[own], ev.P3[own])]; V = ev.P3[own]
         keep = np.r_[True, np.linalg.norm(V[1:] - V[:-1], axis=1) > 0]; own, V = own[keep], V[keep]; n = len(V)
         if n < 3:
             continue
@@ -95,7 +95,7 @@ def build(ev, R, table):
             own = mem[np.isfinite(Xr[mem, 0])]
         if not len(own):
             return own
-        return own[np.argsort(ev.T0[own], kind="stable")]
+        return own[np.argsort(ev.tkey[own], kind="stable")]
 
     def vis(j):
         """a key point is a target only where its deposit is seen (inside the active volume and the readout, in a live pixel): G7"""

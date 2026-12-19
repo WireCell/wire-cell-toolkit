@@ -160,7 +160,7 @@ def build(ev, R, pt, kps, det):
         P = rows_of[i]
         if len(own) < 2:
             new_piece(OBJ["track"], i, P, graph=False); continue
-        own = own[np.argsort(ev.T0[own], kind="stable")]; own = own[tie_order(ev.T0[own], P3[own])]
+        own = own[np.argsort(ev.tkey[own], kind="stable")]; own = own[tie_order(ev.tkey[own], P3[own])]
         sseg = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P3[own], axis=0), axis=1))]; arc[own] = sseg
         pre = float(np.linalg.norm(P3[own[0]] - T.S0[r])); post = float(np.linalg.norm(P3[own[-1]] - T.S1[r])); stot = float(sseg[-1])
         s = arc[dep[P]]; m_ = ~np.isfinite(s)
@@ -408,9 +408,9 @@ def build(ev, R, pt, kps, det):
         if not len(rows):
             n_d3_none += 1; continue
         dd = dep[rows]; a_, b_ = deps_of.get(i, (0, 0)); od = dsrt[a_:b_]                      # the instance's deposits in time, ties along the path (tie_order)
-        od = od[np.argsort(ev.T0[od], kind="stable")]; od = od[tie_order(ev.T0[od], P3[od])] if len(od) > 1 else od
+        od = od[np.argsort(ev.tkey[od], kind="stable")]; od = od[tie_order(ev.tkey[od], P3[od])] if len(od) > 1 else od
         hit = np.flatnonzero(np.isin(od, dd))
-        d0 = int(od[hit[0]]) if len(hit) else int(dd[np.lexsort((dd, ev.T0[dd]))[0]]); pos = np.median(X[rows[dd == d0]], axis=0)
+        d0 = int(od[hit[0]]) if len(hit) else int(dd[np.lexsort((dd, ev.tkey[dd]))[0]]); pos = np.median(X[rows[dd == d0]], axis=0)
         e_ = int(od[0]) if len(od) else -1; tg = TG_VIS | (TG_EDGE if (e_ < 0 or not ev.inside[e_] or start_outside(i)) else 0)
         n_d3 += 1; n_d3_edge += int((tg & TG_EDGE) > 0); d3.append(len(cx))
         cx.append(pos); ck.append(KD3[Pk["kind"][k]]); ct.append(tg); cp.append(k); ce.append(0); cv.append(P3[d0].astype(np.float64)); cex.append(False)

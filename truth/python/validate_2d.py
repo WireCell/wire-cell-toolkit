@@ -125,16 +125,25 @@ def runs(mask_row):
     return list(zip(np.where(d == 1)[0], np.where(d == -1)[0]))
 
 
-def assign_faces(data, geo, xmax=500.0):
+def assign_faces(data, geo, xmax=500.0, contain=False):
     """(anode, face) of every drifted depo: the face whose wire extent holds its (y, z) and whose plane x is nearest
-    (the drifted depos sit on the response plane of the face they drifted to); -1 when none within xmax."""
-    best_d = np.full(len(data), np.inf); best_a = np.full(len(data), -1); best_f = np.full(len(data), -1)
+    (the drifted depos sit on the response plane of the face they drifted to); -1 when none within xmax.
+    The extent is taken with a 50 mm margin, and among faces equally near in x the first in the list wins: a depo less than 50 mm
+    inside a module is given to an earlier module beside it.  contain=True (pr_ml doc 109, default off = as before): among the faces
+    of the nearest plane (x within 1 mm) the one whose extent lies nearest in (y, z) wins, so a face that holds the depo without the
+    margin always comes first, and a depo in a gap between two modules goes to the nearer one."""
+    best_d = np.full(len(data), np.inf); best_a = np.full(len(data), -1); best_f = np.full(len(data), -1); best_o = np.full(len(data), np.inf)
     for a, faces in geo.items():
         for fi, fg in faces.items():
             g0 = fg[0]
             inside = (data[:, 3] >= g0["ymin"] - 50) & (data[:, 3] <= g0["ymax"] + 50) & (data[:, 4] >= g0["zmin"] - 50) & (data[:, 4] <= g0["zmax"] + 50)
             dx = np.abs(data[:, 2] - g0["x"])
-            better = inside & (dx < xmax) & (dx < best_d)
+            if contain:
+                out = np.maximum.reduce([g0["ymin"] - data[:, 3], data[:, 3] - g0["ymax"], g0["zmin"] - data[:, 4], data[:, 4] - g0["zmax"], np.zeros(len(data))])
+                better = inside & (dx < xmax) & ((dx < best_d - 1.0) | ((np.abs(dx - best_d) <= 1.0) & (out < best_o)))
+                best_o[better] = out[better]
+            else:
+                better = inside & (dx < xmax) & (dx < best_d)
             best_d[better] = dx[better]; best_a[better] = a; best_f[better] = fi
     return best_a, best_f
 

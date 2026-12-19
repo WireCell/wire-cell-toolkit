@@ -18,6 +18,9 @@
       whose deposits miss 100 mm in the middle (two visible pieces, a place on each side of the gap)
       (C7L7) a photon converting on a muon's line whose electron's first 40 mm are not told apart: its start place at its first own
       point, and the muon not cut there
+  (m) --step-order (pr_ml doc 109): a muon, a shower, a folded conversion electron and a curling electron at 3 ms, stored last-first
+      with float32 times; an event at time zero is unchanged
+  (n) --face-contain (pr_ml doc 109): which readout module a deposit near a border is given to, on two modules and on the real FD wires
 Run: python3 selftest_v2.py [wires file]; exit 0 when every check passes, prints FAIL lines otherwise."""
 import os, sys
 import numpy as np
@@ -30,6 +33,7 @@ from labels_v2.rules import OBJ, CLS7                       # noqa: E402
 from labels_v2.keypoints import KP                          # noqa: E402
 
 WIRES = "/home/xqian/toolkit-dev/wire-cell-data/sbnd-wires-geometry-v0206.json.bz2"
+FDHD_WIRES, FDVD_WIRES = "dune10kt-1x2x6-wires-larsoft-v1.json.bz2", "dunevd10kt_3view_30deg_v7_refactored_1x8x14.json.bz2"      # beside WIRES
 SPEED = 1.563; XORIG = -2020.5; XPLANE = -2014.5
 INPUTS = dict(depo_toff_us=0.0, reco_toff_us=0.0, speed_mmus=SPEED, tie_order=True)
 TJ = dict(time_offset_us=0.0, speed_mmus=SPEED, extra=dict(real_assoc=dict(extra_smear_tran_induction=0.6, extra_smear_tran_collection=0.6), extra_smear_long=1000.0))
@@ -64,11 +68,14 @@ class Builder:
                 P = start + np.outer(s / max(L, 1e-9), end - start)
                 self.dep.append((tid, P, t_start + s / C, np.full(n, q_per_step), np.full(n, q_per_step / 2.4e4)))
 
-    def event(self, bad=None, every=3, extra=None, drop=None):
+    def event(self, bad=None, every=3, extra=None, drop=None, perm=None, t32=False, fold=None):
         """extra: [(xyz (n, 3), tid)], image points added beside the sampled deposits (points that lie off their deposits);
-        drop: [(xyz, r)], no image point within r of xyz (deposits there that the image does not show)"""
-        pf = np.zeros((len(self.rows), len(TT.PF_COLUMNS))); c = TT.pf_col
-        for i, r in enumerate(self.rows):
+        drop: [(xyz, r)], no image point within r of xyz (deposits there that the image does not show); perm: the order the deposits are
+        stored in (their ids stay their step numbers); t32: times as the depo file stores them (float32); fold: {tid: into}, a particle
+        without a truth row whose deposits carry the id `into` beside their own"""
+        fold = fold or {}; rows = [r for r in self.rows if r["tid"] not in fold]
+        pf = np.zeros((len(rows), len(TT.PF_COLUMNS))); c = TT.pf_col
+        for i, r in enumerate(rows):
             pf[i, c("nu_row")] = -1; pf[i, c("trackid")] = r["tid"]; pf[i, c("parent_trackid")] = r["mother"]; pf[i, c("mother_trackid")] = r["mother"]
             pf[i, c("pdg")] = r["pdg"]; pf[i, c("process")] = TT.process_code(r["process"]); pf[i, c("KE")] = r["ke"] / 1e3; pf[i, c("E")] = r["ke"] / 1e3
             pf[i, [c("start_x"), c("start_y"), c("start_z")]] = r["start"] / 10.0; pf[i, [c("end_x"), c("end_y"), c("end_z")]] = r["end"] / 10.0
@@ -80,14 +87,19 @@ class Builder:
         t_drift = (P3[:, 0] - XORIG) / SPEED * 1000.0                   # ns: reco x = xorig + t * speed recovers the true x
         D = np.column_stack([t_drift, -q, np.full(n, XPLANE), P3[:, 1], P3[:, 2], np.full(n, 1.0), np.full(n, 1.0)])
         I = np.column_stack([np.arange(n), np.zeros(n), np.zeros(n), np.full(n, -1)]).astype(np.int64)
-        truth = dict(truth_pf=pf, sed_ids=np.column_stack([tids, tids]).astype(np.int32), sed_energy=e.astype(np.float32), gen_labels=["generator"], truth_nu=np.zeros((0, len(TT.NU_COLUMNS))), meta={})
+        if t32:
+            T0 = T0.astype(np.float32).astype(np.float64)
+        into = np.array([fold.get(int(t), int(t)) for t in tids], tids.dtype)
+        truth = dict(truth_pf=pf, sed_ids=np.column_stack([into, tids]).astype(np.int32), sed_energy=e.astype(np.float32), gen_labels=["generator"], truth_nu=np.zeros((0, len(TT.NU_COLUMNS))), meta={})
         sel = np.arange(0, n, every)
         for xc, rc in (drop or []):
             sel = sel[np.linalg.norm(P3[sel] - np.asarray(xc, float), axis=1) > rc]
-        pts = dict(X=P3[sel].copy(), tid=tids[sel], orig_tid=tids[sel])
+        pts = dict(X=P3[sel].copy(), tid=into[sel], orig_tid=tids[sel])
         for xe, te in (extra or []):
             xe = np.asarray(xe, float).reshape(-1, 3); te = np.full(len(xe), te, tids.dtype)
             pts = dict(X=np.vstack([pts["X"], xe]), tid=np.r_[pts["tid"], te], orig_tid=np.r_[pts["orig_tid"], te])
+        if perm is not None:
+            D, I, P3, T0 = D[perm], I[perm], P3[perm], T0[perm]
         ev = evio.Event.synthetic("sbnd", WIRES, D, I, P3, T0, truth, pts, INPUTS, TJ, bad=bad)
         return ev
 
@@ -536,11 +548,74 @@ def test_l():
     check(ip >= 0 and (R.table["inst_flags"][ip] & rules.FL_UNRESOLVED) and nfr == 0, f"setup D4 (covered): the proton is an unresolved track with no free point (got {nfr} free)")
     check(len(k2) == 0, f"D4 (covered): a wholly covered unresolved track under 2 steps of deposits still folds (got {len(k2)} graph track pieces)")
 
+
+def test_m():
+    print("--- (m) --step-order: deposits at 3 ms share one float32 time over 75 mm and are stored last-first")
+    # pr_ml doc 109 (Xin 2026-12-19).  Every "off" check below states the fault, every "on" check the fix.
+    rev = slice(None, None, -1); on = dict(step_order=True); MS = 3.0e6
+    kpos = lambda kps, kd: np.column_stack([kps["kp_x"], kps["kp_y"], kps["kp_z"]]).reshape(-1, 3)[np.asarray(kps["kp_kind"]) == kd]   # noqa: E731
+    # (1) a 447 mm muon: both ends
+    a, b = np.array([-1600.0, 0, 1000]), np.array([-1400.0, 0, 1400]); B = Builder(); B.particle(1, 13, 0, "primary", a, b, 2000.0, t_start=MS); ev = B.event(perm=rev, t32=True)
+    res = {nm: run(ev, prm) for nm, prm in (("off", None), ("on", on))}; st = {}
+    for nm, (R, _, _, _) in res.items():
+        i = inst_of(R, 1); st[nm] = [np.linalg.norm([R.table[f"inst_{w}_{c}"][i] for c in "xyz"] - p) for w, p in (("start", a), ("end", b))]
+    check(min(st["off"]) > 30 and len(kpos(res["off"][2], KP["track_end"])) == 0, f"off: the muon's stored start / end are {st['off'][0]:.0f} / {st['off'][1]:.0f} mm off and both end key points are missing")
+    k = kpos(res["on"][2], KP["track_end"]); check(max(st["on"]) < 1.0 and len(k) == 2 and np.linalg.norm(k[0] - a) < 1.0 and np.linalg.norm(k[1] - b) < 1.0, "on: start, end and both end key points are within 1 mm")
+    check("step_order" not in res["off"][0].prm and not any(x.startswith("step_") for x in res["off"][0].log), "off: no new key in params or log")
+    check(res["on"][0].log["step_back"] == 0 and res["on"][0].log["step_tied"] > 800 and res["on"][0].log["step_folded"] == 0 and res["on"][0].log["step_norow"] == 0, f"on: the log counts the tied steps ({res['on'][0].log['step_tied']}) and no fallback")
+    # (2) a photon's 112 mm conversion electron whose first 73 mm share one time, and a proton stub at the shower start
+    c0, c1 = np.array([-1500.0, 500, 2000]), np.array([-1450.0, 500, 2100]); tc = MS + 0.13
+    def shower(fold=None, delta=False, t0=tc, perm=rev):
+        B = Builder(); B.particle(1, 22, 0, "primary", (-1500, 500, 1900), c0, 300.0, t_start=t0 - 100 / C, deposits=False); B.particle(2, 11, 1, "conv", c0, c1, 250.0, t_start=t0)
+        B.particle(5, 2212, 0, "primary", (-1501, 500, 2001), (-1497, 500, 2009), 30.0, t_start=t0, q_per_step=6000.0)
+        if delta:
+            p = c0 + 50.0 * (c1 - c0) / np.linalg.norm(c1 - c0); B.particle(3, 11, 1, "eIoni", p, p + [4.0, 0, 3.0], 1.0, t_start=t0 + 50 / C)
+        return B.event(perm=perm, t32=True, fold=fold)
+    ev = shower(); res = {nm: run(ev, prm) for nm, prm in (("off", None), ("on", on))}; s = {nm: kpos(r[2], KP["shower_start"]) for nm, r in res.items()}
+    check(len(s["off"]) == 1 and np.linalg.norm(s["off"][0] - c0) > 30, f"off: the shower start is {np.linalg.norm(s['off'][0] - c0) if len(s['off']) else -1:.0f} mm past the conversion")
+    check(len(s["on"]) == 1 and np.linalg.norm(s["on"][0] - c0) < 1.0, "on: the shower start is the conversion electron's first deposit")
+    vs = {nm: (lambda R, i: bool(i >= 0 and R.table["inst_flags"][i] & rules.FL_VERTEX_STUB))(r[0], inst_of(r[0], 5)) for nm, r in res.items()}
+    check(not vs["off"] and vs["on"], "the proton at the shower start: lost as a vertex stub off, kept on")
+    # (3) the conversion electron folded into the photon (no row of its own) beside a later delta ray that has one
+    ev = shower(fold={2: 1}, delta=True); R, _, kps, _ = run(ev, on); s3 = kpos(kps, KP["shower_start"])
+    check(len(s3) == 1 and np.linalg.norm(s3[0] - c0) < 1.0 and R.log["step_folded"] == len(dep_of(ev, 2)) and R.log["step_norow"] == 0, "folded daughter: the start is still the conversion (not the delta ray 50 mm on), its deposits counted as folded")
+    # (4) an electron that turns back on itself inside one stored time (1.25 turns of radius 8 mm, 63 mm of path): the key runs along its steps
+    B = Builder(); B.particle(1, 11, 0, "primary", (-1500, 0, 1500), (-1500, 0, 1500), 20.0, t_start=tc, deposits=False); w = np.linspace(0, 2.5 * np.pi, 200); P = np.array([-1500.0, 0, 1500]) + np.column_stack([0.8 * w / np.pi, 8 * np.sin(w), 8 - 8 * np.cos(w)])
+    arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]; B.dep.append((1, P, tc + arc / C, np.full(200, 3000.0), np.full(200, 0.125))); ev = B.event(perm=rev, t32=True); run(ev, on); own = dep_of(ev, 1)
+    o = own[np.argsort(ev.tkey[own])]; so = own[np.argsort(ev.T0[own], kind="stable")]; so = so[rules.tie_order(ev.T0[so], ev.P3[so])]; ln = lambda m: np.linalg.norm(np.diff(ev.P3[m], axis=0), axis=1).sum()   # noqa: E731
+    check(len(np.unique(ev.T0[own])) == 1, "setup: all its deposits share one stored time")
+    check((np.diff(ev.I[o, 0]) == 1).all(), "on: an electron turning back on itself is in step order exactly")
+    check(len(np.unique(ev.tkey)) == ev.n, "on: every deposit has a key of its own")
+    check(ln(so) > 1.1 * ln(o), f"the tie rule is not enough there: {ln(so):.0f} mm of path against {ln(o):.0f}")
+    # (5) an event at time zero: nothing may change
+    ev = shower(t0=0.5); A, Z = run(ev), run(ev, on); same = all(np.array_equal(np.asarray(A[0].table[k]), np.asarray(Z[0].table[k]), equal_nan=np.asarray(A[0].table[k]).dtype.kind == "f") for k in A[0].table)
+    same &= all(np.array_equal(A[j][k], Z[j][k], equal_nan=np.asarray(A[j][k]).dtype.kind == "f") for j in (1, 2, 3) for k in A[j]) and np.array_equal(A[0].inst, Z[0].inst) and np.array_equal(A[0].cls7, Z[0].cls7)
+    check(same and Z[0].log["step_tied"] == 0, "no shared times: the instance table, key points and every per-point array are the same on and off")
+
+
+def test_n():
+    print("--- (n) --face-contain: a deposit less than 50 mm inside a readout module beside an earlier one")
+    # pr_ml doc 109 (Xin 2026-12-19).  First on two modules side by side and a gap, then on every border of the real FD-HD and FD-VD wires
+    from labels_v2.evio import V2
+    fc = lambda z0, z1: {0: {0: dict(ymin=0.0, ymax=1000.0, zmin=z0, zmax=z1, x=0.0)}}; g = {0: fc(0.0, 1000.0), 1: fc(1000.0, 2000.0), 2: fc(2030.0, 3000.0)}   # noqa: E731
+    D = lambda *z: np.array([[0.0, -1, 100.0, 500.0, v, 1, 1] for v in z])   # noqa: E731
+    z = (1030.0, 1060.0, 970.0, 2010.0, 2025.0)
+    check(V2.assign_faces(D(*z), g)[0].tolist() == [0, 1, 0, 1, 1], "off: 30 mm inside module 1 is given to module 0 (the fault); 60 mm inside, and 30 mm before the border, are right")
+    check(V2.assign_faces(D(*z), g, contain=True)[0].tolist() == [1, 1, 0, 1, 2], "on: each goes to the module that holds it, one in the gap to the nearer module")
+    for nm in ("FDHD_WIRES", "FDVD_WIRES"):
+        geo = V2.load_wires(os.path.join(os.path.dirname(WIRES), globals()[nm])); F = [(a, fi, fg[0]) for a, fs in geo.items() for fi, fg in fs.items()]; rows = []
+        for a, fi, f in F:
+            for y, zz in ((0.5 * (f["ymin"] + f["ymax"]), f["zmin"] + 30), (0.5 * (f["ymin"] + f["ymax"]), f["zmax"] - 30), (f["ymin"] + 30, 0.5 * (f["zmin"] + f["zmax"])), (f["ymax"] - 30, 0.5 * (f["zmin"] + f["zmax"]))):
+                rows.append([0.0, -1, f["x"], y, zz, 1, 1])
+        D_ = np.array(rows); fx = {(a, fi): f for a, fi, f in F}; bad = lambda c: sum(not (fx[(a, b)]["ymin"] <= r[3] <= fx[(a, b)]["ymax"] and fx[(a, b)]["zmin"] <= r[4] <= fx[(a, b)]["zmax"]) for a, b, r in zip(*V2.assign_faces(D_, geo, contain=c), D_)); bo, bn = bad(False), bad(True)   # noqa: E731
+        check(bo > 0 and bn == 0, f"{nm[:4]}: 30 mm inside each border of the {len(F)} faces, {bo} of {len(rows)} go to a module that does not hold them off, {bn} on")
+
+
 def main():
     global WIRES
     if len(sys.argv) > 1 and not sys.argv[1].startswith("--"):
         WIRES = sys.argv[1]
-    for t in (test_a, test_b, test_c, test_d, test_e, test_f, test_g, test_h, test_i, test_j, test_k, test_l):
+    for t in (test_a, test_b, test_c, test_d, test_e, test_f, test_g, test_h, test_i, test_j, test_k, test_l, test_m, test_n):
         t()
     print("selftest_v2:", "PASS" if not FAILS else f"{len(FAILS)} FAIL")
     return 0 if not FAILS else 1

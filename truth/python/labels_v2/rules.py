@@ -20,7 +20,7 @@ import numpy as np
 from scipy.spatial import cKDTree, ConvexHull
 from scipy.spatial.distance import pdist
 
-from . import objects
+from . import objects, order
 from .objects import KIND
 from .pixels import Projection, pieces_2of3, THR
 from steiner_truth import tie_order
@@ -123,6 +123,9 @@ def label_event(ev, det=None, params=None):
     P = Projection(ev)
     R = Result(); R.T, R.P, R.prm = T, P, prm
     log = R.log = {}
+    ev.tkey = ev.T0                                       # the sort key of every "first / last in time" below, in keypoints.py and in c7.py
+    if prm.get("step_order"):                             # --step-order (pr_ml doc 109): the stored time with its float32 ties broken by the G4 step order
+        ev.tkey, lg_ = order.step_key(ev, T); log.update(lg_)
     nr = T.nrow
 
     # ------------------------------------------------------------------ pass 1 and 2.6: the candidates
@@ -225,9 +228,9 @@ def label_event(ev, det=None, params=None):
         for i, mem in enumerate(se["members"]):
             piece_type[mem] = 1 if isseg[i] else 2
             if isseg[i]:
-                k = se["obj"][i]; j = mem[np.argmin(ev.T0[mem])]
-                if ev.T0[j] < t0seg[k]:
-                    t0seg[k], seg_start_dep[k] = ev.T0[j], j
+                k = se["obj"][i]; j = mem[np.argmin(ev.tkey[mem])]
+                if ev.tkey[j] < t0seg[k]:
+                    t0seg[k], seg_start_dep[k] = ev.tkey[j], j
         # distance of every EM deposit to the nearest own-segment deposit (0 inside a segment)
         o_e, st_e = csr(np.where(dob_e >= 0, dob_e, M), M + 1)
         for k in np.flatnonzero(nseg_e > 0).tolist():
@@ -300,7 +303,7 @@ def label_event(ev, det=None, params=None):
     def shower_start(r):
         if r not in sh_first:
             mem = o_r[st_r[r]:st_r[r + 1]]
-            sh_first[r] = P3[mem[np.argmin(ev.T0[mem])]] if len(mem) else None
+            sh_first[r] = P3[mem[np.argmin(ev.tkey[mem])]] if len(mem) else None
         return sh_first[r]
     swallowed_into = np.full(nr, -1, np.int64)
     for r in trk_rows.tolist():
@@ -312,8 +315,8 @@ def label_event(ev, det=None, params=None):
             info["ratio"] = float(free1[own].sum() / max(len(own), 1))
             info["i_first"] = info["i_last"] = int(own[0]) if len(own) else -1
             continue
-        own = own[np.lexsort((ev.T0[own],))]
-        own = own[tie_order(ev.T0[own], P3[own])]
+        own = own[np.lexsort((ev.tkey[own],))]
+        own = own[tie_order(ev.tkey[own], P3[own])]
         Pp = P3[own]
         sseg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pp, axis=0), axis=1))]
         chord = float(np.linalg.norm(Pp[-1] - Pp[0]))
@@ -509,9 +512,9 @@ def instance_table(ev, T, R, NI, uroots, inst):
         if not len(own_i):
             own_i = mem_i[np.isfinite(Xr[mem_i, 0])]
         if len(own_i):
-            o_i = own_i[np.argsort(ev.T0[own_i], kind="stable")]
+            o_i = own_i[np.argsort(ev.tkey[own_i], kind="stable")]
             if R.prm.get("start_tie_order"):   # pr_ml doc 71: the depo file stores float32 times, a ms-scale (cosmic) particle's deposits tie over cm;
-                o_i = o_i[tie_order(ev.T0[o_i], ev.P3[o_i])]   # order each tied run along the track before taking the first / last.  Absent = as before.
+                o_i = o_i[tie_order(ev.tkey[o_i], ev.P3[o_i])]   # order each tied run along the track before taking the first / last.  Absent = as before.
             fcols["start_x"][i], fcols["start_y"][i], fcols["start_z"][i] = Xr[o_i[0]]; fcols["end_x"][i], fcols["end_y"][i], fcols["end_z"][i] = Xr[o_i[-1]]
         fcols["g4_start_x"][i], fcols["g4_start_y"][i], fcols["g4_start_z"][i] = T.S0[r]; fcols["g4_end_x"][i], fcols["g4_end_y"][i], fcols["g4_end_z"][i] = T.S1[r]
         cols["cls_obj"][i] = R.cls_row[r]; cols["pdg"][i] = T.pdg[r]

@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 """labels_v2.py -- the truth labeler v2 for one campaign event (pr_ml docs 50a / 50b secs 2.1-2.8; built in doc 54).
 
-  labels_v2.py <event dir> <out dir> [--root R] [--wires-dir D] [--stagea-root S] [--slim F] [--det DET] [--tmpdir T] [--start-tie-order] [--kink-points] [--far-length] [--c6] [--c7]
+  labels_v2.py <event dir> <out dir> [--root R] [--wires-dir D] [--stagea-root S] [--slim F] [--det DET] [--tmpdir T] [--start-tie-order] [--step-order] [--face-contain] [--kink-points] [--far-length] [--c6] [--c7]
       -> <out dir>/<event>.labels_v2.npz; prints "<event> ok|empty|fail <why>"
       --start-tie-order (default off = byte-identical; pr_ml doc 71): the instance table's start / end are taken after ordering
       each run of equal-time own deposits along the track (steiner_truth.tie_order).  The depo file stores float32 times, so a
       ms-scale (cosmic) particle's deposits tie over centimetres and the first in file order is not the first along the track.
       When set, meta params gain "start_tie_order": true.
+      --step-order (default off = byte-identical; pr_ml doc 109, Xin 2026-12-19): every "first / last deposit in time" of the labels
+      (shower, stub, Michel and delta starts, track ends, vertices, the instance table, the vertex-stub test, the C7 ends and starts)
+      is taken in G4 step order where deposits share one float32 time (order.py).  Deposits with different stored times keep their
+      order.  meta params gain "step_order": true, the log step_tied, step_folded, step_norow, step_back.
+      --face-contain (default off = byte-identical; pr_ml doc 109, Xin 2026-12-19): a deposit is given to the readout module whose wire
+      extent holds it.  Without it a deposit less than 50 mm inside a module goes to an earlier module beside it, lies outside that one,
+      and is never seen (validate_2d.assign_faces).  Acts on everything read from "seen" or "inside".  meta params gain "face_contain": true.
       --kink-points (default off = byte-identical; pr_ml doc 71 sec 6): adds the members kink_x / kink_y / kink_z, kink_inst,
       kink_angle, kink_to_end -- the hard scatters of one track particle (>= 15 deg between the 30 mm chords behind and ahead on
       its true trajectory, both chords full, the deposit seen), where a segment boundary is allowed but not required.  The
@@ -70,7 +77,7 @@ def peak_rss_mb():
 def label(d, outdir, root=None, wires_dir=None, stagea_root=None, slim=None, det=None, tmpdir=None, params=None):
     t0 = time.time()
     try:
-        ev = evio.Event(d, root=root, wires_dir=wires_dir, stagea_root=stagea_root, tmpdir=tmpdir)
+        ev = evio.Event(d, root=root, wires_dir=wires_dir, stagea_root=stagea_root, tmpdir=tmpdir, face_contain=bool((params or {}).get("face_contain")))
     except RuntimeError as x:            # the lane left no labels (glabels json "error": no live pctree, no steiner cloud): an empty event, as v1
         if str(x).startswith("glabels:"):
             return "empty", str(x)[:120]
@@ -132,7 +139,7 @@ def main():
     ev = os.path.basename(d.rstrip("/"))
     try:
         st, why = label(d, outdir, g("--root"), g("--wires-dir"), g("--stagea-root"), g("--slim"), g("--det"), g("--tmpdir"),
-                        {k: True for f, k in (("--start-tie-order", "start_tie_order"), ("--kink-points", "kink_points"), ("--far-length", "far_length"), ("--c6", "c6"), ("--c7", "c7")) if f in sys.argv} or None)
+                        {k: True for f, k in (("--start-tie-order", "start_tie_order"), ("--step-order", "step_order"), ("--face-contain", "face_contain"), ("--kink-points", "kink_points"), ("--far-length", "far_length"), ("--c6", "c6"), ("--c7", "c7")) if f in sys.argv} or None)
     except Exception as x:   # noqa: BLE001
         import traceback
         st, why = "fail", repr(x)[:200] + " | " + traceback.format_exc().splitlines()[-3].strip()[:200]

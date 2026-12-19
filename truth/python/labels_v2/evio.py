@@ -245,7 +245,7 @@ class Event:
     """everything the labeler reads for one event, loaded once"""
 
     @classmethod
-    def synthetic(cls, det, wires, D, I, P3, T0, truth, points, inputs, tj, tickinfo=(0.0, 500.0, 0.0), bad=None):
+    def synthetic(cls, det, wires, D, I, P3, T0, truth, points, inputs, tj, tickinfo=(0.0, 500.0, 0.0), bad=None, face_contain=False):
         """an event from arrays (the selftests): D (n, 7) drifted rows, I (n, 4) [id, pdg, gen 0, child], P3 true positions,
         T0 G4 times, truth = truth_table.read_truth_npz-like dict (truth_pf, sed_ids, sed_energy, gen_labels, truth_nu),
         points = dict(X, tid, orig_tid, ...), inputs = dict(depo_toff_us, reco_toff_us, speed_mmus), tj = truth.json dict"""
@@ -257,7 +257,7 @@ class Event:
         self.nticks = NTICKS_DEFAULT.get(det, 6000); self.nticks_source = "default"
         self.D, self.I, self.P3, self.T0 = np.asarray(D, np.float64), np.asarray(I, np.int64), np.asarray(P3, np.float64), np.asarray(T0, np.float64)
         self.truth = truth
-        self._finish()
+        self._finish(face_contain)
         n = len(points["X"])
         self.pts = dict(X=np.asarray(points["X"], np.float64), cl=np.asarray(points.get("cl", np.zeros(n)), np.int64), node=np.asarray(points.get("node", np.zeros(n)), np.int64),
                         tid=np.asarray(points["tid"], np.int64), orig_tid=np.asarray(points["orig_tid"], np.int64), pf_node=np.asarray(points.get("pf_node", np.full(n, -1)), np.int64),
@@ -266,7 +266,7 @@ class Event:
         self.meta_inputs = {"synthetic": "synthetic"}
         return self
 
-    def __init__(self, d, root=None, wires_dir=None, stagea_root=None, tmpdir=None):
+    def __init__(self, d, root=None, wires_dir=None, stagea_root=None, tmpdir=None, face_contain=False):
         self.d = d.rstrip("/")
         self.ev = os.path.basename(self.d); self.det = os.path.basename(os.path.dirname(self.d))
         self.root = root or os.path.dirname(os.path.dirname(self.d))
@@ -302,13 +302,13 @@ class Event:
         # deposits + truth
         self.D, self.I, self.P3, self.T0 = load_depos(self.depo_file)
         self.truth = TT.read_truth_npz(self.truth_file)
-        self._finish()
+        self._finish(face_contain)
         # pctree points
         self.pts = load_points(self.pctree_file)
         self.meta_inputs = {os.path.basename(self.depo_file): F.stream_sha(F.find("sim-depos.tar")[0]),
                             self.truth_id: sha_file(self.truth_file), "pr-pctree.tar.gz": F.stream_sha("mlpr_v1/pr-pctree.tar.gz")}
 
-    def _finish(self):
+    def _finish(self, face_contain=False):
         """deposit ids, charge, energy, geometry, faces and the reco-frame placement"""
         pf, c = self.truth["truth_pf"], TT.pf_col
         sed = self.truth["sed_ids"]
@@ -325,7 +325,7 @@ class Event:
         # geometry and the reco-frame placement (steiner_truth.build_trajectories' convention)
         self.geo = V2.load_wires(self.wires)
         self.faces = load_faces(self.wires)
-        self.da, self.df = V2.assign_faces(self.D, self.geo)
+        self.da, self.df = V2.assign_faces(self.D, self.geo, contain=bool(face_contain))     # --face-contain (pr_ml doc 109)
         self.placed = self.da >= 0
         # inside the active volume: within its face's wire extent in y and z with no margin (assign_faces allows 50 mm)
         self.inside = np.zeros(self.n, bool)
