@@ -3,7 +3,7 @@
 // graph_index, and PRTruthExport's pr_segments seg_id (cluster_id * factor + segment id, graph index when unset).  The legacy factor 1000
 // overflows into the next cluster's range once a cluster's graph index reaches 1000 (pr_ml datalane sec 6.184: fdhd
 // numu_b32037_e23, index 1030 in production, 17 rows read into a wrong cluster).  The wide factor 100000 leaves
-// graph indices up to 99999 and cluster ids up to 21474 within a signed 32-bit int (the largest cluster id over
+// graph indices up to 99999 and cluster ids up to 21473 within a signed 32-bit int (the largest cluster id over
 // c1's 109 events is 59).  Each user takes it behind its own knob "wide_sid" (default false => factor 1000 =>
 // byte-identical); a chain sets them together (the label join needs one factor).
 #ifndef WIRECELLCLUS_PRSEGMENTID_H
