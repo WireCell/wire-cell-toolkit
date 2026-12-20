@@ -4,6 +4,7 @@
 #include "WireCellClus/NuBundleCensus.h"      // sbnd_xin/docs/109 selection census
 #include "WireCellClus/ExternalGraph.h"       // pr_ml doc 79: pr_fit_only = "external"
 #include "WireCellClus/ExternalCloseMerge.h"  // pr_ml doc 92 O346: pr_external_close_merge
+#include "WireCellClus/ExternalVertex.h"      // pr_ml doc 110: pr_external_vertex_hold, pr_external_vertex_fit
 
 #include "WireCellUtil/Persist.h"
 #include <algorithm>  // doc pr/94: stable_sort of the per-bundle candidate list
@@ -300,6 +301,16 @@ void TaggerCheckNeutrino::configure(const WireCell::Configuration& config)
     // pr_ml doc 92 O349 (B): "sequential" (default) = O346 unchanged; "passes" = one refit per pass
     m_pr_external_close_merge_mode     = get(config, "pr_external_close_merge_mode",     m_pr_external_close_merge_mode);
     m_pr_external_close_merge_pass_cap = get(config, "pr_external_close_merge_pass_cap", m_pr_external_close_merge_pass_cap);
+    // pr_ml doc 110: default false = legacy; acts only with pr_fit_only = "external"
+    m_pr_external_vertex_hold = get(config, "pr_external_vertex_hold", m_pr_external_vertex_hold);
+    m_pr_external_vertex_fit          = get(config, "pr_external_vertex_fit",          m_pr_external_vertex_fit);
+    m_pr_external_vertex_fit_max_move = get(config, "pr_external_vertex_fit_max_move", m_pr_external_vertex_fit_max_move);   // mm
+    m_pr_external_vertex_fit_cut      = get(config, "pr_external_vertex_fit_cut",      m_pr_external_vertex_fit_cut);        // mm
+    if (!(m_pr_external_vertex_fit.empty() || m_pr_external_vertex_fit == "keep" || m_pr_external_vertex_fit == "steiner" ||
+          m_pr_external_vertex_fit == "refit")) {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_vertex_fit must be \"\", \"keep\", \"steiner\" or \"refit\", not \"%s\"",
+                          m_pr_external_vertex_fit);
+    }
     if (m_pr_external_close_merge_mode != "sequential" && m_pr_external_close_merge_mode != "passes") {
         raise<ValueError>("TaggerCheckNeutrino: pr_external_close_merge_mode must be \"sequential\" or \"passes\", not \"%s\"",
                           m_pr_external_close_merge_mode);
@@ -1012,6 +1023,10 @@ Configuration TaggerCheckNeutrino::default_configuration() const
     cfg["pr_external_close_merge"]  = m_pr_external_close_merge;   // pr_ml doc 92 O346: false = legacy
     cfg["pr_external_close_merge_mode"]     = m_pr_external_close_merge_mode;       // pr_ml doc 92 O349 (B): "sequential" = O346
     cfg["pr_external_close_merge_pass_cap"] = m_pr_external_close_merge_pass_cap;   // pr_ml doc 92 O349 (B): passes per cluster
+    cfg["pr_external_vertex_hold"]  = m_pr_external_vertex_hold;   // pr_ml doc 110: false = legacy ("hold" marks in the file have no effect)
+    cfg["pr_external_vertex_fit"]   = m_pr_external_vertex_fit;    // pr_ml doc 110: "" = legacy ("fit" lists in the file have no effect)
+    cfg["pr_external_vertex_fit_max_move"] = m_pr_external_vertex_fit_max_move;   // pr_ml doc 110: mm
+    cfg["pr_external_vertex_fit_cut"]      = m_pr_external_vertex_fit_cut;        // pr_ml doc 110: mm
     cfg["graph_endpoint_tol"]       = m_graph_endpoint_tol;        // cm
     cfg["oov_prototype_parity"]     = m_oov_prototype_parity;      // false = legacy (today's three polarities)
     cfg["first_seg_local_pca"]      = m_first_seg_local_pca;       // true  = legacy (the refinement runs)
@@ -3735,6 +3750,14 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                 for (const auto* c : grouping.children()) if (c != main_cluster) others.push_back(c);
                 auto st = PR::build_external_graph(pattern_algos, *pr_graph, *main_cluster, *track_fitter, m_dv, eg,
                                                    m_pr_external_max_med_dist * units::mm, others);
+                // pr_ml doc 110 (pr_external_vertex_hold, default false)
+                auto hold_marked = [&](Facade::Cluster& c, const std::vector<std::pair<int, PR::VertexPtr>>& held, int is_main) {
+                    if (held.empty()) return;
+                    const auto hs = PR::hold_external_vertices(held, c, *track_fitter, m_dv);
+                    SPDLOG_LOGGER_INFO(log, "EXTHOLD cluster {} main {} marked {} held {} outside {}",
+                                       c.get_cluster_id(), is_main, hs.marked, hs.held, hs.outside);
+                };
+                if (m_pr_external_vertex_hold) hold_marked(*main_cluster, st.held, 1);
                 if (st.seg_used > 0) {
                     track_fitter->do_multi_tracking(true, true, false, m_fit_exclusion, false, main_cluster);
                 }
@@ -3760,6 +3783,22 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                                        c.get_cluster_id(), is_main, ms.merges, ms.dropped, ms.carried, ms.lost, ms.added, ms.unresolved);
                 };
                 if (m_pr_external_close_merge && st.seg_used > 0) close_merge(*main_cluster, st.used, 1);
+                // pr_ml doc 110 (pr_external_vertex_fit, default ""): after the merge, when the cluster's graph is final
+                auto fit_marked = [&](Facade::Cluster& c, const PR::ExternalGraphStats& s, int is_main) {
+                    if (s.tofit.empty()) return;
+                    PR::ExternalFitOptions fo;
+                    fo.mode = m_pr_external_vertex_fit;
+                    fo.max_move = m_pr_external_vertex_fit_max_move * units::mm;
+                    fo.cut = m_pr_external_vertex_fit_cut * units::mm;
+                    fo.fit_exclusion = m_fit_exclusion;
+                    const auto fs = PR::fit_external_vertices(pattern_algos, *pr_graph, c, *track_fitter, m_dv, s.tofit, s.used, fo);
+                    for (const auto& line : fs.lines) SPDLOG_LOGGER_INFO(log, "{}", line);
+                    SPDLOG_LOGGER_INFO(log, "EXTVTXFITSUM cluster {} main {} mode {} marked {} gone {} no_fit {} low_charge {} too_far {} outside {} "
+                                       "accepted {} refused {} segments {} refitted {}",
+                                       c.get_cluster_id(), is_main, fo.mode, fs.marked, fs.gone, fs.no_fit, fs.low_charge, fs.too_far,
+                                       fs.outside, fs.accepted, fs.refused, fs.segments, fs.refitted ? 1 : 0);
+                };
+                if (!m_pr_external_vertex_fit.empty() && st.seg_used > 0) fit_marked(*main_cluster, st, 1);
                 int seg_nocharge = 0, pts_nocharge = 0, pts_total = 0;
                 for (auto ed : PR::ordered_edges(*pr_graph)) {
                     auto seg = (*pr_graph)[ed].segment;
@@ -3823,12 +3862,14 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                             if (!any) continue;
                             ++n_with;
                             auto sto = PR::build_external_graph_assigned(pattern_algos, *pr_graph, *c, *track_fitter, m_dv, eg, as, (int) k);
+                            if (m_pr_external_vertex_hold) hold_marked(*c, sto.held, 0);   // pr_ml doc 110
                             if (sto.seg_used > 0) {
                                 track_fitter->do_multi_tracking(true, true, false, m_fit_exclusion, false, c);
                                 fitted.push_back(c);
                                 ++n_fit;
                             }
                             if (m_pr_external_close_merge && sto.seg_used > 0) close_merge(*c, sto.used, 0);   // pr_ml doc 92 O346
+                            if (!m_pr_external_vertex_fit.empty() && sto.seg_used > 0) fit_marked(*c, sto, 0);   // pr_ml doc 110
                             segs_used += sto.seg_used;
                             clumps_used += sto.clump_used;
                             for (const auto& [sid, seg] : sto.used) made[static_cast<int>(id2idx.at(sid))] = {(int) k, seg};

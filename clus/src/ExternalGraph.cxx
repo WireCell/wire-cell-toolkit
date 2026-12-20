@@ -50,6 +50,18 @@ PR::ExternalGraph PR::read_external_graph(const std::string& path)
         ExternalGraph::Vtx v;
         v.id = jv["id"].asInt();
         v.p = point_of(jv["p"], "vertex " + std::to_string(v.id));
+        if (jv.isMember("hold")) {   // pr_ml doc 110
+            if (!jv["hold"].isBool()) raise<ValueError>("external graph %s: \"hold\" of vertex %d must be true or false", path, v.id);
+            v.hold = jv["hold"].asBool();
+        }
+        if (jv.isMember("fit")) {   // pr_ml doc 110
+            if (!jv["fit"].isArray() || jv["fit"].size() < 2) raise<ValueError>("external graph %s: \"fit\" of vertex %d must be a list of two segment ids or more", path, v.id);
+            for (const auto& jf : jv["fit"]) {
+                if (!jf.isInt()) raise<ValueError>("external graph %s: \"fit\" of vertex %d holds something that is not a segment id", path, v.id);
+                v.fit.push_back(jf.asInt());
+            }
+            if (v.hold) raise<ValueError>("external graph %s: vertex %d carries both \"hold\" and \"fit\"", path, v.id);
+        }
         if (vidx.count(v.id)) raise<ValueError>("external graph %s: vertex id %d repeated", path, v.id);
         vidx[v.id] = eg.vertices.size();
         eg.vertices.push_back(v);
@@ -70,6 +82,15 @@ PR::ExternalGraph PR::read_external_graph(const std::string& path)
         }
         s.type = js.get("type", "").asString();
         eg.segments.push_back(s);
+    }
+    for (const auto& v : eg.vertices) {   // pr_ml doc 110: the legs of a "fit" vertex are different segments that end there
+        for (size_t i = 0; i < v.fit.size(); ++i) {
+            const bool ends_here = std::any_of(eg.segments.begin(), eg.segments.end(), [&](const ExternalGraph::Seg& s) {
+                return s.id == v.fit[i] && (s.v0 == v.id || s.v1 == v.id); });
+            if (!ends_here || std::count(v.fit.begin(), v.fit.end(), v.fit[i]) != 1) {
+                raise<ValueError>("external graph %s: \"fit\" of vertex %d names segment %d, which does not end there or is named twice", path, v.id, v.fit[i]);
+            }
+        }
     }
     for (const auto& jc : top["clumps"]) {
         ExternalGraph::Clump c;
@@ -119,6 +140,8 @@ PR::ExternalGraphStats PR::build_external_graph(PatternAlgorithms& pa, Graph& gr
         v->wcpt().point = vin.at(id)->p;
         v->cluster(&cluster);
         vmade[id] = v;
+        if (vin.at(id)->hold) st.held.emplace_back(id, v);   // pr_ml doc 110: bookkeeping only
+        if (!vin.at(id)->fit.empty()) st.tofit.push_back({id, v, vin.at(id)->fit});   // likewise
         return v;
     };
     for (const auto& s : eg.segments) {
@@ -197,6 +220,8 @@ PR::ExternalGraphStats PR::build_external_graph_assigned(PatternAlgorithms& pa, 
         v->wcpt().point = vin.at(id)->p;
         v->cluster(&cluster);
         vmade[id] = v;
+        if (vin.at(id)->hold) st.held.emplace_back(id, v);   // pr_ml doc 110: bookkeeping only
+        if (!vin.at(id)->fit.empty()) st.tofit.push_back({id, v, vin.at(id)->fit});   // likewise
         return v;
     };
     for (size_t i = 0; i < eg.segments.size(); ++i) {

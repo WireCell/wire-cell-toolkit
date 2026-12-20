@@ -11,6 +11,14 @@
  *
  * A segment's first and last points must equal its two vertices' positions (to 0.01 mm); a segment has at least 2 points;
  * vertex ids are unique.  read_external_graph() refuses a file that breaks any of these (ValueError).
+ *
+ * A vertex may carry "hold": true (pr_ml doc 110): the file's position is the vertex, and TaggerCheckNeutrino's
+ * pr_external_vertex_hold (default off) keeps it there during the fit.  Without that option the key is read and has no effect;
+ * a library without it ignores the key.
+ *
+ * A vertex may carry "fit": [segment ids] (pr_ml doc 110): the segments through which TaggerCheckNeutrino's
+ * pr_external_vertex_fit (default "") fits this vertex, chosen by the program that wrote the file.  Each id must name a segment
+ * of the file that ends at the vertex; at least two.  A vertex cannot carry both a true "hold" and "fit".
  */
 #ifndef WIRECELLCLUS_EXTERNALGRAPH
 #define WIRECELLCLUS_EXTERNALGRAPH
@@ -28,7 +36,7 @@ namespace WireCell::Clus::PR {
     class PatternAlgorithms;   // NeutrinoPatternBase.h (no include guard; included by the .cxx)
 
     struct ExternalGraph {
-        struct Vtx { int id{-1}; WireCell::Point p; };
+        struct Vtx { int id{-1}; WireCell::Point p; bool hold{false}; std::vector<int> fit; };   // hold, fit: pr_ml doc 110
         struct Seg { int id{-1}; int v0{-1}; int v1{-1}; std::vector<WireCell::Point> pts; std::string type; };
         struct Clump { int id{-1}; std::vector<WireCell::Point> pts; std::string type; };
         std::vector<Vtx> vertices;
@@ -45,6 +53,9 @@ namespace WireCell::Clus::PR {
         int clump_read{0}, clump_used{0}, clump_other_nearer{0};
         std::vector<double> seg_med_dist;   // per used segment, median distance of its points to the cluster (WCT units)
         std::vector<std::pair<int, SegmentPtr>> used;   // pr_ml doc 92 (O9): (file segment id, segment) per used segment, file order
+        std::vector<std::pair<int, VertexPtr>> held;  // pr_ml doc 110: (file vertex id, vertex) per made vertex with "hold": true, in order of first use
+        struct FitVtx { int id{-1}; VertexPtr vtx; std::vector<int> legs; };
+        std::vector<FitVtx> tofit;                    // pr_ml doc 110: likewise per made vertex with "fit"; legs = file segment ids
     };
 
     /// pr_ml doc 92 (O9 / O13, default off): ONE assignment of every segment and clump of the file to its nearest cluster.

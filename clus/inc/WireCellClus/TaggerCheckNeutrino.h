@@ -304,6 +304,15 @@ public:
         // (PR::external_close_merge_passes), at most pr_external_close_merge_pass_cap passes per cluster.
         std::string m_pr_external_close_merge_mode{"sequential"};
         int m_pr_external_close_merge_pass_cap{20};
+        // pr_ml doc 110: keep the file's vertices marked "hold": true at their file position during the fit (ExternalVertex.h); one
+        // line "EXTHOLD ..." per cluster with a marked vertex.  Default false = legacy; acts only with pr_fit_only = "external".
+        bool m_pr_external_vertex_hold{false};
+        // pr_ml doc 110: place the file's vertices that carry "fit": [segment ids] with MyFCN after the cluster's fit (and merge), hold
+        // them and fit once more (fit_external_vertices).  "" (default) = legacy; "keep" | "steiner" | "refit", see ExternalVertex.h.
+        // One line "EXTVTXFIT ..." per such vertex and one "EXTVTXFITSUM ..." per cluster.
+        std::string m_pr_external_vertex_fit{};
+        double m_pr_external_vertex_fit_max_move{8.0};   // mm; a larger move is not made; 0 = no limit
+        double m_pr_external_vertex_fit_cut{10.0};       // mm; "keep": path points nearer to the new vertex are dropped (or twice the move)
         double m_graph_endpoint_tol{0.3};          // cm
         bool   m_oov_prototype_parity{false};      // F2 (all three sites)
         bool   m_first_seg_local_pca{true};        // P2
