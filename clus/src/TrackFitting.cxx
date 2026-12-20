@@ -2,6 +2,7 @@
 #include "WireCellClus/EndTrimGap.h"   // doc pdvd/38 gap-aware end trim
 #include "WireCellClus/TrackFitting_Util.h"
 #include "WireCellClus/PRSegmentFunctions.h"
+#include "WireCellClus/SparseInsertReplay.h"   // pr_ml O349 (P): dQ_dx_multi_fit R-matrix fill
 
 #include "WireCellUtil/Logging.h"
 #include <algorithm>
@@ -8166,6 +8167,12 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
     Eigen::SparseMatrix<double> RU(n_2D_u, n_3D_pos);
     Eigen::SparseMatrix<double> RV(n_2D_v, n_3D_pos);
     Eigen::SparseMatrix<double> RW(n_2D_w, n_3D_pos);
+    // pr_ml O349 (P): the R entries are recorded in the order the loops below find them and
+    // inserted after the loops with each column's exact count reserved
+    // (replay_sparse_inserts).  Unreserved inserts reallocated and moved the whole buffer
+    // each time a column filled: 48 % of an FD-HD fit's CPU in close-merge refits.  Same
+    // inserts, same order => the same matrices (nothing reads RU/RV/RW before the replay).
+    std::vector<Eigen::Triplet<double>> RU_ins, RV_ins, RW_ins;
     
     std::vector<WireCell::Point> traj_pts(n_3D_pos);
     std::vector<double> local_dx(n_3D_pos, 0);
@@ -8560,7 +8567,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                                 double total_err = sqrt(row.charge_err*row.charge_err +
                                                       (row.charge*rel_uncer_ind)*(row.charge*rel_uncer_ind) +
                                                       add_uncer_ind*add_uncer_ind);
-                                RU.insert(row.row, idx) = value / total_err;
+                                RU_ins.emplace_back(row.row, idx, value / total_err);
                             }
                         }
                     }
@@ -8585,7 +8592,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                                 double total_err = sqrt(row.charge_err*row.charge_err +
                                                       (row.charge*rel_uncer_ind)*(row.charge*rel_uncer_ind) +
                                                       add_uncer_ind*add_uncer_ind);
-                                RV.insert(row.row, idx) = value / total_err;
+                                RV_ins.emplace_back(row.row, idx, value / total_err);
                             }
                         }
                     }
@@ -8610,7 +8617,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                                 double total_err = sqrt(row.charge_err*row.charge_err +
                                                       (row.charge*rel_uncer_col)*(row.charge*rel_uncer_col) +
                                                       add_uncer_col*add_uncer_col);
-                                RW.insert(row.row, idx) = value / total_err;
+                                RW_ins.emplace_back(row.row, idx, value / total_err);
                             }
                         }
                     }
@@ -8837,7 +8844,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                             double total_err = sqrt(row.charge_err*row.charge_err +
                                                   (row.charge*rel_uncer_ind)*(row.charge*rel_uncer_ind) +
                                                   add_uncer_ind*add_uncer_ind);
-                            RU.insert(row.row, vertex_idx) = value / total_err;
+                            RU_ins.emplace_back(row.row, vertex_idx, value / total_err);
                         }
                     }
                 }
@@ -8862,7 +8869,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                             double total_err = sqrt(row.charge_err*row.charge_err +
                                                   (row.charge*rel_uncer_ind)*(row.charge*rel_uncer_ind) +
                                                   add_uncer_ind*add_uncer_ind);
-                            RV.insert(row.row, vertex_idx) = value / total_err;
+                            RV_ins.emplace_back(row.row, vertex_idx, value / total_err);
                         }
                     }
                 }
@@ -8887,7 +8894,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                             double total_err = sqrt(row.charge_err*row.charge_err +
                                                   (row.charge*rel_uncer_col)*(row.charge*rel_uncer_col) +
                                                   add_uncer_col*add_uncer_col);
-                            RW.insert(row.row, vertex_idx) = value / total_err;
+                            RW_ins.emplace_back(row.row, vertex_idx, value / total_err);
                         }
                     }
                 }
@@ -8935,6 +8942,11 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
     // that point's APA face take part.  A clump with no live cell is left out.
     // Columns are appended after the trajectory columns, so every existing
     // index (and keep_dqdx_response's column masks) is unchanged.
+    // pr_ml O349 (P): fill RU / RV / RW from the recorded entries (see their declaration).
+    replay_sparse_inserts(RU, RU_ins);
+    replay_sparse_inserts(RV, RV_ins);
+    replay_sparse_inserts(RW, RW_ins);
+
     int n_tot = n_3D_pos;
     std::vector<int> clump_of_col;          // column - n_3D_pos -> clump index
     std::vector<Eigen::Triplet<double>> CU_trip, CV_trip, CW_trip;

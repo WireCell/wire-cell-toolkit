@@ -3684,6 +3684,14 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
             // output-identical by construction; PDVD gate in doc pdvd/28 sec 20.
             SPDLOG_LOGGER_INFO(log, "dual_chain: OFF pass skipped for cluster {} -- no DL weights, so nothing consumes the hint (determine_overall_main_vertex_DL does not run)",
                                main_cluster ? main_cluster->get_cluster_id() : -1);
+        } else if (m_dl_vtx_dual_chain && !m_pr_fit_only.empty()) {
+            // pr_ml doc 92 O175: pr_fit_only (the ML chain's fit-only path).  The block below fits the
+            // main cluster and `continue`s past every later stage, including
+            // determine_overall_main_vertex_DL -- the hint's only consumer -- and the T_dlvtx_* writer, so
+            // the OFF pass cannot change any output here; it is not run (58.5 % of SBND's P1 fit-only wall).
+            // Full-chain jobs (pr_fit_only "") and the no-DL-weights branch above are unchanged.
+            SPDLOG_LOGGER_INFO(log, "dual_chain: OFF pass skipped for cluster {} -- pr_fit_only = \"{}\", so nothing consumes the hint",
+                               main_cluster ? main_cluster->get_cluster_id() : -1, m_pr_fit_only);
         } else if (m_dl_vtx_dual_chain) {
             dual_hint.mode              = m_dual_chain_mode;
             dual_hint.transfer          = m_dual_chain_transfer;

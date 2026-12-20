@@ -638,12 +638,24 @@ namespace WireCell::Clus {
             for (auto& [apa, ra] : rd_apa) {   // int-keyed: ascending
                 if (ra.in.empty()) continue;
                 auto t_rd = Clock::now();
-                std::vector<ISlice::pointer> slices;
-                std::set<const ISlice*> seen;   // dedup only
-                for (const auto& b : ra.in) if (seen.insert(b->slice().get()).second) slices.push_back(b->slice());
-                const auto sc = Aux::Cascade::make_slice_charge(slices, m_rd.charge_scale, m_rd.uncer_cut);
-                auto rp = m_rd.rp;
-                const auto res = Aux::Cascade::run_cascade(ra.in, sc, m_rd.levels, rp, orig_cluster->ident(), log, rd_call);
+                // pr_ml doc 87b O176: no corridor candidate on this anode (every model input is a base cell).  Every
+                // cell the cascade can keep is then a base cell or a piece of one (CascadeCut's leaves lie within
+                // their parent, same slice and face; the repair, iso and final guards only switch final-level cells
+                // on), and with skip_base_subcells on both are left out below, so final_cells = ra.base whatever the
+                // model says: the model is not run.  Not with skip_base_subcells off (the pieces would be added), nor
+                // with the rdin dump (its flag 3 reads the model's verdict on each base cell), nor with the cascade's
+                // per-level dumps (cascade_dump_dir).
+                const bool rd_model_skip = ra.in.size() == ra.base.size() && m_rd.skip_base_subcells && !rd_dump &&
+                                           m_rd.rp.dump_dir.empty();
+                Aux::Cascade::RunResult res;
+                if (!rd_model_skip) {
+                    std::vector<ISlice::pointer> slices;
+                    std::set<const ISlice*> seen;   // dedup only
+                    for (const auto& b : ra.in) if (seen.insert(b->slice().get()).second) slices.push_back(b->slice());
+                    const auto sc = Aux::Cascade::make_slice_charge(slices, m_rd.charge_scale, m_rd.uncer_cut);
+                    auto rp = m_rd.rp;
+                    res = Aux::Cascade::run_cascade(ra.in, sc, m_rd.levels, rp, orig_cluster->ident(), log, rd_call);
+                }
                 // doc pdvd/131 gapfill: the base is fixed.  Every base cell is sampled whatever the model said of it;
                 // of the model's kept cells only those that are not base cells (the corridor cells) are added.
                 using rd_key_t = std::array<int, 8>;
@@ -720,18 +732,27 @@ namespace WireCell::Clus {
                     new_cluster.node()->insert(Tree::Points(std::move(pcs)));
                 }
                 {
-                    std::string gf_face;
+                    std::string gf_face, gf_faces;
+                    for (const auto& f : ra.faces) {
+                        gf_faces += fmt::format(" [face {}: base {} path {} uncovered {} gaps {} candidates {} skipped {} owner {}]",
+                                                f.face, f.nbase, f.npath, f.nuncovered, f.ngaps, f.ncand, f.nskipped, f.nowner);
+                    }
                     // pr_ml doc 32 sec C.3: only with the skip on, so the line of a skip-off config is the doc 131 one
                     if (m_rd.skip_base_subcells) gf_face += fmt::format(" base sub-cells skipped {}", nsubcells);
-                    for (const auto& f : ra.faces) {
-                        gf_face += fmt::format(" [face {}: base {} path {} uncovered {} gaps {} candidates {} skipped {} owner {}]",
-                                               f.face, f.nbase, f.npath, f.nuncovered, f.ngaps, f.ncand, f.nskipped, f.nowner);
+                    gf_face += gf_faces;
+                    // O176: a distinct line, so that no reader of the model's counts reads them as zeros
+                    if (rd_model_skip) {
+                        SPDLOG_LOGGER_INFO(log, "retile_gapfill ident={} apa={}: base {} + candidates 0 -> candidates kept 0 (model not run: "
+                                           "no candidates) sampled {}{} ({:.1f} ms)",
+                                           orig_cluster->ident(), apa, ra.base.size(), nsampled, gf_faces, MS(Clock::now() - t_rd).count());
                     }
-                    SPDLOG_LOGGER_INFO(log, "retile_gapfill ident={} apa={}: base {} + candidates {} -> candidates kept {} (model kept {}, "
-                                       "threshold {}, weak dropped {}, bridges {}, added {}) sampled {}{} ({:.1f} ms)",
-                                       orig_cluster->ident(), apa, ra.base.size(), ra.in.size() - ra.base.size(), ncand_kept,
-                                       res.kept.size(), res.nkeep_thr, res.srep.nweak_cells, res.srep.nbridges, res.srep.nadded,
-                                       nsampled, gf_face, MS(Clock::now() - t_rd).count());
+                    else {
+                        SPDLOG_LOGGER_INFO(log, "retile_gapfill ident={} apa={}: base {} + candidates {} -> candidates kept {} (model kept {}, "
+                                           "threshold {}, weak dropped {}, bridges {}, added {}) sampled {}{} ({:.1f} ms)",
+                                           orig_cluster->ident(), apa, ra.base.size(), ra.in.size() - ra.base.size(), ncand_kept,
+                                           res.kept.size(), res.nkeep_thr, res.srep.nweak_cells, res.srep.nbridges, res.srep.nadded,
+                                           nsampled, gf_face, MS(Clock::now() - t_rd).count());
+                    }
                 }
                 if (rd_dump) {
                     // doc pdvd/132: a base cell the model did NOT keep (no kept cell lies within its wire ranges in
