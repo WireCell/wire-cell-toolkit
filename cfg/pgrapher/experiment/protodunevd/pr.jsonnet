@@ -271,6 +271,10 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
               // and the pctree suppressed and still produce a full nusel table.
               // C++ default false.  Key omitted when off => byte-identical config.
               save_in_scope=false,
+              // proj_channel_once (pr_ml doc 110): T_proj_data of tracking-pr.root and tracking-stm.root takes the charge and
+              // the prediction of a channel once, not once per wire of the channel (wrapped U/V strips: 2 or 3 times too high).
+              // C++ default false.  Key omitted when off => byte-identical config.
+              proj_channel_once=false,
               // pr_bee (doc 87): write pr_evt<ID>/mabc-pr.zip.  false => bee_zip is the
               // empty string, which MultiAlgBlobClustering reads as "write no Bee
               // zip at all" (an empty name used to raise IOError, so it was never
@@ -2158,6 +2162,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
                     // ticks and makes the Magnify projection pads unreadable).
                     // SBND 3427; PDVD passes its readout window (pr() nticks arg).
                     nticks: nticks,
+                    [if proj_channel_once then 'proj_channel_once']: true,   // pr_ml doc 110
                 },
             },
             // Through-going-muon tagger (prototype check_tgm port).  Runs on every
@@ -2386,6 +2391,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
                     nticks: nticks,
                     // doc 87.  Key omitted when off => byte-identical config.
                     [if save_in_scope then 'save_in_scope']: true,
+                    [if proj_channel_once then 'proj_channel_once']: true,   // pr_ml doc 110
                 },
             },
             // T_tagger/T_kine writer (UbooneTaggerOutputVisitor, reused as-is: it

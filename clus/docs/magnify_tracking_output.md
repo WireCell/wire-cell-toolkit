@@ -204,3 +204,40 @@ reconstruction quality:
   misreconstructed (vertex or stopping point is wrong).
 - `com_dtheta > 10°`: the local track direction deviates significantly from
   truth — may indicate a kink artifact or a poorly fitted segment.
+
+---
+
+## T_proj_data on wrapped channels: `proj_channel_once`
+
+*pr_ml doc 110, 2026-12-20.  Repro: `110_results/scripts/run_d110_projonce_r1.sh` (stage `test`) and
+`./build/root/wcdoctest-root -tc="proj_channel_once*"`.*
+
+**Symptom.**  In the files of the PDVD writers (`PdvdPrMagnifyTrackingVisitor`, tracking-pr.root;
+`PdvdMagnifyTrackingVisitor`, tracking-stm.root; used by PDHD, PDVD, FD-HD and FD-VD) a U or V channel whose
+strip wraps has 2 or 3 times its charge in `T_proj_data`, measured and predicted alike.  PDVD: the 784 of 3,808
+U and V strips that both faces share.  W, FD-VD and the SBND and uBooNE writers are right.
+
+**Root cause.**  The fit has one row per (anode, channel, tick).  `TrackFitting::fill_fitted_charge_2d` stores the
+row's charge, error, prediction and flag once for every wire of the channel, all with the same values.  The
+writers number cells by channel and add up every entry of one (channel, time slice), so the copies add up.
+
+**Why it hid.**  Ratios of measured over predicted charge are right, because both carry the same factor; the fit
+itself and `T_rec_charge` use one value per channel.
+
+**Fix (switch, default false).**  `proj_channel_once: true` on either writer takes each (anode, channel, tick)
+once per snapshot, at the first wire that carries it, and still adds the ticks of a slice (dead-region fillers).
+The key is the row, not "one chosen wire": with `proj_pad_wire` a row can be kept on one wire and dropped on
+another.  Copies that differ are not expected; they are counted, named in the log, and the first wire's value is
+written.  With the switch the tree carries two more branches, `channel_once` (1) and `wire_mismatch` (the count);
+**a file without them has the legacy sum**, so a reader can tell the two kinds apart and old files read as before.
+Jobs: `proj_channel_once` in pdhd, protodunevd and dune10kt-1x2x6 `pr.jsonnet` / `wct-pr-perevt.jsonnet`; the key is
+omitted when false, so the compiled configuration is byte-identical.
+
+**What `proj_pad_wire` does to the table, with or without the switch.**  A wire of a channel is stored only near
+a predicted cell (3 wires, 3 slices in the shipped settings).  A channel's live charge sits at one tick per slice,
+so as soon as one of its wires is kept, the slice is complete with the switch.  A dead-region filler has one row
+per tick; a tick is kept only if a wire of the channel lies near a predicted cell at that tick, so at the edge of
+the pad a slice of a dead region can lack ticks.
+
+**Verification.**  NOT bit-identical with the switch on (that is its purpose); byte-identical when off: see the
+record named in the repro line.

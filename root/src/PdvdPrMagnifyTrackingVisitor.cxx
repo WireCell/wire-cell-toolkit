@@ -102,6 +102,7 @@ void Root::PdvdPrMagnifyTrackingVisitor::configure(const WireCell::Configuration
     m_dQdx_offset = get<double>(cfg, "dQdx_offset", -1000);
     m_flag_skip_vertex = get<bool>(cfg, "flag_skip_vertex", false);
     m_wide_sid = get<bool>(cfg, "wide_sid", m_wide_sid);   // pr_ml O352: false = legacy cluster_id * 1000 + index
+    m_proj_channel_once = get<bool>(cfg, "proj_channel_once", m_proj_channel_once);   // pr_ml doc 110: false = legacy sum over a channel's wires
     m_nticks = get<int>(cfg, "nticks", m_nticks);
     // doc 87: DEFAULT FALSE keeps tracking-pr.root byte-identical.
     m_save_in_scope = get<bool>(cfg, "save_in_scope", m_save_in_scope);
@@ -134,6 +135,7 @@ WireCell::Configuration Root::PdvdPrMagnifyTrackingVisitor::default_configuratio
     cfg["dQdx_offset"] = -1000;
     cfg["flag_skip_vertex"] = false;
     cfg["wide_sid"] = m_wide_sid;   // pr_ml O352
+    cfg["proj_channel_once"] = m_proj_channel_once;   // pr_ml doc 110
     cfg["nticks"] = 10000;
     return cfg;
 }
@@ -554,8 +556,24 @@ void Root::PdvdPrMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus:
     // 5384-6528 kept 0%.
     using CellMap = std::map<std::pair<int, int>, Cell>;
 
+    // pr_ml doc 110, proj_channel_once (default false = the legacy sum).  fill_fitted_charge_2d stores a
+    // channel's measured AND predicted charge once for every wire of the channel (wrapped U/V strips: up to 3
+    // wires, on both faces), all with the same values, because the fit has one row per (anode, channel, tick).
+    // Adding them up gives a wrapped channel 2 or 3 times its charge.  With the knob each such row is
+    // taken once per snapshot, at the first wire that carries it; the ticks of a slice are still added.  The key
+    // is the row and not "one chosen wire", because proj_pad_wire can keep a row on one wire and drop it on another.
+    // Copies with other values are not expected; they are counted, named in the log and in the tree.
+    using Seen = std::map<std::tuple<int, int, int>, const Clus::TrackFitting::FittedCharge2D*>;   // (anode, channel coordinate, tick)
+    int wire_mismatch = 0;
+    auto first_wire = [&](Seen& seen, int apa, int channel, int tick, const Clus::TrackFitting::FittedCharge2D& fc) {
+        const auto [it, fresh] = seen.emplace(std::make_tuple(apa, channel, tick), &fc);
+        const auto& a = *it->second;
+        if (!fresh && (a.charge != fc.charge || a.charge_err != fc.charge_err || a.pred_charge != fc.pred_charge || a.flag != fc.flag)) ++wire_mismatch;
+        return fresh;
+    };
+
     // Within ONE snapshot the tick entries of a slice are added up (above).
-    auto accumulate = [&](CellMap& local, int apa, int face, int plane_idx,
+    auto accumulate = [&](CellMap& local, Seen& seen, int apa, int face, int plane_idx,
                           const Clus::TrackFitting::WireTime& wt,
                           const Clus::TrackFitting::FittedCharge2D& fc) {
         // Per-(apa,face) ticks-per-slice with a safe default (the uBooNE
@@ -566,7 +584,9 @@ void Root::PdvdPrMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus:
             auto fit_ = ait->second.find(face);
             if (fit_ != ait->second.end()) nticks_per_slice = fit_->second;
         }
-        auto& cell = local[{cs.global(plane_idx, apa, face, wt.first), wt.second / nticks_per_slice}];
+        const int channel = cs.global(plane_idx, apa, face, wt.first);
+        if (m_proj_channel_once && !first_wire(seen, apa, channel, wt.second, fc)) return;
+        auto& cell = local[{channel, wt.second / nticks_per_slice}];
         if (fc.flag != 0) {
             cell.live_charge += fc.charge;
             cell.live_err2 += fc.charge_err * fc.charge_err;
@@ -597,9 +617,10 @@ void Root::PdvdPrMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus:
         if (!per_cluster.empty()) {
             for (const auto& snap : per_cluster) {
                 CellMap local;
+                Seen seen;
                 for (const auto& [afp, wt_map] : snap.cells)
                     for (const auto& [wt, fc] : wt_map)
-                        accumulate(local, std::get<0>(afp), std::get<1>(afp), std::get<2>(afp), wt, fc);
+                        accumulate(local, seen, std::get<0>(afp), std::get<1>(afp), std::get<2>(afp), wt, fc);
                 flush(snap.ident, local);
             }
             continue;
@@ -609,10 +630,11 @@ void Root::PdvdPrMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus:
         // Emit the merged map under its blob-ownership tags rather than
         // dropping the tree.
         std::map<int, CellMap> fallback;
+        std::map<int, Seen> fallback_seen;
         for (const auto& [afp, wt_map] : tf->get_fitted_charge_2d())
             for (const auto& [wt, fc] : wt_map)
                 for (auto* cl : fc.clusters)
-                    accumulate(fallback[cl->get_cluster_id()],
+                    accumulate(fallback[cl->get_cluster_id()], fallback_seen[cl->get_cluster_id()],
                                std::get<0>(afp), std::get<1>(afp), std::get<2>(afp), wt, fc);
         for (const auto& [cid, local] : fallback) flush(cid, local);
     }  // per-candidate
@@ -652,6 +674,15 @@ void Root::PdvdPrMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus:
     tree->Branch("charge", &v_charge);
     tree->Branch("charge_err", &v_charge_err);
     tree->Branch("charge_pred", &v_charge_pred);
+    // pr_ml doc 110: how a reader knows that a channel is counted once (no such branch = the legacy sum over its wires)
+    int channel_once = 1;
+    if (m_proj_channel_once) {
+        tree->Branch("channel_once", &channel_once, "channel_once/I");
+        tree->Branch("wire_mismatch", &wire_mismatch, "wire_mismatch/I");
+        if (wire_mismatch > 0) {
+            log->warn("PdvdPrMagnifyTrackingVisitor: T_proj_data, {} copies of a channel's charge differ between its wires; the first wire's value is written", wire_mismatch);
+        }
+    }
     tree->Fill();
 
     log->debug("PdvdPrMagnifyTrackingVisitor: wrote T_proj_data with {} clusters from {} candidate(s)",

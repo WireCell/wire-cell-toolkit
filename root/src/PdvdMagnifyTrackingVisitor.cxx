@@ -38,6 +38,7 @@ void Root::PdvdMagnifyTrackingVisitor::configure(const WireCell::Configuration& 
     m_dQdx_scale = get<double>(cfg, "dQdx_scale", 0.1);
     m_dQdx_offset = get<double>(cfg, "dQdx_offset", -1000);
     m_nticks = get<int>(cfg, "nticks", m_nticks);
+    m_proj_channel_once = get<bool>(cfg, "proj_channel_once", m_proj_channel_once);   // pr_ml doc 110: false = legacy sum over a channel's wires
 
     auto anode_tns = cfg["anodes"];
     for (auto anode_tn : anode_tns) {
@@ -62,6 +63,7 @@ WireCell::Configuration Root::PdvdMagnifyTrackingVisitor::default_configuration(
     cfg["dQdx_scale"] = 0.1;
     cfg["dQdx_offset"] = -1000;
     cfg["nticks"] = 10000;
+    cfg["proj_channel_once"] = m_proj_channel_once;   // pr_ml doc 110
     return cfg;
 }
 
@@ -399,7 +401,20 @@ void Root::PdvdMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus::F
     // pdvd/42, by one add_fitted_charge_2d_snapshot() per fitted pass (the
     // merged map alone kept only the LAST cluster's prediction).  The merged
     // fallback below is reached only by a holder without snapshots.
+    //
+    // pr_ml doc 110, proj_channel_once (default false = the legacy sum): a channel's charge and prediction are
+    // stored once for every wire of the channel, all with the same values; with the knob each (cluster, anode,
+    // channel, tick) is taken once per snapshot.  Same rule as in PdvdPrMagnifyTrackingVisitor.cxx, see there.
+    using Seen = std::map<std::tuple<int, int, int, int>, const Clus::TrackFitting::FittedCharge2D*>;   // (cluster id, anode, channel coordinate, tick)
+    int wire_mismatch = 0;
+    auto first_wire = [&](Seen& seen, int cid, int apa, int channel, int tick, const Clus::TrackFitting::FittedCharge2D& fc) {
+        const auto [it, fresh] = seen.emplace(std::make_tuple(cid, apa, channel, tick), &fc);
+        const auto& a = *it->second;
+        if (!fresh && (a.charge != fc.charge || a.charge_err != fc.charge_err || a.pred_charge != fc.pred_charge || a.flag != fc.flag)) ++wire_mismatch;
+        return fresh;
+    };
     auto emit = [&](std::map<int, std::map<std::pair<int, int>, Cell>>& local,
+                    Seen& seen,
                     int cid, int apa, int face, int plane_idx,
                     const Clus::TrackFitting::WireTime& wt,
                     const Clus::TrackFitting::FittedCharge2D& fc,
@@ -412,6 +427,7 @@ void Root::PdvdMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus::F
         }
         const int time = wt.second / nticks_per_slice;
         const int channel = cs.global(plane_idx, apa, face, wt.first);
+        if (m_proj_channel_once && !first_wire(seen, cid, apa, channel, wt.second, fc)) return;
         auto pit = cluster_passes.find(cid);
         // Fall back to a single pass-0 block when the cluster carries
         // no stm_pass PC.  This DOES happen: a fitted cell can belong
@@ -457,6 +473,7 @@ void Root::PdvdMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus::F
     if (!per_cluster.empty()) {
         for (const auto& snap : per_cluster) {
             std::map<int, std::map<std::pair<int, int>, Cell>> local;
+            Seen seen;
             for (const auto& [afp, wt_map] : snap.cells)
                 for (const auto& [wt, fc] : wt_map) {
                     // doc pdvd/42: an STM pass snapshot spans the bounding box
@@ -470,17 +487,18 @@ void Root::PdvdMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus::F
                     // needs.  PR-stage snapshots (pass < 0) keep every cell.
                     if (snap.pass >= 0 && snap.cluster && !fc.clusters.empty()
                         && !fc.clusters.count(snap.cluster)) continue;
-                    emit(local, snap.ident, std::get<0>(afp), std::get<1>(afp), std::get<2>(afp), wt, fc, snap.pass);
+                    emit(local, seen, snap.ident, std::get<0>(afp), std::get<1>(afp), std::get<2>(afp), wt, fc, snap.pass);
                 }
             flush(local);
         }
     }
     else {
         std::map<int, std::map<std::pair<int, int>, Cell>> local;
+        Seen seen;
         for (const auto& [afp, wt_map] : fitted)
             for (const auto& [wt, fc] : wt_map)
                 for (auto* cl : fc.clusters)
-                    emit(local, cl->get_cluster_id(), std::get<0>(afp), std::get<1>(afp), std::get<2>(afp), wt, fc);
+                    emit(local, seen, cl->get_cluster_id(), std::get<0>(afp), std::get<1>(afp), std::get<2>(afp), wt, fc);
         flush(local);
     }
 
@@ -518,6 +536,15 @@ void Root::PdvdMagnifyTrackingVisitor::write_proj_data(TFile* output_tf, Clus::F
     tree->Branch("charge", &v_charge);
     tree->Branch("charge_err", &v_charge_err);
     tree->Branch("charge_pred", &v_charge_pred);
+    // pr_ml doc 110: how a reader knows that a channel is counted once (no such branch = the legacy sum over its wires)
+    int channel_once = 1;
+    if (m_proj_channel_once) {
+        tree->Branch("channel_once", &channel_once, "channel_once/I");
+        tree->Branch("wire_mismatch", &wire_mismatch, "wire_mismatch/I");
+        if (wire_mismatch > 0) {
+            log->warn("PdvdMagnifyTrackingVisitor: T_proj_data, {} copies of a channel's charge differ between its wires; the first wire's value is written", wire_mismatch);
+        }
+    }
     tree->Fill();
 
     log->debug("PdvdMagnifyTrackingVisitor: wrote T_proj_data with {} blocks", v_cluster_id.size());

@@ -92,6 +92,9 @@ namespace WireCell {
             // Readout length in ticks, used only to clamp dead-channel time
             // ranges (an unbounded dead x extent converts to +-1e9 ticks).
             int m_nticks{10000};
+            // pr_ml doc 110: T_proj_data takes the charge and the prediction of a channel once and not once per wire
+            // of the channel (wrapped U/V strips: 2 or 3 times too high).  false = the legacy sum => byte-identical.
+            bool m_proj_channel_once{false};
 
             // PDVD channel scheme (doc pdvd/25 M6).  PDVD anodes are two-sided
             // CRPs whose two faces carry DIFFERENT (partly overlapping) channel

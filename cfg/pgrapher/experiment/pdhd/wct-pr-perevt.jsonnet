@@ -1439,6 +1439,10 @@ function(
     // use scripts/pr87_root_tree_diff.py, which reports every SHARED tree as
     // identical and names T_cluster as the only addition.
     save_in_scope  = true,
+    // proj_channel_once (pr_ml doc 110): T_proj_data takes the charge and the prediction of a channel once, not once
+    // per wire of the channel (wrapped U/V strips: 2 or 3 times too high).  C++ default false.  Key omitted when
+    // off => byte-identical config.
+    proj_channel_once = false,
     // pr_bee (doc 87): write pr_evt<ID>/mabc-pr.zip (~0.24 GB/1000 evt).
     // DEFAULT TRUE = today's behaviour, byte-identical.  false sets the MABC
     // node's bee_zip to '', which means "write no Bee zip at all".
@@ -4282,6 +4286,7 @@ function(
                              stm_michel_knobs=stm_michel_knobs + stm_michel_extra,   // doc pdhd/03; + doc pdvd/51 override bag
                              tensor_outname=save_tensors,
                              save_in_scope=save_in_scope,
+                             proj_channel_once=proj_channel_once,   // pr_ml doc 110
                              pr_bee=pr_bee,
                              trackfitting_config_file=trackfitting_config,
                              ctpc_aniso_metric=ctpc_aniso_metric,  // doc pdvd/36

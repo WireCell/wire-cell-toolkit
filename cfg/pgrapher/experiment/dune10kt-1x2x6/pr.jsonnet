@@ -310,6 +310,9 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1)
        // pr_ml doc 26 sec 7.3: PR crash guards (wct-pr-perevt.jsonnet TLAs); keys omitted when off.
        pr_alias_invalidate_old=false,
        pr_kine_skip_nonfinite=false,
+       // pr_ml doc 110: T_proj_data takes the charge and the prediction of a channel once, not once per wire of the channel
+       // (wrapped U/V strips: 2 or 3 times too high).  C++ default false; key omitted when off => byte-identical config.
+       proj_channel_once=false,
        // pr_ml doc 29 sec 6.3 (the ML-PR branch): ImproveCluster_2 retile_mode of the Steiner-stage retiler (doc
        // pdvd/113; C++ default "full"); null => key omitted => byte-identical compiled config.
        retile_mode=null,
@@ -511,6 +514,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1)
                     flag_skip_vertex: false,
                     nticks: nticks,
                     save_in_scope: true,
+                    [if proj_channel_once then 'proj_channel_once']: true,   // pr_ml doc 110
                 },
             },
             // T_tagger / T_kine (UbooneTaggerOutputVisitor, geometry-free); UPDATE mode, so after
