@@ -1,6 +1,12 @@
 #include "WireCellRoot/UbooneMagnifyTrackingVisitor.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
+#include <map>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 #include "TFile.h"
 #include "TTree.h"
@@ -380,6 +386,8 @@ void Root::UbooneMagnifyTrackingVisitor::write_t_rec_data(TFile* output_tf, Clus
     point_tree.reco_chi2 = 1;
 
     // Build per-cluster edge/vertex maps in a single pass (O(E+V) instead of O(C*(E+V)))
+    // Keyed by the address of the cluster: looked up, or walked through where the order does not matter.
+    // The order of the rows is fixed below.
     using edge_desc = typename boost::graph_traits<PR::Graph>::edge_descriptor;
     using vertex_desc = typename boost::graph_traits<PR::Graph>::vertex_descriptor;
     std::map<Facade::Cluster*, std::vector<edge_desc>> cluster_edges;
@@ -401,30 +409,81 @@ void Root::UbooneMagnifyTrackingVisitor::write_t_rec_data(TFile* output_tf, Clus
         }
     }
 
-    // Find the main cluster ID
+    // The order of the rows must not depend on addresses.  The clusters used to be written in the order of
+    // their addresses and the vertices in the order of the graph's descriptors (setS: pointers), so one program
+    // wrote the same rows in another order from run to run.  Now as in the PDVD and SBND PR writers
+    // (PdvdPrMagnifyTrackingVisitor.cxx, SbndPrMagnifyTrackingVisitor.cxx): clusters by id; inside a cluster
+    // first its vertices by fitted point, then its segments by graph index.  The points inside a segment keep
+    // their order.  The rows are the same as before, with one exception: if several clusters carry the main
+    // cluster flag, cluster_id is now the lowest id among them, not the id of the one at the lowest address.
+    // A nan has no place in an order (std::sort may then fail): it counts as +infinity.
+    auto point_key = [](const PR::Fit& f) {
+        auto key = [](double v) { return std::isnan(v) ? std::numeric_limits<double>::infinity() : v; };
+        return std::make_tuple(key(f.point.x()), key(f.point.y()), key(f.point.z()));
+    };
+    for (auto& [cluster, vds] : cluster_vertices) {
+        (void)cluster;
+        std::sort(vds.begin(), vds.end(), [&](vertex_desc a, vertex_desc b) {
+            auto va = (*graph)[a].vertex, vb = (*graph)[b].vertex;
+            const auto ka = point_key(va->fit()), kb = point_key(vb->fit());
+            if (ka != kb) return ka < kb;
+            return va->get_graph_index() < vb->get_graph_index();   // two vertices fitted to one point
+        });
+    }
+    for (auto& [cluster, eds] : cluster_edges) {
+        (void)cluster;
+        std::sort(eds.begin(), eds.end(), [&](edge_desc a, edge_desc b) {
+            auto sa = (*graph)[a].segment, sb = (*graph)[b].segment;
+            const auto ia = sa->get_graph_index(), ib = sb->get_graph_index();
+            if (ia != ib) return ia < ib;
+            if (sa->fits().empty() || sb->fits().empty()) return sa->fits().size() < sb->fits().size();
+            return point_key(sa->fits().front()) < point_key(sb->fits().front());
+        });
+    }
+
+    // Unique clusters by id.  Two live clusters may share an id (see write_proj_data): they stay two here, as
+    // before, and the smallest graph index of their vertices, then of their segments, decides.
+    constexpr size_t no_index = std::numeric_limits<size_t>::max();
+    using cluster_key = std::tuple<int, size_t, size_t>;
+    std::vector<std::pair<cluster_key, Facade::Cluster*>> keyed_clusters;
+    auto add_cluster = [&](Facade::Cluster* cluster) {
+        size_t min_vtx = no_index, min_seg = no_index;
+        if (auto it = cluster_vertices.find(cluster); it != cluster_vertices.end()) {
+            for (auto vd : it->second) min_vtx = std::min(min_vtx, (*graph)[vd].vertex->get_graph_index());
+        }
+        if (auto it = cluster_edges.find(cluster); it != cluster_edges.end()) {
+            for (auto ed : it->second) min_seg = std::min(min_seg, (*graph)[ed].segment->get_graph_index());
+        }
+        keyed_clusters.push_back({cluster_key{cluster->get_cluster_id(), min_vtx, min_seg}, cluster});
+    };
+    for (const auto& [c, _] : cluster_edges) add_cluster(c);
+    for (const auto& [c, _] : cluster_vertices) {
+        if (!cluster_edges.count(c)) add_cluster(c);
+    }
+    std::sort(keyed_clusters.begin(), keyed_clusters.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<Facade::Cluster*> clusters;
+    for (const auto& [_, c] : keyed_clusters) clusters.push_back(c);
+
+    // Find the main cluster ID: first among the clusters with segments, then among all
     int mother_cluster_id = -1;
-    for (const auto& [cluster, _] : cluster_edges) {
-        if (cluster && cluster->get_flag(Facade::Flags::main_cluster)) {
+    for (auto* cluster : clusters) {
+        if (cluster_edges.count(cluster) && cluster->get_flag(Facade::Flags::main_cluster)) {
             mother_cluster_id = cluster->get_cluster_id();
             break;
         }
     }
     if (mother_cluster_id < 0) {
-        for (const auto& [cluster, _] : cluster_vertices) {
-            if (cluster && cluster->get_flag(Facade::Flags::main_cluster)) {
+        for (auto* cluster : clusters) {
+            if (cluster->get_flag(Facade::Flags::main_cluster)) {
                 mother_cluster_id = cluster->get_cluster_id();
                 break;
             }
         }
     }
 
-    // Collect unique clusters
-    std::set<Facade::Cluster*> all_clusters;
-    for (const auto& [c, _] : cluster_edges) all_clusters.insert(c);
-    for (const auto& [c, _] : cluster_vertices) all_clusters.insert(c);
-
     // Process each cluster
-    for (auto* cluster : all_clusters) {
+    for (auto* cluster : clusters) {
         if (!cluster) continue;
 
         point_tree.reco_mother_cluster_id = mother_cluster_id;
