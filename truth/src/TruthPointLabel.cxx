@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <utility>
 #include <cmath>
 #include <limits>
@@ -163,12 +164,17 @@ namespace {
         // end_distance: the distance to the own node's start / end, -1 when there is none
         bool with_end_distance{false};
         std::vector<double> d_start, d_end;
+        // primary_time (pr_ml O282 test 2): the point's Geant4 primary and its start time
+        bool with_primary_time{false};
+        std::vector<int> prim_tid;
+        std::vector<double> prim_t;
         // heat_by_pf_node: the distance to the nearest true vertex / conversion point, -1 when there is none
         bool with_node_heat{false};
         std::vector<double> d_vtx, d_conv;
         void resize(size_t n)
         {
             if (with_end_distance) { d_start.assign(n, -1.0); d_end.assign(n, -1.0); }
+            if (with_primary_time) { prim_tid.assign(n, -1); prim_t.assign(n, 0.0); }
             if (with_node_heat) { d_vtx.assign(n, -1.0); d_conv.assign(n, -1.0); }
             for (auto* v : {&tid, &orig_tid, &instance_valid, &pdg, &cls, &iid, &pf_node, &end}) v->assign(n, 0);
             for (auto* v : {&pid_frac, &true_q_frac, &d_traj, &dir_x, &dir_y, &dir_z, &s_t,
@@ -205,6 +211,10 @@ namespace {
             if (with_node_heat) {
                 ds.add("d_vertex", Array(d_vtx));
                 ds.add("d_conversion", Array(d_conv));
+            }
+            if (with_primary_time) {
+                ds.add("prim_tid", Array(prim_tid));
+                ds.add("prim_t", Array(prim_t));
             }
             return ds;
         }
@@ -276,6 +286,30 @@ Truth::label_live_tree(node_t& root,
     const int c_pdg = column_index(truth_pf_columns(), "pdg");
     const int c_orig = column_index(truth_pf_columns(), "orig_trackid");
     const int c_nurow = column_index(truth_pf_columns(), "nu_row");
+    // primary_time: tid -> (primary tid, its start_t); a std::map keyed by int (no pointer order)
+    const int c_mother = column_index(truth_pf_columns(), "mother_trackid");
+    const int c_start_t = column_index(truth_pf_columns(), "start_t");
+    std::map<int, std::pair<int, double>> prim_of;
+    auto primary = [&](int t) -> std::pair<int, double> {
+        auto it = prim_of.find(t);
+        if (it != prim_of.end()) return it->second;
+        int cur = t;
+        std::set<int> seen;
+        while (seen.insert(cur).second) {        // train_targets._ancestors: walk mother_trackid to 0
+            const int row = table.pf_row(cur);
+            if (row < 0) break;                  // an id with no row ends the walk on that id
+            const int m = (int)table.pf[row][c_mother];
+            if (m <= 0) break;
+            cur = m;
+        }
+        // as train_targets: the primary is the walk's last id even without a row; its time is then
+        // unknown (NaN), and a cluster whose dominant primary has no time keeps its t0 (ClusteringTruthT0)
+        const int prow = table.pf_row(cur);
+        const std::pair<int, double> r(cur, prow >= 0 ? table.pf[prow][c_start_t] * units::ns
+                                                      : std::numeric_limits<double>::quiet_NaN());
+        prim_of[t] = r;
+        return r;
+    };
 
     auto clusters = Aux::blob_clusters(gr);
     auto cnodes = root.children();
@@ -338,6 +372,7 @@ Truth::label_live_tree(node_t& root,
 
             Columns col;
             col.with_end_distance = params.end_distance;
+            col.with_primary_time = params.primary_time;
             col.with_node_heat = params.heat_by_pf_node && heat_keys;
             col.resize(npts);
             // refine_min_frac: the keys refinement may give (pr_ml doc 25 sec 7.4); off = every depo
@@ -396,6 +431,11 @@ Truth::label_live_tree(node_t& root,
                     }
                 }
                 col.orig_tid[i] = orig;
+                if (col.with_primary_time && tid >= 0) {
+                    const auto pr = primary(tid);
+                    col.prim_tid[i] = pr.first;
+                    col.prim_t[i] = pr.second;
+                }
                 col.pdg[i] = pdg;
                 col.cls[i] = cls;
                 col.iid[i] = iid;

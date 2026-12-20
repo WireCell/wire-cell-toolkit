@@ -123,7 +123,7 @@ local cathode_connect_on = true;
 // FV = sbnd-wires-geometry-v0206 bbox - 1 cm inset on every face.
 // X anode = W (collection) plane; X inner = data CPA face (DENT-gap geometry, ±1.5 cm).
 // See wire-cell-bee3/docs/sbnd_geometry.md §8.1 for the source TPC bounding boxes.
-local dvm(pos_offset_on) = {
+local dvm(pos_offset_on, trigger_offset_us=null) = {
     overall: {
         FV_xmin: -201.05  * wc.cm,  // W plane (-202.05) + 1 cm inset
         FV_xmax:  201.05  * wc.cm,  // W plane (+202.05) - 1 cm
@@ -166,7 +166,12 @@ local dvm(pos_offset_on) = {
         // SCE displacement field for this APA (PCTransformSet reads this key to
         // build a real SCECorrection; a1f0pA inherits it via $.a0f0pA below).
         sce_field: wc.tn(sce_field),
-    } + (if pos_offset_on then { pos_offset: pos_offset_a0 } else {}),
+    } + (if pos_offset_on then { pos_offset: pos_offset_a0 } else {})
+      // pr_ml O305 (SBND MC true t0): the per-face trigger_offset PCTransforms' T0Correction adds to cluster_t0
+      // (x_t0cor = x_raw - dir v (cluster_t0 + trigger_offset); PCTransforms.cxx reads 0 when the key is absent).  The
+      // MC lane passes the frame's t_ref (-0.980 us, FRAME_TREF_US sbnd) with ClusteringTruthT0.  null (default) =>
+      // key omitted => byte-identical compiled config.  a1f0pA inherits it through $.a0f0pA.
+      + (if trigger_offset_us != null then { trigger_offset: trigger_offset_us * wc.us } else {}),
     a1f0pA: $.a0f0pA + {
         FV_xmin:    2.5  * wc.cm,  // data CPA face (+1.5) + 1 cm toward TPC1 interior
         FV_xmax:  201.05 * wc.cm,  // W plane (+202.05) - 1 cm
@@ -177,8 +182,8 @@ local anodes_name(anodes, face='') =
     std.join('-', [std.toString(a.data.ident) for a in anodes])
     + if face == '' then '' else '-' + std.toString(face);
 
-local detector_volumes(anodes, face='', pos_offset_on=true) = {
-    local m = dvm(pos_offset_on),
+local detector_volumes(anodes, face='', pos_offset_on=true, trigger_offset_us=null) = {
+    local m = dvm(pos_offset_on, trigger_offset_us),
     type: 'DetectorVolumes',
     name: 'dv-apa' + anodes_name(anodes, face),
     data: {
@@ -373,6 +378,11 @@ local clus_per_face(anode, face, dump, output_dir, runNo, subRunNo, eventNo, per
                        truth_kink_tracks_only=false,
                        // pr_ml doc 25 sec 4.2: TruthPointLabeler time_tie_order (C++ default false => key omitted)
                        truth_time_tie_order=false,
+                       // pr_ml O305 (SBND): TruthPointLabeler primary_time -- per-point prim_tid / prim_t, read by
+                       // ClusteringTruthT0 (C++ default false; false => key omitted => byte-identical compiled config)
+                       truth_primary_time=false,
+                       // pr_ml O305: see dvm (null => key omitted)
+                       trigger_offset_us=null,
                        // pr_ml doc 25 sec 6: PFMerger michel_capture_ke_min / michel_stopped_only (C++ default 0 / false => keys omitted)
                        truth_michel_capture_ke_min=0, truth_michel_stopped_only=false,
                        // pr_ml doc 25 sec 7: TruthPointLabeler real_assoc, the per-plane widths for the blobs the time-width run leaves empty
@@ -380,7 +390,7 @@ local clus_per_face(anode, face, dump, output_dir, runNo, subRunNo, eventNo, per
                        truth_real_tran_collection=0, truth_real_tran_induction=0,
                        // pr_ml doc 25 sec 7.4: refinement only among PF nodes holding >= this share of the blob (C++ default 0 => key omitted)
                        truth_refine_min_frac=0) = {
-    local dv = detector_volumes([anode], face, pos_offset_on),
+    local dv = detector_volumes([anode], face, pos_offset_on, trigger_offset_us),
     local pcts = pctransforms(dv),
     local bsl = bs_live_face(anode.name, face),
     local bsd = bs_dead_face(anode.name, face),
@@ -442,6 +452,8 @@ local clus_per_face(anode, face, dump, output_dir, runNo, subRunNo, eventNo, per
                                                  [if truth_kink_tracks_only then 'kink_tracks_only']: true,
                                                  // pr_ml doc 25 sec 4.2: equal-time depos ordered along the track (C++ default false => key omitted)
                                                  [if truth_time_tie_order then 'time_tie_order']: true,
+                                                 // pr_ml O305: per-point Geant4 primary + its start time (C++ default false => key omitted)
+                                                 [if truth_primary_time then 'primary_time']: true,
                                                  // pr_ml doc 25 sec 7: real_assoc (key omitted when both widths are 0)
                                                  [if truth_real_tran_collection != 0 || truth_real_tran_induction != 0 then 'real_assoc']: {
                                                      extra_smear_tran_collection: truth_real_tran_collection, extra_smear_tran_induction: truth_real_tran_induction},
@@ -677,7 +689,8 @@ local clus_per_face(anode, face, dump, output_dir, runNo, subRunNo, eventNo, per
 // all-APA clustering + Bee in SCE true space (x_sce) instead of the T0-corrected
 // reco scope (x_t0cor).  Both SBND realities currently set use_sce=false (see
 // the reco table in the tail function), so this is a no-op for our chain.
-local clus_all_apa(anodes, dump, output_dir, runNo, subRunNo, eventNo, all_apa_bee=true, bee_sink=null, premerged=false, rse_from_ident=false, rse_from_metadata=false, event_from_ident=false, rse_map={}, pos_offset_on=true, tensor_outname='', save_real_cluster_id=false, trace_bee=false, save_assoc_cluster_id=false, real_cluster_id_global=null, cathode_rescue_on=true, cathode_rescue_unmatched=true, adopt_nu_fragments=false, save_bundle_main_provenance=false, rescue_allow_in_beam_far=true, rescue_geom_first=true, rescue_pierce_test=true, rescue_pierce_cut=null, rescue_dest_beam_for_new=true, rescue_beam_main_only=true, bee_flash_pred_min=null, use_sce=false, reality='data', eb_fast=false, evt_subdir='', fill_isolated=false) = {
+local clus_all_apa(anodes, dump, output_dir, runNo, subRunNo, eventNo, all_apa_bee=true, bee_sink=null, premerged=false, rse_from_ident=false, rse_from_metadata=false, event_from_ident=false, rse_map={}, pos_offset_on=true, tensor_outname='', save_real_cluster_id=false, trace_bee=false, save_assoc_cluster_id=false, real_cluster_id_global=null, cathode_rescue_on=true, cathode_rescue_unmatched=true, adopt_nu_fragments=false, save_bundle_main_provenance=false, rescue_allow_in_beam_far=true, rescue_geom_first=true, rescue_pierce_test=true, rescue_pierce_cut=null, rescue_dest_beam_for_new=true, rescue_beam_main_only=true, bee_flash_pred_min=null, use_sce=false, reality='data', eb_fast=false, evt_subdir='', fill_isolated=false, trigger_offset_us=null, truth_t0=false, truth_t0_main_flag=false, truth_t0_restage=false) = {
+    assert !truth_t0_restage || truth_t0 : 'truth_t0_restage needs truth_t0',
     local nanodes = std.length(anodes),
     local pcmerging = g.pnode({
         type: 'PointTreeMerging',
@@ -693,7 +706,7 @@ local clus_all_apa(anodes, dump, output_dir, runNo, subRunNo, eventNo, all_apa_b
             root_pcs_to_merge: ['opflash'],
         },
     }, nin=nanodes, nout=1),
-    local dv = detector_volumes(anodes, '', pos_offset_on),
+    local dv = detector_volumes(anodes, '', pos_offset_on, trigger_offset_us),
     local pcts = pctransforms(dv),
     local cm_old = clus.clustering_methods(
         prefix='all', detector_volumes=dv, pc_transforms=pcts, coords=common_coords),
@@ -707,7 +720,25 @@ local clus_all_apa(anodes, dump, output_dir, runNo, subRunNo, eventNo, all_apa_b
     // coincident in flash time, and examine_bundles collapses each flash group into
     // one cluster carrying a fresh "isolated"/"perblob" array (main sub-component
     // = -1), like clustering_isolated but grouped by flash time instead of geometry.
-    local cm_pipeline = [
+    // pr_ml O305 / O307 (SBND MC only): with truth_t0, a ClusteringTruthT0 visitor FIRST in this stage gives every labelled
+    // cluster its dominant Geant4 primary's start time as cluster_t0 and "flash" = 0 (matched_flash_gid -1 on every
+    // cluster), the stand-in for QLMatching's flash t0, so the use_flash_t0 merge passes, cathode_connect and
+    // examine_bundles group clusters by true time as data groups them by flash time; with truth_t0_main_flag the
+    // labelled clusters are also flag_main_cluster (data's matched bundle mains), which the PR job's unmerge_bundle needs
+    // to undo examine_bundles' collapse.  Needs truth_point_label + truth_primary_time, trigger_offset_us = the frame's
+    // t_ref, and (for the un-merge) save_real_cluster_id + save_bundle_main_provenance.  false => no visitor =>
+    // byte-identical config.
+    local truth_t0_visitor = {type: "ClusteringTruthT0", name: "all",
+                              data: {grouping: "live", truth_pc: "truth", [if truth_t0_main_flag then 'main_flag']: true}},
+    // pr_ml O324 (rev f, MC only; datalane sec 6.138): with truth_t0_restage, a SECOND ClusteringTruthT0 ("all_final",
+    // t0_only: cluster_t0 only, no "flash", no main flag) after the last join (cathode_connect / cathode_bundle_rescue)
+    // and BEFORE examine_bundles, which collapses each true-t0 group into one cluster by design (O307; the PR job's
+    // unmerge_bundle splits it again).  The PD-HD read found the first instance's t0 carried to clusters of another
+    // membership; SBND's placement is from the pipeline only and waits for its own stage read.  false => no second
+    // visitor => byte-identical compiled config.  Needs truth_t0.
+    local truth_t0_restage_visitor = {type: "ClusteringTruthT0", name: "all_final",
+                                      data: {grouping: "live", truth_pc: "truth", t0_only: true}},
+    local cm_pipeline = (if truth_t0 then [truth_t0_visitor] else []) + [
         // Scope step: use_sce=true -> SCECorrection (x_sce = reco->true, so the whole
         // downstream pipeline + Bee run in SCE true space); false -> T0Correction (x_t0cor).
         if use_sce then cm_old.switch_scope(correction_name='SCECorrection') else cm_old.switch_scope(),
@@ -784,6 +815,7 @@ local clus_all_apa(anodes, dump, output_dir, runNo, subRunNo, eventNo, all_apa_b
         // matched main (evt 51128: a 3.8 cm associated fragment displaced the
         // real 57.7 cm main).  false => key suppressed => byte-identical.
         rescue_beam_main_only=rescue_beam_main_only)] else [])
+    + (if truth_t0_restage then [truth_t0_restage_visitor] else [])
     + [
         // flags_from_longest: the flash-time merge here collapses a bundle's
         // clusters into one; without this the merged cluster inherits its flags
@@ -1014,6 +1046,9 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
            truth_kink_tracks_only=false,
            // pr_ml doc 25 sec 4.2: TruthPointLabeler time_tie_order (C++ default false => key omitted)
            truth_time_tie_order=false,
+           // pr_ml O305 (SBND MC true t0): TruthPointLabeler primary_time and the per-face trigger_offset (see dvm).
+           // false / null => keys omitted => byte-identical compiled config.
+           truth_primary_time=false, trigger_offset_us=null,
            // pr_ml doc 25 sec 6: PFMerger michel_capture_ke_min / michel_stopped_only (C++ default 0 / false => keys omitted)
            truth_michel_capture_ke_min=0, truth_michel_stopped_only=false,
            // pr_ml doc 25 sec 7: TruthPointLabeler real_assoc, the per-plane widths for the blobs the time-width run leaves empty
@@ -1061,7 +1096,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
                       truth_point_label=truth_point_label, truth_depos=truth_depos, truth_time_offset=truth_time_offset, truth_table=truth_table, truth_fold_negative_ids=truth_fold_negative_ids,
                       truth_polyline_drift_volume_only=truth_polyline_drift_volume_only, truth_polyline_per_particle=truth_polyline_per_particle, truth_point_zero_width=truth_point_zero_width,
                       truth_shared_by_pf_node=truth_shared_by_pf_node, truth_em_fold=truth_em_fold, truth_extra_smear_long=truth_extra_smear_long,
-                      truth_end_by_pf_node=truth_end_by_pf_node, truth_end_radius=truth_end_radius, truth_end_distance=truth_end_distance, truth_heat_by_pf_node=truth_heat_by_pf_node, truth_kink_tracks_only=truth_kink_tracks_only, truth_time_tie_order=truth_time_tie_order, truth_michel_capture_ke_min=truth_michel_capture_ke_min, truth_michel_stopped_only=truth_michel_stopped_only, truth_real_tran_collection=truth_real_tran_collection, truth_real_tran_induction=truth_real_tran_induction, truth_refine_min_frac=truth_refine_min_frac),
+                      truth_end_by_pf_node=truth_end_by_pf_node, truth_end_radius=truth_end_radius, truth_end_distance=truth_end_distance, truth_heat_by_pf_node=truth_heat_by_pf_node, truth_kink_tracks_only=truth_kink_tracks_only, truth_time_tie_order=truth_time_tie_order, truth_primary_time=truth_primary_time, trigger_offset_us=trigger_offset_us, truth_michel_capture_ke_min=truth_michel_capture_ke_min, truth_michel_stopped_only=truth_michel_stopped_only, truth_real_tran_collection=truth_real_tran_collection, truth_real_tran_induction=truth_real_tran_induction, truth_refine_min_frac=truth_refine_min_frac),
     // trace_bee (default false): per-step Bee layers for merge attribution; see
     // trace_sets above.  Diagnostic only, off => byte-identical compiled config.
     per_apa(anode, dump=true, per_face_bee=true, bee_sink=null, pre_mabc=null, trace_bee=false, save_assoc_id=false, sep_vertex_veto=true, sep_track_recarve=false, sep_fv_point=true, nu_iso_band_guard=true, iso_cathode_guard=false, nu_band_veto=true, eb_fast=false, po_fast=false, dg_fast=false, dg_length_cut=0)::
@@ -1075,7 +1110,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
                       truth_point_label=truth_point_label, truth_depos=truth_depos, truth_time_offset=truth_time_offset, truth_table=truth_table, truth_fold_negative_ids=truth_fold_negative_ids,
                       truth_polyline_drift_volume_only=truth_polyline_drift_volume_only, truth_polyline_per_particle=truth_polyline_per_particle, truth_point_zero_width=truth_point_zero_width,
                       truth_shared_by_pf_node=truth_shared_by_pf_node, truth_em_fold=truth_em_fold, truth_extra_smear_long=truth_extra_smear_long,
-                      truth_end_by_pf_node=truth_end_by_pf_node, truth_end_radius=truth_end_radius, truth_end_distance=truth_end_distance, truth_heat_by_pf_node=truth_heat_by_pf_node, truth_kink_tracks_only=truth_kink_tracks_only, truth_time_tie_order=truth_time_tie_order, truth_michel_capture_ke_min=truth_michel_capture_ke_min, truth_michel_stopped_only=truth_michel_stopped_only, truth_real_tran_collection=truth_real_tran_collection, truth_real_tran_induction=truth_real_tran_induction, truth_refine_min_frac=truth_refine_min_frac),
+                      truth_end_by_pf_node=truth_end_by_pf_node, truth_end_radius=truth_end_radius, truth_end_distance=truth_end_distance, truth_heat_by_pf_node=truth_heat_by_pf_node, truth_kink_tracks_only=truth_kink_tracks_only, truth_time_tie_order=truth_time_tie_order, truth_primary_time=truth_primary_time, trigger_offset_us=trigger_offset_us, truth_michel_capture_ke_min=truth_michel_capture_ke_min, truth_michel_stopped_only=truth_michel_stopped_only, truth_real_tran_collection=truth_real_tran_collection, truth_real_tran_induction=truth_real_tran_induction, truth_refine_min_frac=truth_refine_min_frac),
     // Production (LArSoft) entry point used by wcls-img-clus.jsonnet.
     per_volume(anode, face=0, dump=true, bee_sink=null)::
         clus_per_face(anode, face=face, dump=dump, evt_subdir=evt_subdir,
@@ -1087,7 +1122,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
             rescue_allow_in_beam_far=true, rescue_geom_first=true,
             rescue_pierce_test=true, rescue_pierce_cut=null,
             rescue_dest_beam_for_new=true, rescue_beam_main_only=true,
-            bee_flash_pred_min=null, eb_fast=false, fill_isolated=false)::
+            bee_flash_pred_min=null, eb_fast=false, fill_isolated=false, truth_t0=false, truth_t0_main_flag=false, truth_t0_restage=false)::
         // Clustering + matching ONLY (all-APA MABC).  The follow-up PR tagger
         // pass (pr() below) and the wclsTensorSetLabeler are wired by the entry
         // configuration, not here -- see the note in clus_all_apa.
@@ -1109,7 +1144,8 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
                      rescue_dest_beam_for_new=rescue_dest_beam_for_new,
                      rescue_beam_main_only=rescue_beam_main_only,
                      bee_flash_pred_min=bee_flash_pred_min,
-                     use_sce=use_sce, reality=reality, eb_fast=eb_fast),
+                     use_sce=use_sce, reality=reality, eb_fast=eb_fast,
+                     trigger_offset_us=trigger_offset_us, truth_t0=truth_t0, truth_t0_main_flag=truth_t0_main_flag, truth_t0_restage=truth_t0_restage),
     // PR job: input is the reloaded post-QL tarball.  The TGM/FC and
     // beam-window defaults below are the SBND production operating point;
     // what production actually runs is the TLA set of
@@ -2560,7 +2596,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
         // (the arg default, i.e. "no beam window") must not silently drop every
         // cluster's tagger evaluation.
         local beam_gate = beam_window_only && beam_window[1] > beam_window[0],
-        local dv = detector_volumes(anodes, '', pos_offset_on),
+        local dv = detector_volumes(anodes, '', pos_offset_on, trigger_offset_us),
         local pcts = pctransforms(dv),
         // DetectorVolumes implements IFiducial -- used by MakeFiducialUtils / the
         // taggers' inside_fiducial_volume().  NOT the FV_* metadata below:
@@ -3602,7 +3638,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
         }, nin=1, nout=0),
         ret:: if dump then g.pipeline([mabc, sink]) else g.pipeline([mabc]),
     }.ret,
-    detector_volumes(anodes, face=0):: detector_volumes(anodes=anodes, face=face, pos_offset_on=pos_offset_on),
+    detector_volumes(anodes, face=0):: detector_volumes(anodes=anodes, face=face, pos_offset_on=pos_offset_on, trigger_offset_us=trigger_offset_us),
     // pr_ml doc 28 ("combination 3"): the deghosting cascade's image of each anode as a point tree for the PR
     // job's 'deghost' grouping -- the SBND counterpart of protodunevd/pr.jsonnet deghost_tree (doc pdvd/125):
     // ClusterFileSource (<dir>/icluster-apa<N>-active.npz, the d53 imaging fork's archive) -> ClusterScopeFilter
@@ -3623,7 +3659,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
                     anodes: [wc.tn(x) for x in anodes],
                 },
             }, nin=0, nout=1, uses=anodes);
-            local dvf = detector_volumes([a], 0, pos_offset_on) + { name: 'dg-dv-apa%d-0' % a.data.ident };
+            local dvf = detector_volumes([a], 0, pos_offset_on, trigger_offset_us) + { name: 'dg-dv-apa%d-0' % a.data.ident };
             local bs = bs_live_face(a.name, 0) + { name: 'dg-live-%s-0' % a.name };
             local csf = g.pnode({
                 type: 'ClusterScopeFilter',

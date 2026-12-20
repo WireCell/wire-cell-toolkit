@@ -1482,11 +1482,15 @@ clustering_recovering_bundle(name="", graph_name="relaxed") :: {
             uses: [detector_volumes],
         },
 
-        switch_scope(name="", correction_name="T0Correction") :: {
+        // carry_steiner (pr_ml doc 87b O180): keep each input cluster's stored steiner_pc + steiner_edges across the
+        // switch, for CreateSteinerGraph's reuse_steiner.  C++ default false.  Key omitted when false => byte-identical
+        // pre-knob config.  Only for inputs whose Steiner products equal a fresh build (O192: PD-HD / PD-VD / SBND; not FD).
+        switch_scope(name="", correction_name="T0Correction", carry_steiner=false) :: {
             type: "ClusteringSwitchScope",
             name: prefix+name,
             data: {
                 correction_name: correction_name,
+                [if carry_steiner then 'carry_steiner']: true,
             } + pcts_cfg + scope_cfg,
             uses: [pc_transforms],
         },
@@ -1636,7 +1640,11 @@ clustering_recovering_bundle(name="", graph_name="relaxed") :: {
                 // doc pdvd/115: charge-aware pricing of the Steiner BASE graph
                 // before the Voronoi step.  C++ default 0 / "tree".  null =>
                 // keys omitted => byte-identical pre-knob config.
-                base_weight_blank_alpha=null, base_weight_scope=null) :: {
+                base_weight_blank_alpha=null, base_weight_scope=null,
+                // pr_ml doc 87b O180: build steiner_graph from the carried steiner_pc + steiner_edges (switch_scope's
+                // carry_steiner) instead of the retile + Steiner build.  C++ default false.  Key omitted when false =>
+                // byte-identical pre-knob config.
+                reuse_steiner=false) :: {
             type: "CreateSteinerGraph",
             name: prefix+name,
             data: {
@@ -1701,6 +1709,7 @@ clustering_recovering_bundle(name="", graph_name="relaxed") :: {
                 [if path_filter_skip then 'path_filter_skip']: true,
                 [if terminals_inject_file != "" then 'terminals_inject_file']: terminals_inject_file,
                 [if terminals_dump_file != "" then 'terminals_dump_file']: terminals_dump_file,
+                [if reuse_steiner then 'reuse_steiner']: true,
                 // doc pdvd/114.  C++ default "wcp".  "prefer3" drops a blob's
                 // two-plane candidates when the blob holds a three-plane one;
                 // "nearby" drops them when a three-plane candidate of the

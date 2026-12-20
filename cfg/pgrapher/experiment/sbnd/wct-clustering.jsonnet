@@ -54,6 +54,22 @@ function(
     truth_table = '',
     // doc 20 sec 6.1: fold larg4's negative EM-daughter ids to the ancestor (C++ default false => key omitted => byte-identical)
     truth_fold_negative_ids = false,
+    // pr_ml O305 / O307 (SBND MC true t0; datalane secs 6.86-6.93): TruthPointLabeler primary_time; the ClusteringTruthT0
+    // visitor first in the all-APA stage (truth_t0), with flag_main_cluster on the labelled clusters (truth_t0_main_flag);
+    // the per-face trigger_offset (us; the lane passes the frame's t_ref -0.980) in every DetectorVolumes; and the all-APA
+    // flash-merge provenance (save_real_cluster_id, save_bundle_main_provenance) that the PR job's unmerge_bundle reads.
+    // All default off / null => keys omitted => byte-identical compiled config.  truth_t0 needs truth_point_label and
+    // truth_primary_time.
+    truth_primary_time = false,
+    truth_t0 = false,
+    truth_t0_main_flag = false,
+    // pr_ml O324 (rev f, MC only): a second ClusteringTruthT0 (t0_only) in the all-APA stage, after the joins and before
+    // examine_bundles, re-stages cluster_t0 on the clusters' membership there (see clus.jsonnet clus_all_apa).  Needs
+    // truth_t0.  false => byte-identical compiled config.
+    truth_t0_restage = false,
+    trigger_offset_us = null,
+    save_real_cluster_id = false,
+    save_bundle_main_provenance = false,
     // pr_ml doc 23 sec 10: TruthPointLabeler trajectories from the face's drift volume only / one per Geant4 particle; ON by default for truth-label jobs (owner 2026-10-22; C++ default false; false => key omitted => the pre-fix labels)
     truth_polyline_drift_volume_only = true,
     truth_polyline_per_particle = true,
@@ -145,6 +161,7 @@ function(
         truth_point_label=truth_point_label, truth_depos=truth_depos,
         truth_time_offset=truth_time_offset_us * wc.us, truth_table=truth_table,
         truth_fold_negative_ids=truth_fold_negative_ids,
+        truth_primary_time=truth_primary_time, trigger_offset_us=trigger_offset_us,
         truth_polyline_drift_volume_only=truth_polyline_drift_volume_only, truth_polyline_per_particle=truth_polyline_per_particle,
                         truth_point_zero_width=truth_point_zero_width,
                         truth_shared_by_pf_node=truth_shared_by_pf_node, truth_em_fold=truth_em_fold,
@@ -168,7 +185,10 @@ function(
         ]
     ) for n in std.range(0, nanodes - 1)];
 
-    local clus_all = clus_maker.all_apa(anodes, tensor_outname=save_tensors, fill_isolated=fill_isolated);
+    local clus_all = clus_maker.all_apa(anodes, tensor_outname=save_tensors, fill_isolated=fill_isolated,
+                                        truth_t0=truth_t0, truth_t0_main_flag=truth_t0_main_flag, truth_t0_restage=truth_t0_restage,
+                                        save_real_cluster_id=save_real_cluster_id,
+                                        save_bundle_main_provenance=save_bundle_main_provenance);
 
     local graph = g.intern(
         innodes=   img_clus_pipe,

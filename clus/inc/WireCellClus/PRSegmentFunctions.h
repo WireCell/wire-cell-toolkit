@@ -10,11 +10,40 @@
 #include "WireCellClus/ParticleDataSet.h"
 
 #include <array>
+#include <cstdio>
+#include <limits>
+#include <string>
 #include <map>
 #include <utility>
 #include <functional>
 
 namespace WireCell::Clus::PR {
+
+    /// pr_ml O310 vertex dump (debug only, env WCT_VTX_DUMP=<path>; unset => no line is formatted): one line per
+    /// vertex / segment / reset, positions in cm to 1e-4 (as the WCT_TRAJ_DUMP lines), an unset index (max size_t) as -1.
+    inline long vtx_dump_index(size_t i) { return i == std::numeric_limits<size_t>::max() ? -1L : static_cast<long>(i); }
+    inline std::string vtx_dump_vertex_line(int call, const char* tag, size_t vgi, size_t degree, const WireCell::Point& fit,
+                                            const WireCell::Point& wcpt, int fit_index, double fit_range) {
+        char b[512];
+        std::snprintf(b, sizeof b, "%d %s V %ld %zu %.4f %.4f %.4f %.4f %.4f %.4f %d %.4f\n", call, tag, vtx_dump_index(vgi), degree,
+                      fit.x() / units::cm, fit.y() / units::cm, fit.z() / units::cm, wcpt.x() / units::cm, wcpt.y() / units::cm,
+                      wcpt.z() / units::cm, fit_index, fit_range / units::cm);
+        return b;
+    }
+    inline std::string vtx_dump_segment_line(int call, const char* tag, size_t sgi, int cluster, int seg_id, size_t v_front,
+                                             size_t v_back, size_t nfits, const WireCell::Point& front, const WireCell::Point& back) {
+        char b[512];
+        std::snprintf(b, sizeof b, "%d %s S %ld %d %d %ld %ld %zu %.4f %.4f %.4f %.4f %.4f %.4f\n", call, tag, vtx_dump_index(sgi), cluster,
+                      seg_id, vtx_dump_index(v_front), vtx_dump_index(v_back), nfits, front.x() / units::cm, front.y() / units::cm,
+                      front.z() / units::cm, back.x() / units::cm, back.y() / units::cm, back.z() / units::cm);
+        return b;
+    }
+    inline std::string vtx_dump_reset_line(int call, size_t sgi, size_t v1, size_t v2, double dist, size_t deg1, size_t deg2) {
+        char b[256];
+        std::snprintf(b, sizeof b, "%d reset R %ld %ld %ld %.6f %zu %zu %d %d\n", call, vtx_dump_index(sgi), vtx_dump_index(v1),
+                      vtx_dump_index(v2), dist / units::cm, deg1, deg2, deg1 == 1 ? 1 : 0, deg2 == 1 ? 1 : 0);
+        return b;
+    }
 
     using geo_point_t = WireCell::Point;
 
@@ -193,6 +222,29 @@ namespace WireCell::Clus::PR {
         int best = 0; bool found = false;
         for (const auto& [af, n] : counts) { if (n > best) { best = n; out = af; found = true; } }
         return found;
+    }
+
+    /// pr_ml O299 (TrackFitting dqdx_face_rule): the point a vertex v contributes toward its segment neighbour nb
+    /// in dQ_dx_multi_fit's vertex dx.  same_face: the midpoint (as the prototype, PR3DCluster_multi_dQ_dx_fit.h
+    /// :460-483).  A real face change: an in-face half cell, v + unit(nb - v) * ext (as dQ_dx_fit's per-face run
+    /// ends).  A zero-length link: none (returns false).  Used only with dqdx_face_rule on.
+    inline bool dqdx_vertex_link_point(const WireCell::Point& v, const WireCell::Point& nb, bool same_face,
+                                       double ext, WireCell::Point& out) {
+        if (same_face) { out = (nb + v) / 2.0; return true; }
+        const WireCell::Vector d = nb - v;
+        if (d.magnitude() > 0) { out = v + d.norm() * ext; return true; }
+        return false;
+    }
+
+    /// pr_ml O309 (TrackFitting dqdx_vertex_link_half_cell): the vertex dx link with today's test.  paf_equal (the
+    /// vertex's and the neighbour's stored solve faces are equal): the midpoint, the expression of TrackFitting.cxx
+    /// dce092b6 :8676 / :8679 bit for bit.  Different faces: with half_cell, an in-face half cell (as
+    /// dqdx_vertex_link_point); without it, no link (today's rule, returns false).
+    inline bool dqdx_vertex_link_o309(const WireCell::Point& v, const WireCell::Point& nb, bool paf_equal, bool half_cell,
+                                      double ext, WireCell::Point& out) {
+        if (paf_equal) { out = (nb + v) / 2.0; return true; }
+        if (!half_cell) return false;
+        return dqdx_vertex_link_point(v, nb, false, ext, out);
     }
 
 

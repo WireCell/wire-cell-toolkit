@@ -3,6 +3,7 @@
 #include "WireCellClus/PatternDebugIO.h"      // debug dump/load
 #include "WireCellClus/NuBundleCensus.h"      // sbnd_xin/docs/109 selection census
 #include "WireCellClus/ExternalGraph.h"       // pr_ml doc 79: pr_fit_only = "external"
+#include "WireCellClus/ExternalCloseMerge.h"  // pr_ml doc 92 O346: pr_external_close_merge
 
 #include "WireCellUtil/Persist.h"
 #include <algorithm>  // doc pr/94: stable_sort of the per-bundle candidate list
@@ -294,6 +295,18 @@ void TaggerCheckNeutrino::configure(const WireCell::Configuration& config)
     m_pr_external_all_clusters     = get(config, "pr_external_all_clusters",     m_pr_external_all_clusters);
     m_pr_external_seg_ids          = get(config, "pr_external_seg_ids",          m_pr_external_seg_ids);
     m_pr_external_clustering_points = get(config, "pr_external_clustering_points", m_pr_external_clustering_points);
+    // pr_ml doc 92 O346: default false = legacy; acts only with pr_fit_only = "external"
+    m_pr_external_close_merge      = get(config, "pr_external_close_merge",      m_pr_external_close_merge);
+    // pr_ml doc 92 O349 (B): "sequential" (default) = O346 unchanged; "passes" = one refit per pass
+    m_pr_external_close_merge_mode     = get(config, "pr_external_close_merge_mode",     m_pr_external_close_merge_mode);
+    m_pr_external_close_merge_pass_cap = get(config, "pr_external_close_merge_pass_cap", m_pr_external_close_merge_pass_cap);
+    if (m_pr_external_close_merge_mode != "sequential" && m_pr_external_close_merge_mode != "passes") {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_close_merge_mode must be \"sequential\" or \"passes\", not \"%s\"",
+                          m_pr_external_close_merge_mode);
+    }
+    if (m_pr_external_close_merge_pass_cap < 1) {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_close_merge_pass_cap must be >= 1, not %d", m_pr_external_close_merge_pass_cap);
+    }
     if (!(m_pr_fit_only.empty() || m_pr_fit_only == "trad" || m_pr_fit_only == "external")) {
         raise<ValueError>("TaggerCheckNeutrino: pr_fit_only must be \"\", \"trad\" or \"external\", not \"%s\"", m_pr_fit_only);
     }
@@ -996,6 +1009,9 @@ Configuration TaggerCheckNeutrino::default_configuration() const
     cfg["pr_external_all_clusters"] = m_pr_external_all_clusters;  // pr_ml doc 92 O13: false = legacy (main cluster only)
     cfg["pr_external_seg_ids"]      = m_pr_external_seg_ids;       // pr_ml doc 92 O9: false = legacy
     cfg["pr_external_clustering_points"] = m_pr_external_clustering_points;  // pr_ml doc 92 O18: false = legacy
+    cfg["pr_external_close_merge"]  = m_pr_external_close_merge;   // pr_ml doc 92 O346: false = legacy
+    cfg["pr_external_close_merge_mode"]     = m_pr_external_close_merge_mode;       // pr_ml doc 92 O349 (B): "sequential" = O346
+    cfg["pr_external_close_merge_pass_cap"] = m_pr_external_close_merge_pass_cap;   // pr_ml doc 92 O349 (B): passes per cluster
     cfg["graph_endpoint_tol"]       = m_graph_endpoint_tol;        // cm
     cfg["oov_prototype_parity"]     = m_oov_prototype_parity;      // false = legacy (today's three polarities)
     cfg["first_seg_local_pca"]      = m_first_seg_local_pca;       // true  = legacy (the refinement runs)
@@ -3722,6 +3738,28 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                 if (st.seg_used > 0) {
                     track_fitter->do_multi_tracking(true, true, false, m_fit_exclusion, false, main_cluster);
                 }
+                // pr_ml doc 92 O346 (pr_external_close_merge, default false): the traditional Type II merge
+                // (examine_vertices_2, unchanged; it refits after each merge) on each fitted cluster, main first;
+                // st.used / sto.used are rewritten so every file id names the segment that carries it.
+                std::map<int, std::string> ext_merged;   // file segment id -> "merged" | "lost"; stays empty when off
+                auto close_merge = [&](Facade::Cluster& c, std::vector<std::pair<int, PR::SegmentPtr>>& used, int is_main) {
+                    if (m_pr_external_close_merge_mode == "passes") {   // pr_ml doc 92 O349 (B); "sequential" takes the O346 path below
+                        const auto mp = PR::external_close_merge_passes(pattern_algos, *pr_graph, c, *track_fitter, m_dv, used, ext_merged,
+                                                                        m_pr_external_close_merge_pass_cap);
+                        const auto& ms = mp.s;
+                        for (const auto& line : ms.lines) SPDLOG_LOGGER_INFO(log, "{}", line);
+                        SPDLOG_LOGGER_INFO(log, "EXTMERGESUM cluster {} main {} merges {} dropped {} carried {} lost {} added {} unresolved {}",
+                                           c.get_cluster_id(), is_main, ms.merges, ms.dropped, ms.carried, ms.lost, ms.added, ms.unresolved);
+                        SPDLOG_LOGGER_INFO(log, "EXTPASSSUM cluster {} main {} passes {} cap {} cap_reached {}",
+                                           c.get_cluster_id(), is_main, mp.passes, m_pr_external_close_merge_pass_cap, mp.cap_reached ? 1 : 0);
+                        return;
+                    }
+                    const auto ms = PR::external_close_merge(pattern_algos, *pr_graph, c, *track_fitter, m_dv, used, ext_merged);
+                    for (const auto& line : ms.lines) SPDLOG_LOGGER_INFO(log, "{}", line);
+                    SPDLOG_LOGGER_INFO(log, "EXTMERGESUM cluster {} main {} merges {} dropped {} carried {} lost {} added {} unresolved {}",
+                                       c.get_cluster_id(), is_main, ms.merges, ms.dropped, ms.carried, ms.lost, ms.added, ms.unresolved);
+                };
+                if (m_pr_external_close_merge && st.seg_used > 0) close_merge(*main_cluster, st.used, 1);
                 int seg_nocharge = 0, pts_nocharge = 0, pts_total = 0;
                 for (auto ed : PR::ordered_edges(*pr_graph)) {
                     auto seg = (*pr_graph)[ed].segment;
@@ -3790,6 +3828,7 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                                 fitted.push_back(c);
                                 ++n_fit;
                             }
+                            if (m_pr_external_close_merge && sto.seg_used > 0) close_merge(*c, sto.used, 0);   // pr_ml doc 92 O346
                             segs_used += sto.seg_used;
                             clumps_used += sto.clump_used;
                             for (const auto& [sid, seg] : sto.used) made[static_cast<int>(id2idx.at(sid))] = {(int) k, seg};
@@ -3828,6 +3867,7 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                                 why = "used";
                                 gidx = (int) it->second.second->get_graph_index();
                             }
+                            else if (ext_merged.count(eg.segments[i].id)) why = ext_merged.at(eg.segments[i].id);   // pr_ml doc 92 O346
                             else if (ci >= 0) why = (ci == 0 || m_pr_external_all_clusters) ? "refused" : "other_cluster_not_fitted";
                             else why = (ni < 0) ? "no_cluster" : "far";
                             const int cid = (ci >= 0) ? allc[ci]->get_cluster_id() : (ni >= 0 ? allc[ni]->get_cluster_id() : -1);

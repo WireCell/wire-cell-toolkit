@@ -298,6 +298,12 @@ public:
         bool m_pr_external_all_clusters{false};
         bool m_pr_external_seg_ids{false};
         bool m_pr_external_clustering_points{false};
+        bool m_pr_external_close_merge{false};   // pr_ml doc 92 O346: false = legacy (no Type II merge in the external path)
+        // pr_ml doc 92 O349 (B): how pr_external_close_merge merges.  "sequential" (default) = O346 (examine_vertices_2, one
+        // refit per merge, unchanged); "passes" = every non-overlapping close pair per pass, one refit per pass
+        // (PR::external_close_merge_passes), at most pr_external_close_merge_pass_cap passes per cluster.
+        std::string m_pr_external_close_merge_mode{"sequential"};
+        int m_pr_external_close_merge_pass_cap{20};
         double m_graph_endpoint_tol{0.3};          // cm
         bool   m_oov_prototype_parity{false};      // F2 (all three sites)
         bool   m_first_seg_local_pca{true};        // P2

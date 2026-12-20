@@ -199,6 +199,9 @@ void Steiner::CreateSteinerGraph::configure(const WireCell::Configuration& cfg)
     // pr_ml doc 71: C++ default false; absent key => no cloud is built or attached => byte-identical.
     m_graph_export = get(cfg, "graph_export", m_graph_export);
     if (m_graph_export) log->info("configure: graph_export on (graph_pc, graph_blobs, graph_edges on each processed cluster)");
+    // pr_ml doc 87b O180: C++ default false; absent key => nothing is read, erased or skipped => byte-identical.
+    m_reuse_steiner = get(cfg, "reuse_steiner", m_reuse_steiner);
+    if (m_reuse_steiner) log->info("configure: reuse_steiner on (steiner_graph from carried steiner_pc + steiner_edges; retile skipped there)");
     // doc pdvd/37 R1: cross-blob minimum-separation thinning of the terminal
     // set, in the WCT system of units.  C++ default 0 = no thinning, so a
     // config without the key runs bit-for-bit as before.
@@ -304,6 +307,7 @@ Configuration Steiner::CreateSteinerGraph::default_configuration() const
     cfg["terminals_inject_file"] = m_terminals_inject_file;
     cfg["terminals_dump_file"] = m_terminals_dump_file;
     cfg["graph_export"] = m_graph_export;   // pr_ml doc 71; false = nothing attached
+    cfg["reuse_steiner"] = m_reuse_steiner;   // pr_ml doc 87b O180; false = nothing read or skipped
     // doc pr/29 D12: step the terminal filter's adjacent-slice lookup by the
     // face's ticks-per-slice instead of by 1.  The map is tick-keyed, so the
     // legacy step of 1 never matches and the fallback is dead.  false = legacy.
@@ -433,6 +437,9 @@ void Steiner::CreateSteinerGraph::visit(Ensemble& ensemble) const
     SPDLOG_LOGGER_TRACE(log, "CreateSteinerGraph: {} clusters with beam_flash flag. main={}", filtered_clusters.size(), main_cluster ? main_cluster->ident() : -1);
     if (m_perf) SPDLOG_LOGGER_TRACE(log, "CreateSteinerGraph timing: filter clusters took {} ms", MS(Clock::now() - t0).count());
 
+    // pr_ml doc 87b O180: counts for the reuse_steiner INFO line (printed only when the knob is on).
+    size_t n_reused = 0, n_rebuilt = 0, n_refused = 0;
+
     // Helper that runs the full retile→graph→Steiner pipeline for one cluster.
     // `src` is the cluster to retile; `ref` is the reference cluster used for
     // find_graph, create_steiner_tree, and the final graph transfer.
@@ -471,6 +478,72 @@ void Steiner::CreateSteinerGraph::visit(Ensemble& ensemble) const
         if (!m_replace && src->has_graph("steiner_graph")) {
             SPDLOG_LOGGER_TRACE(log, "CreateSteinerGraph: [{}] keeping existing steiner_graph (replace=false)", tag);
             return true;
+        }
+
+        // pr_ml doc 87b O180 / O192 (reuse_steiner, default off): the input tree's steiner_pc + steiner_edges, carried onto this
+        // cluster by ClusteringSwitchScope's carry_steiner, stand in for the retile + Steiner build.  SDCC's tree check (O192)
+        // found P1's own build equal to the stored products, byte for byte, on every PD-HD / PD-VD / SBND cluster; FD keeps
+        // rebuilding (O185) by leaving both knobs off there.
+        if (m_reuse_steiner) {
+            auto& lpcs = src->local_pcs();
+            const auto ip = lpcs.find("steiner_pc");
+            const auto ie = lpcs.find("steiner_edges");
+            std::string why;
+            if (ip == lpcs.end() || ie == lpcs.end()) why = "no carried steiner_pc + steiner_edges";
+            const size_t nrows = why.empty() ? ip->second.size_major() : 0;
+            if (why.empty() && nrows == 0) why = "empty steiner_pc";
+            const auto asrc = why.empty() ? ie->second.get("src") : nullptr;
+            const auto adst = why.empty() ? ie->second.get("dst") : nullptr;
+            const auto awgt = why.empty() ? ie->second.get("weight") : nullptr;
+            if (why.empty() && (!asrc || !adst || !awgt)) why = "steiner_edges lacks src / dst / weight";
+            if (why.empty() && !(asrc->is_type<int>() && adst->is_type<int>() && awgt->is_type<double>()))
+                why = "steiner_edges dtypes are not int / int / double";
+            if (why.empty()) {
+                // SteinerTruthLabeler writes src / dst / weight in boost::edges order (SteinerTruthLabeler.cxx:221-230); for this
+                // undirected vecS/vecS graph that is the m_edges insertion order, with each edge's add_edge arguments as source and
+                // target.  Replaying add_edge row by row on a graph_type(nrows) therefore gives the same m_edges order, the same
+                // out-edge order at every vertex, the same orientation and bit-equal float64 weights as the input build
+                // (SteinerGrapher.cxx:1810-1848 and :1595-1655).  Vertex i == row i of steiner_pc; never max index + 1.
+                const auto s = asrc->elements<int>();
+                const auto d = adst->elements<int>();
+                const auto w = awgt->elements<double>();
+                if (d.size() != s.size() || w.size() != s.size()) why = "steiner_edges columns differ in length";
+                bool in_range = why.empty();
+                for (size_t r = 0; r < s.size() && in_range; ++r) {
+                    in_range = s[r] >= 0 && d[r] >= 0 && size_t(s[r]) < nrows && size_t(d[r]) < nrows;
+                }
+                if (why.empty() && !in_range) why = "an edge end is outside steiner_pc's rows";
+                if (why.empty()) {
+                    Graphs::Weighted::graph_type g(nrows);
+                    for (size_t r = 0; r < s.size(); ++r) boost::add_edge(size_t(s[r]), size_t(d[r]), w[r], g);
+                    // Not written back: the tree writer serialises every local cloud (TensorDMpointtree.cxx:82-103), so carried
+                    // edges / truth would become new output members.  give_graph before any GraphAlgorithms of steiner_graph
+                    // exists (a GA holds a const Graph&); nothing has built one yet at this point.
+                    lpcs.erase("steiner_edges");
+                    lpcs.erase("steiner_truth");
+                    src->give_graph("steiner_graph", std::move(g));
+                    // The retile builds src's basic_pid graph (improvecluster_2.cxx:364-385), which sets src's excluded_points as a
+                    // side effect (connect_graph.cxx:284); TrackFitting (:3209-3211) and clustering_points read the graph and
+                    // get_two_boundary_wcps reads excluded_points.  The same make_graph_basic_pid build, at the same point in the
+                    // cluster order, gives the same graph, the same excluded set and a GraphAlgorithms with empty caches.
+                    (void) src->graph_algorithms("basic_pid");
+                    // Skipped for a reused cluster: the terminal dump line, graph_export (graph_pc / graph_blobs / graph_edges need
+                    // the retiled copy) and the main-cluster probe (all its results are void; the steiner kd is then built
+                    // lazily from the same rows).
+                    ++n_reused;
+                    SPDLOG_LOGGER_DEBUG(log, "CreateSteinerGraph [{}]: reuse_steiner: {} rows, {} edges from the input tree", tag, nrows, s.size());
+                    return true;
+                }
+            }
+            // Fall back to the build.  Erase any carried cloud first: transfer_pc inserts by name and keeps an existing cloud
+            // (std::map::insert of a node handle), which would pair the new graph with the old cloud (o180_review.md sec 3c).
+            // No steiner kd exists yet (first built by the main probe below or by the fit), so no cache is stale.
+            if (ip != lpcs.end() || ie != lpcs.end()) ++n_refused;
+            lpcs.erase("steiner_pc");
+            lpcs.erase("steiner_edges");
+            lpcs.erase("steiner_truth");
+            ++n_rebuilt;
+            SPDLOG_LOGGER_DEBUG(log, "CreateSteinerGraph [{}]: reuse_steiner: rebuild ({})", tag, why);
         }
 
         t0 = Clock::now();
@@ -665,6 +738,21 @@ void Steiner::CreateSteinerGraph::visit(Ensemble& ensemble) const
                 process_cluster_steiner(cluster, cluster->get_flag(Flags::main_cluster));
             }
         }
+    }
+
+    // pr_ml doc 87b O180: a cluster this stage did not process (scope filter, skip_flags, beam window, no retiler) may still carry
+    // the input's clouds; drop them so the output gains no member.  A processed cluster that kept steiner_pc has a steiner_graph;
+    // one without a graph never got steiner_pc from the build (both transfers are skipped together), so steiner_pc without
+    // steiner_graph can only be a carried leftover.  grouping.children() is the tree-ordered vector, never pointer-keyed.
+    if (m_reuse_steiner) {
+        size_t n_dropped = 0;
+        for (auto* cluster : grouping.children()) {
+            auto& lpcs = cluster->local_pcs();
+            n_dropped += lpcs.erase("steiner_edges") + lpcs.erase("steiner_truth");
+            if (!cluster->has_graph("steiner_graph")) n_dropped += lpcs.erase("steiner_pc");
+        }
+        SPDLOG_LOGGER_INFO(log, "CreateSteinerGraph: reuse_steiner: reused {}, rebuilt {} (carried products refused on {}), "
+                           "carried clouds dropped from unprocessed clusters {}", n_reused, n_rebuilt, n_refused, n_dropped);
     }
 
     if (m_terminals_dump) m_terminals_dump->flush();

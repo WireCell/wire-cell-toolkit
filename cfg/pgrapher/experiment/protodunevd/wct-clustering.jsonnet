@@ -487,6 +487,15 @@ function(
     // pr_ml doc 25 sec 4.2 (owner 2026-10-24): order a particle's equal-time depos along the track in every truth polyline
     // and for the PF node ends.  C++ default false; false => key omitted => byte-identical.
     truth_time_tie_order = false,
+    // pr_ml O301 (O282 test 2, PD-VD, MC only): per-point Geant4 primary + start time (TruthPointLabeler primary_time)
+    // and the ClusteringTruthT0 visitor in the all-TPC stage.  Both C++ / config default false; false => byte-identical.
+    // truth_t0 needs truth_point_label and truth_primary_time, and trigger_offset_bot_us = trigger_offset_top_us = the
+    // lane's t_ref (249.763 us).
+    truth_primary_time = false,
+    truth_t0 = false,
+    // pr_ml O324 (rev f, MC only): a second ClusteringTruthT0 (t0_only) LAST in the all-TPC stage re-stages cluster_t0 on
+    // the final membership (see clus.jsonnet clus_all_tpc).  Needs truth_t0.  false => byte-identical compiled config.
+    truth_t0_restage = false,
     // pr_ml doc 25 sec 6 (owner 2026-10-24): PFMerger Michel knobs -- a muMinusCaptureAtRest electron below this KE (MeV) is not a
     // Michel (0 = off); stopped muons only (a mu- Decay never, a mu+ Decay when the decay waited >= 20 ns).
     // C++ default 0 / false; off => keys omitted => byte-identical; unused unless truth_point_label.
@@ -541,6 +550,7 @@ local clus_maker = clus(output_dir=output_dir, runNo=run, subRunNo=subrun, event
                         truth_end_by_pf_node=truth_end_by_pf_node, truth_end_radius=truth_end_radius_mm * wc.mm,
                         truth_end_distance=truth_end_distance, truth_heat_by_pf_node=truth_heat_by_pf_node,
                         truth_kink_tracks_only=truth_kink_tracks_only, truth_time_tie_order=truth_time_tie_order,
+                        truth_primary_time=truth_primary_time,
                         truth_michel_capture_ke_min=truth_michel_capture_ke_min_mev * wc.MeV, truth_michel_stopped_only=truth_michel_stopped_only,
                         truth_real_tran_collection=truth_real_tran_collection_mm * wc.mm, truth_real_tran_induction=truth_real_tran_induction_mm * wc.mm,
                         truth_refine_min_frac=truth_refine_min_frac);
@@ -609,13 +619,13 @@ local clus_all_tpc = if do_qlmatch
                             cc_cathode_x_cut=cc_cathode_x_cut, cc_drift_cut=cc_drift_cut, cc_dis_cut=cc_dis_cut,
                             cc_crosser_conn_relax=cc_crosser_conn_relax, cc_crosser_pca_angle=cc_crosser_pca_angle,
                             cc_cathode_band_dis=cc_cathode_band_dis, bee_img_per_side=bee_img_per_side,
-                            tensor_outname=pctree_outname, save_assoc_id=clus_save_assoc_id)
+                            tensor_outname=pctree_outname, save_assoc_id=clus_save_assoc_id, truth_t0=truth_t0, truth_t0_restage=truth_t0_restage)
     else clus_maker.all_tpc(anodes, ngroups=ngroups,
                             cc_tip_touch_cut=cc_tip_touch_cut, cc_tip_touch_angle_cut=cc_tip_touch_angle_cut,
                             cc_cathode_x_cut=cc_cathode_x_cut, cc_drift_cut=cc_drift_cut, cc_dis_cut=cc_dis_cut,
                             cc_crosser_conn_relax=cc_crosser_conn_relax, cc_crosser_pca_angle=cc_crosser_pca_angle,
                             cc_cathode_band_dis=cc_cathode_band_dis, bee_img_per_side=bee_img_per_side,
-                            tensor_outname=pctree_outname, save_assoc_id=clus_save_assoc_id);
+                            tensor_outname=pctree_outname, save_assoc_id=clus_save_assoc_id, truth_t0=truth_t0, truth_t0_restage=truth_t0_restage);
 
 // JOINT Q/L matching (shared-flash): both drift sides enter ONE QLMatching node and
 // each reads the SAME all-PD opflash archive.  Per side: opflash source ->

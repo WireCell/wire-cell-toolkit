@@ -260,6 +260,10 @@ void TrackFitting::set_parameter(const std::string& name, double value) {
         m_params.vertex_fit_max_move = value;
     } else if (name == "fit_face_from_cells") {     // doc pdvd/141 sec 3: > 0 = on
         m_params.fit_face_from_cells = value;
+    } else if (name == "dqdx_face_rule") {          // pr_ml O299: > 0 = on (dQ/dx multi fit uses the fit's solve face)
+        m_params.dqdx_face_rule = value;
+    } else if (name == "dqdx_vertex_link_half_cell") {   // pr_ml O309: > 0 = on (a half cell at a paf change)
+        m_params.dqdx_vertex_link_half_cell = value;
     } else if (name == "dqdx_fit_keep_all_points") {   // doc pr/107
         m_params.dqdx_fit_keep_all_points = value;
     } else if (name == "keep_dqdx_response") {          // doc pdvd/81
@@ -508,6 +512,10 @@ double TrackFitting::get_parameter(const std::string& name) const {
         return m_params.vertex_fit_max_move;
     } else if (name == "fit_face_from_cells") {        // doc pdvd/141 sec 3
         return m_params.fit_face_from_cells;
+    } else if (name == "dqdx_face_rule") {             // pr_ml O299
+        return m_params.dqdx_face_rule;
+    } else if (name == "dqdx_vertex_link_half_cell") {  // pr_ml O309
+        return m_params.dqdx_vertex_link_half_cell;
     } else if (name == "fit_blob_coverage") {
         return m_params.fit_blob_coverage;
     } else if (name == "fit_blob_coverage_ghost_dis") {
@@ -2061,6 +2069,11 @@ void TrackFitting::check_and_reset_close_vertices() {
         );
         
         if (vertex_distance < 0.01 * units::cm) {
+            if (m_vtx_dump) {   // pr_ml O310 vertex dump (debug only)
+                fputs(PR::vtx_dump_reset_line(m_traj_dump_call, segment->get_graph_index(), start_v->get_graph_index(),
+                                              end_v->get_graph_index(), vertex_distance, boost::degree(vd1, *m_graph),
+                                              boost::degree(vd2, *m_graph)).c_str(), m_vtx_dump);
+            }
             // Reset vertices to original points if they are endpoints (degree 1)
             if (boost::degree(vd1, *m_graph) == 1) {
                 PR::Fit start_fit = start_v->fit();
@@ -5990,6 +6003,20 @@ void TrackFitting::multi_trajectory_fit(int charge_div_method, double div_sigma)
                 face_geom_cache.count(solve_faces[i])) {
                 test_wpid = WirePlaneId(kAllLayers, solve_faces[i].second, solve_faces[i].first);
             }
+            // pr_ml O299 (dqdx_face_rule, default off): when the examine step changed the point count, the point
+            // takes the solve face of the nearest fitted point (final_ps is index-aligned with solve_faces), so a
+            // point's stored paf never falls back to the containing face while its neighbours keep their cells' face.
+            else if (face_from_cells && m_params.dqdx_face_rule > 0 && examined_ps.size() != solve_faces.size() &&
+                     final_ps.size() == solve_faces.size() && !final_ps.empty()) {
+                size_t jbest = 0; double dbest = (final_ps[0] - examined_ps[i]).magnitude();
+                for (size_t j = 1; j < final_ps.size(); ++j) {
+                    const double d = (final_ps[j] - examined_ps[i]).magnitude();
+                    if (d < dbest) { dbest = d; jbest = j; }   // strict <: the first nearest wins (stable)
+                }
+                if (solve_faces[jbest].first >= 0 && face_geom_cache.count(solve_faces[jbest])) {
+                    test_wpid = WirePlaneId(kAllLayers, solve_faces[jbest].second, solve_faces[jbest].first);
+                }
+            }
 
             if (test_wpid.apa() != -1 && test_wpid.face() != -1) {
                 auto pfg_it = face_geom_cache.find({test_wpid.apa(), test_wpid.face()});
@@ -8178,6 +8205,21 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
     std::vector<double> local_dx(n_3D_pos, 0);
     std::vector<double> traj_reduced_chi2(n_3D_pos, 0);
     std::vector<int> reg_flag_u(n_3D_pos, 0), reg_flag_v(n_3D_pos, 0), reg_flag_w(n_3D_pos, 0);
+
+    // pr_ml O299 (dqdx_face_rule, default 0 = off): the face a fit point or vertex is projected, associated,
+    // flagged and lifetime-corrected in.  Off: the containing face (m_dv->contained_by), as before.  On: the face
+    // the trajectory fit stored in Fit::paf (with fit_face_from_cells, the face of the point's 2-D cells, doc
+    // pdvd/141 sec 3), when it is a mapped face; else the containing face.  transform->backward() with the face
+    // that measured the point returns its imaging raw x whichever side of the cathode its corrected x lies on,
+    // so its projection lands on its own pixels (datalane sec 6.81).
+    const bool dqdx_face_rule = m_params.dqdx_face_rule > 0;
+    auto dqdx_face = [&](const PR::Fit& f, const WireCell::Point& p) -> WirePlaneId {
+        if (dqdx_face_rule && f.paf.first >= 0 && f.paf.second >= 0) {
+            WirePlaneId w(kAllLayers, f.paf.second, f.paf.first);
+            if (wpid_offsets.count(w) && wpid_slopes.count(w) && wpid_geoms.count(w)) return w;
+        }
+        return m_dv->contained_by(p);
+    };
     
     // Initialize solution vector
     Eigen::VectorXd pos_3D_init(n_3D_pos);
@@ -8368,7 +8410,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
             std::vector<double> weights;
             
             // Get geometry parameters
-            auto test_wpid = m_dv->contained_by(curr_pos);
+            auto test_wpid = dqdx_face(fits[i], curr_pos);   // pr_ml O299: = m_dv->contained_by(curr_pos) when off
             if (test_wpid.apa() == -1 || test_wpid.face() == -1) {
                 // S5.2(c): point lies exactly on an APA boundary or outside the detector.
                 // The Eigen row for this point is left unconstrained (regulariser only).
@@ -8662,6 +8704,30 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
         std::vector<WireCell::Point> connected_pts;
         
         WireCell::Clus::Facade::Cluster* cluster = nullptr;
+        // pr_ml O299 (dqdx_face_rule on): the vertex and its segment neighbour are compared with one face rule
+        // (dqdx_face).  Same face: the midpoint, as before (and as the prototype, PR3DCluster_multi_dQ_dx_fit.h
+        // :460-483, always does).  A real face change: an in-face half cell of length dis_end_point_ext along the
+        // segment, as dQ_dx_fit's per-face run ends do (dqdx_path_point_role, :9685-9714), instead of no link --
+        // so a vertex with a segment never loses its dx and association.
+        const PR::Fit& vfit_o299 = vertex->fit();   // a named reference: C++17 lambdas cannot capture a structured binding
+        auto dqdx_vertex_link = [&](const PR::Fit& nb) {
+            const auto fv = dqdx_face(vfit_o299, vfit_o299.point);
+            const auto fn = dqdx_face(nb, nb.point);
+            WireCell::Point p_link;
+            if (PR::dqdx_vertex_link_point(vfit_o299.point, nb.point, fv.apa() == fn.apa() && fv.face() == fn.face(),
+                                           dis_end_point_ext, p_link)) {
+                connected_pts.push_back(p_link);
+            }
+        };
+        // pr_ml O309 (dqdx_vertex_link_half_cell on, dqdx_face_rule off): today's paf test decides; equal -> the
+        // midpoint (the same expression as below), different -> an in-face half cell instead of no link.
+        const bool o309_half_cell = !dqdx_face_rule && m_params.dqdx_vertex_link_half_cell > 0;
+        auto dqdx_vertex_link_o309 = [&](const PR::Fit& nb) {
+            WireCell::Point p_link;
+            if (PR::dqdx_vertex_link_o309(vfit_o299.point, nb.point, vfit_o299.paf == nb.paf, true, dis_end_point_ext, p_link)) {
+                connected_pts.push_back(p_link);
+            }
+        };
         // Find connected segments.  Stable edge-index order: connected_pts
         // order feeds the total_dx FP sum below (and 'cluster' is last-wins),
         // so adjacency must not iterate in boost pointer order.
@@ -8680,10 +8746,14 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
 
                             if (vertex->fit().index == fits.front().index) {
                                 // Start point
-                                if (vertex->fit().paf == fits[1].paf) connected_pts.push_back((fits[1].point + vertex->fit().point) / 2.0);
+                                if (dqdx_face_rule) dqdx_vertex_link(fits[1]);   // pr_ml O299
+                                else if (o309_half_cell) dqdx_vertex_link_o309(fits[1]);   // pr_ml O309
+                                else if (vertex->fit().paf == fits[1].paf) connected_pts.push_back((fits[1].point + vertex->fit().point) / 2.0);
                             } else {
                                 // End point
-                                if (vertex->fit().paf == fits[fits.size() - 2].paf) connected_pts.push_back((fits[fits.size() - 2].point + vertex->fit().point) / 2.0);
+                                if (dqdx_face_rule) dqdx_vertex_link(fits[fits.size() - 2]);   // pr_ml O299
+                                else if (o309_half_cell) dqdx_vertex_link_o309(fits[fits.size() - 2]);   // pr_ml O309
+                                else if (vertex->fit().paf == fits[fits.size() - 2].paf) connected_pts.push_back((fits[fits.size() - 2].point + vertex->fit().point) / 2.0);
                             }
                         }
                     }
@@ -8724,7 +8794,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
         std::vector<double> weights;
         
         // Get geometry parameters
-        auto test_wpid = m_dv->contained_by(curr_pos);
+        auto test_wpid = dqdx_face(vertex->fit(), curr_pos);   // pr_ml O299: = m_dv->contained_by(curr_pos) when off
         if (test_wpid.apa() == -1 || test_wpid.face() == -1) {
             // S5.2(c): point lies exactly on an APA boundary or outside the detector.
             // The Eigen row for this point is left unconstrained (regulariser only).
@@ -9447,7 +9517,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
         for (const auto& [vertex_idx, vertex] : vertex_index_map) {
             if (vertex_idx >= n_3D_pos) continue;
             auto& vertex_fit = vertex->fit();
-            const auto wpid = m_dv->contained_by(vertex_fit.point);
+            const auto wpid = dqdx_face(vertex_fit, vertex_fit.point);   // pr_ml O299: contained_by when off
             vertex_fit.dQ *= electron_lifetime_at(vertex->cluster(), vertex_fit.point, wpid.apa(), wpid.face());
         }
         for (const auto& ed : get_segment_edges()) {
@@ -9459,7 +9529,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
             for (size_t i = 0; i < fits.size(); i++) {
                 auto it = segment_point_index_map.find({sg, i});
                 if (it == segment_point_index_map.end() || it->second >= n_3D_pos) continue;
-                const auto wpid = m_dv->contained_by(fits[i].point);
+                const auto wpid = dqdx_face(fits[i], fits[i].point);   // pr_ml O299: contained_by when off
                 fits[i].dQ *= electron_lifetime_at(segment->cluster(), fits[i].point, wpid.apa(), wpid.face());
             }
         }
@@ -10365,15 +10435,46 @@ void TrackFitting::traj_dump_fits(const char* tag)
     fflush(m_traj_dump);
 }
 
+// pr_ml O310 vertex dump helper (see header).
+void TrackFitting::vtx_dump(const char* tag)
+{
+    if (!m_vtx_dump || !m_graph) return;
+    auto vr = boost::vertices(*m_graph);
+    for (auto it = vr.first; it != vr.second; ++it) {   // descriptor order (vecS): deterministic
+        const auto& vb = (*m_graph)[*it];
+        if (!vb.vertex) continue;
+        const auto& v = vb.vertex;
+        fputs(PR::vtx_dump_vertex_line(m_traj_dump_call, tag, v->get_graph_index(), boost::degree(*it, *m_graph), v->fit().point,
+                                       v->wcpt().point, v->fit().index, v->fit_range()).c_str(), m_vtx_dump);
+    }
+    for (const auto& ed : get_segment_edges()) {
+        auto sg = (*m_graph)[ed].segment;
+        if (!sg) continue;
+        auto s_v = (*m_graph)[boost::source(ed, *m_graph)].vertex;
+        auto t_v = (*m_graph)[boost::target(ed, *m_graph)].vertex;
+        const size_t none = std::numeric_limits<size_t>::max();
+        const auto& fits = sg->fits();
+        const auto& w = sg->wcpts();
+        const WireCell::Point fp = !fits.empty() ? fits.front().point : (!w.empty() ? w.front().point : WireCell::Point(0, 0, 0));
+        const WireCell::Point bp = !fits.empty() ? fits.back().point : (!w.empty() ? w.back().point : WireCell::Point(0, 0, 0));
+        fputs(PR::vtx_dump_segment_line(m_traj_dump_call, tag, sg->get_graph_index(), sg->cluster() ? (int)sg->cluster()->ident() : -1,
+                                        sg->id(), s_v ? s_v->get_graph_index() : none, t_v ? t_v->get_graph_index() : none,
+                                        fits.size(), fp, bp).c_str(), m_vtx_dump);
+    }
+    fflush(m_vtx_dump);
+}
+
 void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fit, bool flag_force_load_data, bool flag_exclusion, bool flag_hack, Facade::Cluster* cluster_filter){
     {   // doc pr/108 stage dump: one shared file per process, call counter shared by all fitters.
         // doc pr/109 sec 9 adds the exclusion-decision dump on the same counter.
         static FILE* s_dump = [](){ const char* p = getenv("WCT_TRAJ_DUMP"); return p ? fopen(p, "a") : nullptr; }();
         static FILE* s_excl = [](){ const char* p = getenv("WCT_EXCL_DUMP"); return p ? fopen(p, "a") : nullptr; }();
+        static FILE* s_vtx = [](){ const char* p = getenv("WCT_VTX_DUMP"); return p ? fopen(p, "a") : nullptr; }();   // pr_ml O310
         static int s_call = 0;
         m_traj_dump = s_dump;
         m_excl_dump = s_excl;
-        if (m_traj_dump || m_excl_dump) {
+        m_vtx_dump = s_vtx;
+        if (m_traj_dump || m_excl_dump || m_vtx_dump) {
             m_traj_dump_call = ++s_call;
             m_traj_dump_stage = 0;
         }
@@ -10383,6 +10484,10 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
         }
         if (m_excl_dump) {
             fprintf(m_excl_dump, "# call %d excl=%d cluster=%d\n", m_traj_dump_call, (int)flag_exclusion,
+                    cluster_filter ? (int)cluster_filter->ident() : -1);
+        }
+        if (m_vtx_dump) {   // pr_ml O310
+            fprintf(m_vtx_dump, "%d call excl=%d cluster=%d\n", m_traj_dump_call, (int)flag_exclusion,
                     cluster_filter ? (int)cluster_filter->ident() : -1);
         }
     }
@@ -10511,7 +10616,9 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
         // }
 
         
+        vtx_dump("in");    // pr_ml O310 (debug only)
         organize_segments_path(low_dis_limit, end_point_limit);
+        vtx_dump("org1");
         det_fits("organize_1st");
 
         // if (m_perf) std::cout << "do_multiple_tracking timing: organize_segments_path took " << DST_MS(DST_Clock::now() - t_dst).count() << " ms" << std::endl; t_dst = DST_Clock::now();
@@ -10583,6 +10690,7 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
         // }
         multi_trajectory_fit(1, m_params.div_sigma);
         traj_dump_fits("fit1");
+        vtx_dump("fit1");
         det_fits("fit_1st");
 
         // if (m_perf) std::cout << "do_multiple_tracking timing: first track fitting took " << DST_MS(DST_Clock::now() - t_dst).count() << " ms" << std::endl; t_dst = DST_Clock::now();
@@ -10696,6 +10804,7 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
 
         // organize path
         organize_segments_path_2nd(low_dis_limit, end_point_limit);
+        vtx_dump("org2");
         det_fits("organize_2nd");    
         // if (m_perf) std::cout << "do_multiple_tracking timing: organize_segments_path_2nd took " << DST_MS(DST_Clock::now() - t_dst).count() << " ms" << std::endl; t_dst = DST_Clock::now();
 
@@ -10762,6 +10871,7 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
 
         multi_trajectory_fit(1, m_params.div_sigma);
         traj_dump_fits("fit2");
+        vtx_dump("fit2");
         det_fits("fit_2nd");
         // if (m_perf) std::cout << "do_multiple_tracking timing: second track fitting took " << DST_MS(DST_Clock::now() - t_dst).count() << " ms" << std::endl; t_dst = DST_Clock::now();
 
@@ -10868,6 +10978,7 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
         // no-op.
         low_dis_limit = m_params.low_dis_limit/2.;
         organize_segments_path_3rd(low_dis_limit);
+        vtx_dump("org3");
         det_fits("organize_3rd");
         // if (m_perf) std::cout << "do_multiple_tracking timing: organize_segments_path_3rd took " << DST_MS(DST_Clock::now() - t_dst).count() << " ms" << std::endl; t_dst = DST_Clock::now();
 
@@ -11044,6 +11155,7 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
 
         dQ_dx_multi_fit(end_point_limit, flag_dQ_dx_fit_reg);
         traj_dump_fits("fit3");
+        vtx_dump("fit3");
         // doc sbnd_xin/docs/pr/108 Test A -- DEBUG-ONLY self-check, enabled by
         // WCT_DQDX_ASSOC_CHECK=1 (no config, no knob; unset => no code path).
         // Claim under test: the dQ/dx fit depends on the exclusion fit only

@@ -29,6 +29,7 @@
 #include "WireCellIface/IAnodePlane.h"
 #include "WireCellIface/IConfigurable.h"
 #include <random>
+#include <tuple>
 #include "WireCellIface/ITiling.h"
 #include "WireCellIface/IWirePlane.h"
 #include "WireCellUtil/NamedFactory.h"
@@ -997,5 +998,107 @@ TEST_CASE("truth point labeler: emit_truth_tensors false drops exactly truth_nu 
         const auto& b = off->tensors()->at(j++);
         REQUIRE(a->size() == b->size());
         CHECK(std::equal(a->data(), a->data() + a->size(), b->data()));
+    }
+}
+
+// pr_ml doc 87 realdata O282 test 2 (O293): primary_time -- per point, the Geant4 primary (train_targets._primary's walk
+// up mother_trackid) and its start time; off = the fixed key set.
+TEST_CASE("truth point labels: primary_time stores each point's Geant4 primary and its start time")
+{
+    auto s = make_setup();
+    Truth::DepoBlobAssocParams ap;
+    ap.speed = speed;
+    ap.keep_depos = true;
+    auto res = Truth::depo_blob_assoc(s.cluster, *s.depos->depos(), ap);
+    std::map<int, double> q_vis;
+    for (const auto& [vd, e] : res.blobs) {
+        for (const auto& [tid, qe] : e.by_track) q_vis[tid] += qe.first;
+    }
+    Truth::depo_position_f position = [&](const IDepo& d) { return reco_position(s, d); };
+    auto polylines = Truth::build_polylines(*s.depos->depos(), ap, position);
+    const auto& pfc = Truth::truth_pf_columns();
+    const int c_tid = Truth::column_index(pfc, "trackid"), c_mother = Truth::column_index(pfc, "mother_trackid");
+    const int c_t = Truth::column_index(pfc, "start_t");
+    // the fixture's two particles: 7 (mu) and 8 (p), both primaries; give them start times
+    auto table = [&](int mother_of_8) {
+        auto tt = make_table();
+        for (auto& r : tt.pf) {
+            if ((int)r[c_tid] == 7) r[c_t] = 1000.0;     // ns
+            if ((int)r[c_tid] == 8) { r[c_t] = 2000.0; r[c_mother] = mother_of_8; }
+        }
+        return tt;
+    };
+    // labels with primary_time on / off on a fresh tree; -> per point (tid, prim_tid, prim_t) of every blob node
+    auto run = [&](const Truth::TruthTable& tt, bool on, std::vector<std::tuple<int, int, double>>& rows, size_t& nkeys) {
+        auto pf = Truth::PFMerger(Truth::PFMergerParams{}).run(tt, q_vis);
+        Truth::PointLabelParams lp;
+        lp.tick = tick;
+        lp.primary_time = on;
+        auto root = make_tree(s);
+        Truth::label_live_tree(*root, s.cluster, *s.depos->depos(), res, tt, pf, polylines, lp, position);
+        for (auto* node : blob_nodes(*root)) {
+            const auto& tpc = node->value.local_pcs().at(Truth::truth_pc_name);
+            nkeys = tpc.keys().size();
+            if (!on) continue;
+            const auto tid = tpc.get("tid")->elements<int>();
+            const auto pt = tpc.get("prim_tid")->elements<int>();
+            const auto ts = tpc.get("prim_t")->elements<double>();
+            for (size_t i = 0; i < tid.size(); ++i) rows.emplace_back(tid[i], pt[i], ts[i]);
+        }
+        return lp;
+    };
+
+    SUBCASE("off: the fixed key set, meta without the knob")
+    {
+        std::vector<std::tuple<int, int, double>> rows;
+        size_t nkeys = 0;
+        auto lp = run(table(0), false, rows, nkeys);
+        CHECK(nkeys == Truth::truth_pc_keys().size());
+        CHECK(!lp.meta().isMember("primary_time"));
+    }
+    SUBCASE("on: exactly prim_tid / prim_t added; primaries are themselves, with their start times")
+    {
+        std::vector<std::tuple<int, int, double>> rows;
+        size_t nkeys = 0;
+        auto lp = run(table(0), true, rows, nkeys);
+        CHECK(nkeys == Truth::truth_pc_keys().size() + 2);
+        CHECK(lp.meta()["primary_time"].asBool());
+        size_t n7 = 0, n8 = 0;
+        for (const auto& [tid, pt, ts] : rows) {
+            if (tid < 0) { CHECK(pt == -1); CHECK(ts == 0.0); continue; }
+            CHECK(pt == tid);
+            if (tid == 7) { CHECK(ts == doctest::Approx(1000.0 * units::ns)); ++n7; }
+            if (tid == 8) { CHECK(ts == doctest::Approx(2000.0 * units::ns)); ++n8; }
+        }
+        CHECK(n7 > 0);
+        CHECK(n8 > 0);
+    }
+    SUBCASE("on: the walk -- 8's mother 7 makes 7 the primary of 8's points, with 7's time")
+    {
+        std::vector<std::tuple<int, int, double>> rows;
+        size_t nkeys = 0;
+        run(table(7), true, rows, nkeys);
+        size_t n8 = 0;
+        for (const auto& [tid, pt, ts] : rows) {
+            if (tid != 8) continue;
+            CHECK(pt == 7);
+            CHECK(ts == doctest::Approx(1000.0 * units::ns));
+            ++n8;
+        }
+        CHECK(n8 > 0);
+    }
+    SUBCASE("on: a dropped mother -- 8's mother 99 has no row: the walk ends on 99, its time is NaN")
+    {
+        std::vector<std::tuple<int, int, double>> rows;
+        size_t nkeys = 0;
+        run(table(99), true, rows, nkeys);
+        size_t n8 = 0;
+        for (const auto& [tid, pt, ts] : rows) {
+            if (tid != 8) continue;
+            CHECK(pt == 99);
+            CHECK(std::isnan(ts));
+            ++n8;
+        }
+        CHECK(n8 > 0);
     }
 }

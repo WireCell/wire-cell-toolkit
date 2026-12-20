@@ -89,6 +89,15 @@ namespace WireCell::Truth {
         /// Off = the key set of truth_pc_keys().  Recorded in meta() only
         /// when on.  Independent of end_by_pf_node (both use the node ends).
         bool end_distance{false};
+        /// pr_ml O282 test 2 (MC true t0 for clustering): also store, per
+        /// point, its Geant4 primary (truth key prim_tid: the last ancestor
+        /// walking mother_trackid to 0; a mother with no truth_pf row ends
+        /// the walk on that id, as truth/python/train_targets.py _primary)
+        /// and that primary's start time (prim_t, ns; NaN when the primary
+        /// has no truth_pf row; prim_tid -1 and prim_t 0 on a point with no
+        /// particle).  Read by ClusteringTruthT0.  Off = the key set of
+        /// truth_pc_keys().  Recorded in meta() only when on.
+        bool primary_time{false};
         /// The heat targets from the PF nodes (pr_ml doc 25 sec 4.2):
         /// v_heat_end from the point's own node end; v_heat_kink from the
         /// kinks of its own track-like node's root particle; v_heat_vtx
@@ -142,6 +151,7 @@ namespace WireCell::Truth {
                 m["end_radius_mm"] = end_radius / units::mm;
             }
             if (end_distance) m["end_distance"] = true;
+            if (primary_time) m["primary_time"] = true;
             if (heat_by_pf_node) m["heat_by_pf_node"] = true;
             if (kink_tracks_only) m["kink_tracks_only"] = true;
             if (time_tie_order) m["time_tie_order"] = true;

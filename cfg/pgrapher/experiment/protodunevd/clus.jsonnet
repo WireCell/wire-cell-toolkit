@@ -85,6 +85,9 @@ function (output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback
           truth_kink_tracks_only=false,
           // pr_ml doc 25 sec 4.2: TruthPointLabeler time_tie_order (C++ default false => key omitted)
           truth_time_tie_order=false,
+          // pr_ml O301 (O282 test 2, PD-VD): TruthPointLabeler primary_time -- per-point prim_tid / prim_t, read by
+          // ClusteringTruthT0 (C++ default false; false => key omitted => byte-identical compiled config)
+          truth_primary_time=false,
           // pr_ml doc 25 sec 6: PFMerger michel_capture_ke_min / michel_stopped_only (C++ default 0 / false => keys omitted)
           truth_michel_capture_ke_min=0, truth_michel_stopped_only=false,
           // pr_ml doc 25 sec 7: TruthPointLabeler real_assoc, the per-plane widths for the blobs the time-width run leaves empty
@@ -402,6 +405,8 @@ local clus_per_face (
                                                  [if truth_kink_tracks_only then 'kink_tracks_only']: true,
                                                  // pr_ml doc 25 sec 4.2: equal-time depos ordered along the track (C++ default false => key omitted)
                                                  [if truth_time_tie_order then 'time_tie_order']: true,
+                                                 // pr_ml O301: per-point Geant4 primary + its start time (C++ default false => key omitted)
+                                                 [if truth_primary_time then 'primary_time']: true,
                                                  // pr_ml doc 25 sec 7: real_assoc (key omitted when both widths are 0)
                                                  [if truth_real_tran_collection != 0 || truth_real_tran_induction != 0 then 'real_assoc']: {
                                                      extra_smear_tran_collection: truth_real_tran_collection, extra_smear_tran_induction: truth_real_tran_induction},
@@ -818,6 +823,18 @@ local clus_all_tpc (
     // own drift volume.  C++ default false.  false => key omitted =>
     // byte-identical config.
     bee_flash_cluster_anodes = false,
+    // pr_ml O301 (O282 test 2, PD-VD, MC only): a ClusteringTruthT0 visitor FIRST in this stage gives every labelled
+    // cluster its dominant Geant4 primary's start time as cluster_t0 and "flash" = 0, so switch_scope's T0 correction
+    // (with the job's trigger_offset_bot_us / trigger_offset_top_us = the lane's t_ref) places it at its true x.
+    // PD-VD's lane runs cathode_connect with use_flash_t0 = premerged = false, so no flash gate reads it here.
+    // Needs truth_point_label with truth_primary_time.  false => no visitor => byte-identical config.
+    truth_t0 = false,
+    // pr_ml O324 (rev f, MC only; datalane secs 6.134-6.138): with truth_t0, a SECOND ClusteringTruthT0 ("all_final",
+    // t0_only) LAST in this stage re-applies the same rule to the clusters' final membership and sets cluster_t0 only
+    // (no "flash", no main flag): the first instance's value is computed before cathode_connect's merges and was found
+    // carried to clusters of another membership (PD-HD: 69 of 1,612 labelled clusters).  false => no second visitor =>
+    // byte-identical compiled config.  Needs truth_t0.
+    truth_t0_restage = false,
     // Tip-touch relaxation for the cathode-crossing connector (see the
     // cm.cathode_connect call below).  null => the C++ defaults leave the
     // relaxation OFF, so the compiled config is byte-identical when unset.
@@ -874,6 +891,7 @@ local clus_all_tpc (
     // the group stage's provenance arrays survive into the saved pctree.
     save_assoc_id = false,
     ) = {
+    assert !truth_t0_restage || truth_t0 : 'truth_t0_restage needs truth_t0',
     local pcmerging = g.pnode({
         type: "PointTreeMerging",
         name: "clus_all_tpc",
@@ -900,7 +918,10 @@ local clus_all_tpc (
                                        pc_transforms=pcts,
                                        coords=common_corr_coords),
 
-    local cm_pipeline = [
+    local truth_t0_visitor = {type: "ClusteringTruthT0", name: "all", data: {grouping: "live", truth_pc: "truth"}},
+    local truth_t0_restage_visitor = {type: "ClusteringTruthT0", name: "all_final",
+                                      data: {grouping: "live", truth_pc: "truth", t0_only: true}},
+    local cm_pipeline = (if truth_t0 then [truth_t0_visitor] else []) + [
         cm_old.switch_scope(),
 
         // Cathode-crossing connector (SBND-tuned parameters as placeholder;
@@ -932,7 +953,7 @@ local clus_all_tpc (
                            crosser_conn_relax=cc_crosser_conn_relax,
                            crosser_pca_angle=cc_crosser_pca_angle,
                            cathode_band_dis=cc_cathode_band_dis),
-    ],
+    ] + (if truth_t0_restage then [truth_t0_restage_visitor] else []),
 
     local mabc = g.pnode({
         type: "MultiAlgBlobClustering",
@@ -1067,7 +1088,7 @@ local clus_all_tpc (
     per_face(anode, face=0, dump=true) :: clus_per_face(anode, face=face, dump=dump, bee_dir=bee_dir, runNo=runNo, subRunNo=subRunNo, eventNo=eventNo, stepped_center_fallback=stepped_center_fallback),
     per_apa(anode, dump=true, po_fast=false, dg_fast=false, dg_empty_view_unique=false) :: clus_per_apa(anode, dump=dump, bee_dir=bee_dir, runNo=runNo, subRunNo=subRunNo, eventNo=eventNo, stepped_center_fallback=stepped_center_fallback, po_fast=po_fast, dg_fast=dg_fast, dg_empty_view_unique=dg_empty_view_unique),
     per_group(anodes, group_name, dump=true, dg_fast=false, save_assoc_id=false) :: clus_per_group(anodes, group_name, dump=dump, bee_dir=bee_dir, runNo=runNo, subRunNo=subRunNo, eventNo=eventNo, dg_fast=dg_fast, save_assoc_id=save_assoc_id),
-    all_tpc(anodes, ngroups=2, dump=true, save_opflash=false, premerged=false, cc_tip_touch_cut=null, cc_tip_touch_angle_cut=null, cc_cathode_x_cut=5*wc.cm, cc_drift_cut=8*wc.cm, cc_dis_cut=5*wc.cm, cc_crosser_conn_relax=null, cc_crosser_pca_angle=null, cc_cathode_band_dis=null, bee_img_per_side=false, tensor_outname='', save_assoc_id=false, bee_beam_window_us=null, bee_flash_cluster_anodes=false) :: clus_all_tpc(anodes, ngroups=ngroups, dump=dump, bee_dir=bee_dir, runNo=runNo, subRunNo=subRunNo, eventNo=eventNo, save_opflash=save_opflash, premerged=premerged, cc_tip_touch_cut=cc_tip_touch_cut, cc_tip_touch_angle_cut=cc_tip_touch_angle_cut, cc_cathode_x_cut=cc_cathode_x_cut, cc_drift_cut=cc_drift_cut, cc_dis_cut=cc_dis_cut, cc_crosser_conn_relax=cc_crosser_conn_relax, cc_crosser_pca_angle=cc_crosser_pca_angle, cc_cathode_band_dis=cc_cathode_band_dis, bee_img_per_side=bee_img_per_side, tensor_outname=tensor_outname, save_assoc_id=save_assoc_id, bee_beam_window_us=bee_beam_window_us, bee_flash_cluster_anodes=bee_flash_cluster_anodes),
+    all_tpc(anodes, ngroups=2, dump=true, save_opflash=false, premerged=false, cc_tip_touch_cut=null, cc_tip_touch_angle_cut=null, cc_cathode_x_cut=5*wc.cm, cc_drift_cut=8*wc.cm, cc_dis_cut=5*wc.cm, cc_crosser_conn_relax=null, cc_crosser_pca_angle=null, cc_cathode_band_dis=null, bee_img_per_side=false, tensor_outname='', save_assoc_id=false, bee_beam_window_us=null, bee_flash_cluster_anodes=false, truth_t0=false, truth_t0_restage=false) :: clus_all_tpc(anodes, ngroups=ngroups, dump=dump, bee_dir=bee_dir, runNo=runNo, subRunNo=subRunNo, eventNo=eventNo, save_opflash=save_opflash, premerged=premerged, cc_tip_touch_cut=cc_tip_touch_cut, cc_tip_touch_angle_cut=cc_tip_touch_angle_cut, cc_cathode_x_cut=cc_cathode_x_cut, cc_drift_cut=cc_drift_cut, cc_dis_cut=cc_dis_cut, cc_crosser_conn_relax=cc_crosser_conn_relax, cc_crosser_pca_angle=cc_crosser_pca_angle, cc_cathode_band_dis=cc_cathode_band_dis, bee_img_per_side=bee_img_per_side, tensor_outname=tensor_outname, save_assoc_id=save_assoc_id, bee_beam_window_us=bee_beam_window_us, bee_flash_cluster_anodes=bee_flash_cluster_anodes, truth_t0=truth_t0, truth_t0_restage=truth_t0_restage),
     // Expose the DetectorVolumes node builder so the Q/L matching graph can
     // reference the SAME all-anode DV the clustering uses (deterministic by name).
     detector_volumes(anodes, face="") :: detector_volumes(anodes, face),

@@ -86,6 +86,9 @@ namespace WireCell {
             double m_dQdx_scale{0.1};
             double m_dQdx_offset{-1000};
             bool m_flag_skip_vertex{false};
+            // pr_ml doc 92 O352: T_rec_charge sub_cluster_id / real_cluster_id = cluster_id * 100000 + graph index
+            // (WireCellClus/PrSegmentId.h).  false = legacy * 1000 => byte-identical.
+            bool m_wide_sid{false};
             // Readout length in ticks, used only to clamp dead-channel time
             // ranges (an unbounded dead x extent converts to +-1e9 ticks).
             int m_nticks{10000};

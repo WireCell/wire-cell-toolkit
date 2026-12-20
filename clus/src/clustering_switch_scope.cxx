@@ -6,8 +6,11 @@
 #include "WireCellIface/IConfigurable.h"
 
 #include "WireCellUtil/NamedFactory.h"
+#include "WireCellUtil/Configuration.h"
 #include "WireCellUtil/Spdlog.h"
 #include "WireCellUtil/Logging.h"
+
+#include <algorithm>   // std::equal (carry_steiner's frame test)
 
 class ClusteringSwitchScope;
 WIRECELL_FACTORY(ClusteringSwitchScope, ClusteringSwitchScope,
@@ -29,7 +32,8 @@ static Log::logptr_t logger() {
 static void clustering_switch_scope(
         Grouping& live_grouping,
         IPCTransformSet::pointer pcts,
-        const std::string& correction_name
+        const std::string& correction_name,
+        bool carry_steiner
     );
 
 class ClusteringSwitchScope : public IConfigurable, public Clus::IEnsembleVisitor, private NeedPCTS {
@@ -40,6 +44,8 @@ public:
     void configure(const WireCell::Configuration& config) {
         NeedPCTS::configure(config);
         correction_name_ = convert<std::string>(config["correction_name"], "T0Correction");
+        // pr_ml doc 87b O180: C++ default false; absent key => nothing is extracted, compared or carried => byte-identical.
+        carry_steiner_ = get(config, "carry_steiner", carry_steiner_);
     }
 
     void visit(Ensemble& ensemble) const {
@@ -48,17 +54,22 @@ public:
             logger()->warn("ClusteringSwitchScope: no 'live' grouping found, skipping");
             return;
         }
-        clustering_switch_scope(*live_vec.at(0), m_pcts, correction_name_);
+        clustering_switch_scope(*live_vec.at(0), m_pcts, correction_name_, carry_steiner_);
     }
 
 private:
     std::string correction_name_{"T0Correction"};
+    // pr_ml doc 87b O180 / O192: carry each input cluster's "steiner_pc" and "steiner_edges" (the input tree's Steiner products)
+    // across separate(), onto the one part that holds all its blobs, when the T0 frame is unchanged; CreateSteinerGraph's
+    // reuse_steiner then uses them.  Default false.
+    bool carry_steiner_{false};
 };
 
 static void clustering_switch_scope(
     Grouping& live_grouping,
     const Clus::IPCTransformSet::pointer pcts,
-    const std::string& correction_name
+    const std::string& correction_name,
+    bool carry_steiner
 )
 {
     if (live_grouping.wpids().empty()) {
@@ -69,13 +80,62 @@ static void clustering_switch_scope(
     // Snapshot the cluster list before separation modifies the grouping.
     const std::vector<Cluster*> live_clusters = live_grouping.children();
 
+    // pr_ml doc 87b O180: the arrays the correction (re)writes on each blob's "3d" cloud (x_t0cor, plus y_cor / z_cor with a
+    // transverse offset).  Only looked up when carry_steiner is on.
+    std::vector<std::string> frame_names;
+    if (carry_steiner) frame_names = pcts->pc_transform(correction_name)->stored_array_names();
+    size_t n_with = 0, n_carried = 0, n_split = 0, n_frame = 0;
+
     for (Cluster* cluster : live_clusters) {
+        // pr_ml doc 87b O180 (carry_steiner, default off).  separate() below builds new part clusters and destroys this one, and
+        // Cluster::from() copies no node-local cloud, so the input tree's steiner_pc / steiner_edges would die here
+        // (o180_review.md sec 3a).  Take them out first (a move, not a copy), and the input's corrected arrays of every blob,
+        // to compare with what add_corrected_points() writes: equal bytes = the same T0 frame as the input build.  A missing
+        // array counts as a different frame (fail closed: the cluster is rebuilt).
+        WireCell::PointCloud::Tree::named_pointclouds_t carried;
+        std::vector<std::vector<std::byte>> frame_before;
+        bool frame_known = true;
+        const size_t nblobs_before = cluster->nchildren();
+        if (carry_steiner) {
+            auto& lpcs = cluster->local_pcs();
+            if (lpcs.count("steiner_pc") && lpcs.count("steiner_edges")) {
+                carried.insert(lpcs.extract("steiner_pc"));
+                carried.insert(lpcs.extract("steiner_edges"));
+                ++n_with;
+                for (Blob* blob : cluster->children()) {
+                    const auto& lpc_3d = blob->local_pcs().at("3d");
+                    for (const auto& name : frame_names) {
+                        if (!lpc_3d.has(name)) { frame_known = false; continue; }
+                        const auto by = lpc_3d.get(name)->bytes();
+                        frame_before.emplace_back(by.begin(), by.end());
+                    }
+                }
+            }
+        }
+
         // Apply the named correction to each blob's 3d point cloud.
         // Returns a per-blob filter flag: 1 if any corrected point is inside the
         // active detector volume, 0 otherwise.
         // add_corrected_points() dispatches to the appropriate IPCTransform and
         // raises RuntimeError for unrecognised correction names.
         const std::vector<int> filter_results = cluster->add_corrected_points(pcts, correction_name);
+
+        // pr_ml doc 87b O180: the frame test, blob by blob in child order, array by array in stored_array_names order.
+        bool frame_same = false;
+        if (!carried.empty() && frame_known) {
+            frame_same = true;
+            size_t k = 0;
+            for (Blob* blob : cluster->children()) {
+                const auto& lpc_3d = blob->local_pcs().at("3d");
+                for (const auto& name : frame_names) {
+                    const auto by = lpc_3d.get(name)->bytes();
+                    if (k >= frame_before.size() || by.size() != frame_before[k].size()
+                        || !std::equal(by.begin(), by.end(), frame_before[k].begin())) { frame_same = false; }
+                    ++k;
+                }
+            }
+            frame_same = frame_same && k == frame_before.size();
+        }
 
         // Carry the flash-merge per-blob provenance across the rebuild:
         // separate() -> from() copies scalars/flags/scopes but NOT node-local
@@ -151,5 +211,24 @@ static void clustering_switch_scope(
                 carve(src_carry[ic], carry_anames[ic]);
             }
         }
+
+        // pr_ml doc 87b O180: re-attach the input's Steiner products only to a cluster that comes through whole -- one part,
+        // holding every blob (separate() moves the blob nodes and keeps their order) -- in the input's T0 frame.  Otherwise they
+        // are dropped here, as they always were, and CreateSteinerGraph builds the cluster.
+        if (!carried.empty()) {
+            if (separated_clusters.size() != 1 || separated_clusters.begin()->second->nchildren() != nblobs_before) ++n_split;
+            else if (!frame_same) ++n_frame;
+            else {
+                auto& part_pcs = separated_clusters.begin()->second->local_pcs();
+                part_pcs.insert(carried.extract("steiner_pc"));
+                part_pcs.insert(carried.extract("steiner_edges"));
+                ++n_carried;
+            }
+        }
+    }
+    if (carry_steiner) {
+        logger()->info("clustering_switch_scope: carry_steiner: {} of {} cluster(s) carried their input steiner products; "
+                       "{} had them; refused: {} not whole after the switch, {} in a different T0 frame",
+                       n_carried, live_clusters.size(), n_with, n_split, n_frame);
     }
 }

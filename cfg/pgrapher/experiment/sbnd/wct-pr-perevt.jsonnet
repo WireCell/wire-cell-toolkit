@@ -66,6 +66,10 @@ function(
     // on a group run.  boost::format conversion -- use %1% when the id appears
     // more than once.  The RUNNER must create the directories.
     evt_subdir     = '',
+    // pr_ml O305 (SBND MC true t0): the per-face trigger_offset (us) of the PR job's DetectorVolumes -- the same value the
+    // clustering job used, so this job's switch_scope reproduces x_t0cor from the saved cluster_t0.  null (default) =>
+    // key omitted => byte-identical compiled config.
+    trigger_offset_us = null,
     // Same LAr TLAs as the Q/L job so the anode/params objects are identical.
     // DL/DT: sbndcode's production diffusion (wcsimsp_sbnd.fcl), restored
     // 2026-07-27, reverting the 6.5781/13.1349 retune of 2026-07-25 (docs/66).
@@ -3416,6 +3420,7 @@ function(
         rse_map=rse_map,
         evt_subdir=evt_subdir,
         reality=reality,
+        trigger_offset_us=trigger_offset_us,
     );
     // dQ/dx (e/cm, SBND 0.5 kV/cm) + range (detector-agnostic) LinterpFunctions.
     // Resolved through WIRECELL_PATH (was a relative '../particle_dataset.jsonnet'

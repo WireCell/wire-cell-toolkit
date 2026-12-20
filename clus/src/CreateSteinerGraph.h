@@ -93,6 +93,15 @@ namespace WireCell::Clus::Steiner {
         // built or attached, so a config without the key is byte-identical.
         bool m_graph_export{false};
 
+        // pr_ml doc 87b O180 / O192: reuse the input tree's Steiner products instead of the retile + Steiner build.  A processed
+        // cluster that carries "steiner_pc" and "steiner_edges" (put there by ClusteringSwitchScope's carry_steiner) gets its
+        // steiner_graph rebuilt from steiner_edges in row order -- the input build's add_edge sequence, so the same edge order,
+        // per-vertex adjacency order, orientation and float64 weights -- plus the src basic_pid graph the retile would have built
+        // (and with it src's excluded_points); the retile, the terminal dump, graph_export and the main probe are skipped for it.
+        // A cluster without valid carried products is built as before, after any carried cloud is erased (the transfer_pc trap).
+        // C++ default false = nothing is read, erased or skipped, so a config without the key is byte-identical.
+        bool m_reuse_steiner{false};
+
     public:
         CreateSteinerGraph();
         virtual ~CreateSteinerGraph();

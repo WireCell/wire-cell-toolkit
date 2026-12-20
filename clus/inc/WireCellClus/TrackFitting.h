@@ -251,6 +251,22 @@ namespace WireCell::Clus {
             // byte-identical.
             double fit_face_from_cells = 0;
 
+            // pr_ml O299 (datalane secs 6.80-6.81): > 0 = dQ_dx_multi_fit takes each point's and vertex's face from
+            // the trajectory fit's stored solve face (Fit::paf; with fit_face_from_cells, the face of its 2-D cells)
+            // for its projection, association, regulariser flags, vertex dx link and lifetime correction, instead of
+            // the containing face; a vertex whose neighbour is on another face gets an in-face half cell instead of
+            // no link; multi_trajectory_fit's post-examine paf takes the nearest fitted point's solve face.
+            // 0 (default) = off => byte-identical.
+            double dqdx_face_rule = 0;
+
+            // pr_ml O309 (datalane sec 6.115; O299 (c) alone, on every detector): > 0 = in dQ_dx_multi_fit's vertex
+            // dx link, a segment whose neighbour fit point (fits[1] / fits[n-2]) has another stored solve face (Fit::paf)
+            // than the vertex gives an in-face half cell of dis_end_point_ext along the segment instead of no link.  The
+            // link test itself (paf equality, the midpoint when equal) is today's.  Only the link changes: projection,
+            // association, flags and lifetime keep the containing face.  With dqdx_face_rule on, that rule's link governs.
+            // 0 (default) = off => byte-identical.
+            double dqdx_vertex_link_half_cell = 0;
+
             // doc sbnd_xin/docs/pr/107 -- dQ/dx-fit point retention (prototype
             // parity).  do_multi_tracking runs a THIRD form_map_graph pass
             // right before dQ_dx_multi_fit that the prototype does not have
@@ -1334,6 +1350,14 @@ namespace WireCell::Clus {
         int   m_traj_dump_call{0};
         int   m_traj_dump_stage{0};
         void  traj_dump_fits(const char* tag);
+
+        // pr_ml O310 vertex dump (debug only, env WCT_VTX_DUMP=<path>; unset => no code path): every vertex's fit point and
+        // original point, and every segment's end vertices and end fit points, with graph indices, at the start of
+        // do_multi_tracking ("in"), after organize_segments_path / _2nd / _3rd ("org1" / "org2" / "org3") and after each fit
+        // ("fit1", "fit2", "fit3" = after dQ_dx_multi_fit); plus one "reset" line per segment whose vertex fits
+        // check_and_reset_close_vertices finds < 0.01 cm apart.  Shares the WCT_TRAJ_DUMP call counter.
+        FILE* m_vtx_dump{nullptr};
+        void  vtx_dump(const char* tag);
 
         // doc pr/109 sec 9 exclusion-decision dump (debug only, env
         // WCT_EXCL_DUMP=<path>; unset => no code path).  update_association's

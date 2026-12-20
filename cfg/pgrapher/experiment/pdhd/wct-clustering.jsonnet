@@ -148,6 +148,14 @@ function(
     // pr_ml doc 25 sec 4.2 (owner 2026-10-24): with truth_heat_by_pf_node, kinks only from muons and charged hadrons.
     // C++ default false; false => key omitted => byte-identical.
     truth_kink_tracks_only = false,
+    // pr_ml doc 87 realdata O282 test 2 (MC only): per-point Geant4 primary + start time (TruthPointLabeler primary_time)
+    // and the ClusteringTruthT0 visitor in the all-TPC stage.  Both C++ / config default false; false => byte-identical.
+    // truth_t0 needs truth_point_label and truth_primary_time, and trigger_offset_us = the lane's t_ref.
+    truth_primary_time = false,
+    truth_t0 = false,
+    // pr_ml O324 (rev f, MC only): a second ClusteringTruthT0 (t0_only) LAST in the all-TPC stage re-stages cluster_t0 on
+    // the final membership (see clus.jsonnet clus_all_tpc).  Needs truth_t0.  false => byte-identical compiled config.
+    truth_t0_restage = false,
     // pr_ml doc 25 sec 4.2 (owner 2026-10-24): order a particle's equal-time depos along the track in every truth polyline
     // and for the PF node ends.  C++ default false; false => key omitted => byte-identical.
     truth_time_tie_order = false,
@@ -192,6 +200,7 @@ local clus_maker = clus(output_dir=output_dir, runNo=run, subRunNo=subrun, event
                         truth_end_by_pf_node=truth_end_by_pf_node, truth_end_radius=truth_end_radius_mm * wc.mm,
                         truth_end_distance=truth_end_distance, truth_heat_by_pf_node=truth_heat_by_pf_node,
                         truth_kink_tracks_only=truth_kink_tracks_only, truth_time_tie_order=truth_time_tie_order,
+                        truth_primary_time=truth_primary_time,
                         truth_michel_capture_ke_min=truth_michel_capture_ke_min_mev * wc.MeV, truth_michel_stopped_only=truth_michel_stopped_only,
                         truth_real_tran_collection=truth_real_tran_collection_mm * wc.mm, truth_real_tran_induction=truth_real_tran_induction_mm * wc.mm,
                         truth_refine_min_frac=truth_refine_min_frac);
@@ -233,9 +242,9 @@ local group_pipes = [group_pipe(gd) for gd in groups];
 // per-side clustering outputs still fan into the ngroups-way merge.
 local clus_all_tpc = if do_qlmatch
     then clus_maker.all_tpc(anodes, premerged=true, save_opflash=save_opflash, tensor_outname=save_tensors,
-                            save_assoc_id=clus_save_assoc_id)
+                            save_assoc_id=clus_save_assoc_id, truth_t0=truth_t0, truth_t0_restage=truth_t0_restage)
     else clus_maker.all_tpc(anodes, ngroups=ngroups, save_opflash=save_opflash, tensor_outname=save_tensors,
-                            save_assoc_id=clus_save_assoc_id);
+                            save_assoc_id=clus_save_assoc_id, truth_t0=truth_t0, truth_t0_restage=truth_t0_restage);
 
 // JOINT Q/L matching: both drift sides enter ONE QLMatching node (like SBND) so the
 // cross-cathode (xTPC) consistency pass can pair a cathode-crosser's two halves.  Per

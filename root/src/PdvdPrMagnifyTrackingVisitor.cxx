@@ -4,6 +4,7 @@
 // two-TPC channel scheme is copied from PdvdMagnifyTrackingVisitor.
 
 #include "WireCellRoot/PdvdPrMagnifyTrackingVisitor.h"
+#include "WireCellClus/PrSegmentId.h"   // pr_ml O352
 #include "WireCellRoot/UbooneMagnifyTrackingVisitor.h"  // WCPointTree
 
 #include <algorithm>
@@ -100,6 +101,7 @@ void Root::PdvdPrMagnifyTrackingVisitor::configure(const WireCell::Configuration
     m_dQdx_scale = get<double>(cfg, "dQdx_scale", 0.1);
     m_dQdx_offset = get<double>(cfg, "dQdx_offset", -1000);
     m_flag_skip_vertex = get<bool>(cfg, "flag_skip_vertex", false);
+    m_wide_sid = get<bool>(cfg, "wide_sid", m_wide_sid);   // pr_ml O352: false = legacy cluster_id * 1000 + index
     m_nticks = get<int>(cfg, "nticks", m_nticks);
     // doc 87: DEFAULT FALSE keeps tracking-pr.root byte-identical.
     m_save_in_scope = get<bool>(cfg, "save_in_scope", m_save_in_scope);
@@ -131,6 +133,7 @@ WireCell::Configuration Root::PdvdPrMagnifyTrackingVisitor::default_configuratio
     cfg["dQdx_scale"] = 0.1;
     cfg["dQdx_offset"] = -1000;
     cfg["flag_skip_vertex"] = false;
+    cfg["wide_sid"] = m_wide_sid;   // pr_ml O352
     cfg["nticks"] = 10000;
     return cfg;
 }
@@ -915,7 +918,8 @@ void Root::PdvdPrMagnifyTrackingVisitor::write_t_rec_data(TFile* output_tf, Clus
 
             point_tree.reco_cluster_id = cluster->get_cluster_id();   // cluster id ...
             point_tree.reco_ndf = cluster->get_cluster_id();
-            point_tree.reco_proto_cluster_id = seg->cluster()->get_cluster_id() * 1000 + static_cast<int>(seg->get_graph_index());
+            // pr_ml O352: wide_sid (default false) = cluster_id * 100000 + graph index; off = the legacy * 1000
+            point_tree.reco_proto_cluster_id = WireCell::Clus::pr_segment_id(seg->cluster()->get_cluster_id(), static_cast<int>(seg->get_graph_index()), m_wide_sid);
             point_tree.reco_flag_vertex = 0;
 
             // Determine track/shower flag

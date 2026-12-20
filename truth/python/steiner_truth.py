@@ -467,6 +467,35 @@ def edge_samples(R, a, b, step):
     return A[rep] + (B - A)[rep] * f[:, None], (L / n)[rep], rep
 
 
+def steiner_to_raw(tree, SP):
+    """O282 test 2: each cluster's Steiner points from x_t0cor back to raw x.  Per cluster and face (wpid), the 3d points
+    give the shift x - x_t0cor (one constant: x_corr = x_raw - dir v (cluster_t0 + trigger_offset), PCTransforms
+    T0Correction); a Steiner point takes its face's shift.  Refuses a cluster whose 3d shift is not constant on a face
+    (> 1e-3 mm spread) or a Steiner point on a face without 3d points of its cluster."""
+    co = tree["cluster_of"]; P3 = per_node(tree, "3d"); sh = {}
+    for nd, d in P3.items():
+        if "x_t0cor" not in d or "wpid" not in d:
+            continue
+        dx = np.asarray(d["x"], float) - np.asarray(d["x_t0cor"], float); wp = np.asarray(d["wpid"]).astype(np.int64)
+        for w in np.unique(wp).tolist():
+            sh.setdefault((int(co[nd]), int(w)), []).append(dx[wp == w])
+    shift = {}
+    for k, v in sh.items():
+        v = np.concatenate(v)
+        if np.ptp(v) > 1e-3:
+            raise SystemExit(f"steiner_to_raw: cluster {k[0]} face wpid {k[1]}: x - x_t0cor not constant ({np.ptp(v):.4f} mm)")
+        shift[k] = float(np.median(v))
+    out = {}
+    for cl, sp in SP.items():
+        wp = np.asarray(sp["wpid"]).astype(np.int64); x = np.asarray(sp["x_t0cor"], float).copy()
+        for w in np.unique(wp).tolist():
+            if (int(cl), int(w)) not in shift:
+                raise SystemExit(f"steiner_to_raw: cluster {cl}: no 3d points on the Steiner points' face wpid {w}")
+            x[wp == w] += shift[(int(cl), int(w))]
+        out[cl] = dict(sp, x_t0cor=x)          # the key keeps its name: label_cluster reads coords[0]; its values are now raw x
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pctree", required=True)
@@ -485,6 +514,12 @@ def main():
     ap.add_argument("--tie-order", action="store_true", help="order equal-time depos along the track (pr_ml doc 25 sec 7; default off)")
     ap.add_argument("--xcheck-skip-near-x", type=float, default=None, help="leave points within --xcheck-skip-mm of this x (mm; the cathode: the C++ polylines stop there, this one crosses it, pr_ml doc 33 sec 8.15 / doc 37 sec 9) out of the d_traj cross-check; labels unchanged; default off")
     ap.add_argument("--xcheck-skip-mm", type=float, default=15.0)
+    ap.add_argument("--steiner-raw", action="store_true",
+                    help="pr_ml doc 87 realdata O282 test 2: put the Steiner points (stored in the T0-corrected x_t0cor) back in "
+                         "the raw frame before labelling them, by each cluster's own per-face shift x - x_t0cor of its 3d points "
+                         "(T0Correction moves a cluster's points on one face by one constant); needed when MC clusters carry a "
+                         "nonzero cluster_t0 or trigger_offset, where x_t0cor != raw x.  Default off: the stored behaviour, and the "
+                         "json 'inputs' omit the key (byte-identical output)")
     ap.add_argument("--event", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -510,7 +545,10 @@ def main():
     vtx = true_vertices(ptrajs, 1 * CM, prm["dv"])
     nuv = nu_vertices(truth, trajs)
     SP, ST, SE = per_node(tree, "steiner_pc"), per_node(tree, "steiner_truth"), per_node(tree, "steiner_edges")
-    res = {"event": a.event, "params": prm, "inputs": vars(a), **tinfo,
+    if a.steiner_raw:
+        SP = steiner_to_raw(tree, SP)
+    inputs = {k: v for k, v in vars(a).items() if not (k == "steiner_raw" and not v)}   # off: the stored key set
+    res = {"event": a.event, "params": prm, "inputs": inputs, **tinfo,
            "ntracks": len(trajs), "nparticles": len(ptrajs), "max_segment_mm": field.maxseg, "n_true_vertices": len(vtx), "n_nu_vertices": len(nuv)}
     if not ST:
         res["error"] = "no steiner_truth cloud in the dump"

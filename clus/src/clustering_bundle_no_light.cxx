@@ -25,7 +25,14 @@
 // to one of the listed interactions form the bundle; the main is the longest
 // of them, and every other cluster is left unmatched (main/associated 0,
 // matched_flash_gid -1, as QLMatching leaves a cluster without a flash).
-// truth_iids empty (the default) => the legacy everything-bundle, unchanged.  A NEW component: absent from every existing pipeline => no
+// truth_iids empty (the default) => the legacy everything-bundle, unchanged.
+//
+// pr_ml doc 92 O350 (Xin, 2026-11-30: "Fit keeps cluster_t0"): keep_existing_t0 (default false).  When true, a
+// cluster that already carries a finite cluster_t0 scalar (e.g. a true-t0 pctree read by the PR fit lane) keeps
+// it; only a cluster without one gets the configured t0.  Flags, gid and the main choice are written exactly as
+// before.  The fit lane runs this visitor ahead of switch_scope, so with the knob off every cluster_t0 becomes 0
+// and the T0-corrected scope moves each cluster by trigger_offset alone (pr_ml datalane sec 6.182).  Off =>
+// byte-identical (the t0 write is the only line the knob guards).  A NEW component: absent from every existing pipeline => no
 // other detector's output changes.  Deterministic: tree order, ties broken by
 // npoints then cluster id (never pointer order).
 
@@ -43,6 +50,8 @@
 #include "WireCellUtil/Exceptions.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <vector>
 
 class ClusteringBundleNoLight;
@@ -72,6 +81,7 @@ public:
         for (const auto& v : config["truth_iids"]) m_truth_iids.push_back(v.asInt());
         m_truth_pc = get<std::string>(config, "truth_pc", m_truth_pc);
         m_truth_min_frac = get<double>(config, "truth_min_frac", m_truth_min_frac);
+        m_keep_existing_t0 = get<bool>(config, "keep_existing_t0", m_keep_existing_t0);   // pr_ml O350: false = legacy
         if (m_bundle_gid < 0 || m_bundle_gid >= 1000000) {
             THROW(ValueError() << errmsg{"ClusteringBundleNoLight: bundle_gid must be in [0, 1000000)"});
         }
@@ -87,6 +97,7 @@ public:
         for (int v : m_truth_iids) cfg["truth_iids"].append(v);
         cfg["truth_pc"] = m_truth_pc;
         cfg["truth_min_frac"] = m_truth_min_frac;
+        cfg["keep_existing_t0"] = m_keep_existing_t0;   // pr_ml O350
         return cfg;
     }
 
@@ -146,6 +157,16 @@ public:
             }
         }
 
+        // pr_ml O350: the t0 write, skipped for a cluster that keeps its own (keep_existing_t0 only)
+        size_t n_kept_t0 = 0;
+        auto write_t0 = [&](Cluster* cluster) {
+            if (m_keep_existing_t0 &&
+                std::isfinite(cluster->get_scalar<double>("cluster_t0", std::numeric_limits<double>::quiet_NaN()))) {
+                ++n_kept_t0;
+                return;
+            }
+            cluster->set_cluster_t0(m_cluster_t0);
+        };
         for (size_t ic = 0; ic < clusters.size(); ++ic) {
             Cluster* cluster = clusters[ic];
             const bool is_main = (cluster == main);
@@ -153,14 +174,18 @@ public:
                 cluster->set_flag(Flags::main_cluster, 0);
                 cluster->set_flag(Flags::associated_cluster, 0);
                 cluster->set_scalar<int>("matched_flash_gid", -1);
-                cluster->set_cluster_t0(m_cluster_t0);
+                write_t0(cluster);
                 continue;
             }
             cluster->set_flag(Flags::main_cluster, is_main ? 1 : 0);
             cluster->set_flag(Flags::associated_cluster, is_main ? 0 : 1);
             if (m_flag_beam_flash) cluster->set_flag(Flags::beam_flash, 1);
             cluster->set_scalar<int>("matched_flash_gid", m_bundle_gid);
-            cluster->set_cluster_t0(m_cluster_t0);
+            write_t0(cluster);
+        }
+        if (m_keep_existing_t0) {
+            logger()->info("ClusteringBundleNoLight: keep_existing_t0: {} of {} cluster(s) kept their cluster_t0",
+                           n_kept_t0, clusters.size());
         }
         if (!m_truth_iids.empty()) {
             logger()->info("ClusteringBundleNoLight: truth_iids: {} of {} cluster(s) in the bundle", nbundle,
@@ -186,6 +211,8 @@ private:
     std::vector<int> m_truth_iids;
     std::string m_truth_pc{"truth"};
     double m_truth_min_frac{0.5};
+    // pr_ml doc 92 O350: false = legacy (every cluster gets m_cluster_t0)
+    bool m_keep_existing_t0{false};
 };
 
 // Local Variables:

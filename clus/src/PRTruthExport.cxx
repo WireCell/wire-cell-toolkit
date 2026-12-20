@@ -19,7 +19,7 @@
 // clouds of the segment's cluster:
 //
 //   pr_segments    one row per segment:
-//     seg_id       cluster_id*1000 + segment id (graph index when unset):
+//     seg_id       cluster_id*1000 + segment id (graph index when unset; *100000 with wide_sid, pr_ml O352):
 //                  the id of PrDisplayDump's segments[] / showers[].id and of
 //                  the Bee particle-flow tree
 //     seg_gidx     graph index
@@ -46,6 +46,7 @@
 // Deterministic: candidates in slot order, segments in graph order, clusters
 // in tree order.
 
+#include "WireCellClus/PrSegmentId.h"   // pr_ml O352
 #include "WireCellClus/IEnsembleVisitor.h"
 #include "WireCellClus/Facade_Grouping.h"
 #include "WireCellClus/Facade_Cluster.h"
@@ -81,12 +82,13 @@ static Log::logptr_t logger() {
 
 namespace {
     // PrDisplayDump.cxx pf_node_id (the Bee producer's encoding), duplicated.
-    int seg_display_id(const PR::SegmentPtr& seg)
+    // pr_ml O352: wide (the wide_sid knob, default false) = cluster_id * 100000 + id; off = the legacy * 1000
+    int seg_display_id(const PR::SegmentPtr& seg, bool wide)
     {
         int sid = seg->id();
         if (sid < 0) sid = static_cast<int>(seg->get_graph_index());
         const auto* cl = seg->cluster();
-        return cl ? cl->get_cluster_id() * 1000 + sid : sid;
+        return cl ? WireCell::Clus::pr_segment_id(cl->get_cluster_id(), sid, wide) : sid;
     }
 
     struct Rows {
@@ -110,6 +112,9 @@ public:
         // pr_ml doc 92 (O9): false = legacy (no column); true adds pr_segments column seg_ext_id (Segment::ext_id, -1 when
         // the segment did not come from an external graph file or TaggerCheckNeutrino's pr_external_seg_ids was off).
         m_seg_ext_id = get<bool>(config, "seg_ext_id", m_seg_ext_id);
+        // pr_ml doc 92 O352: seg_id = cluster_id * 100000 + segment id (WireCellClus/PrSegmentId.h); false = legacy * 1000.
+        // Set together with the PR tracking writers' wide_sid: the label join reads both.
+        m_wide_sid = get<bool>(config, "wide_sid", m_wide_sid);
     }
 
     WireCell::Configuration default_configuration() const {
@@ -119,6 +124,7 @@ public:
         cfg["out_segments"] = m_out_segments;
         cfg["out_points"] = m_out_points;
         cfg["seg_ext_id"] = m_seg_ext_id;   // pr_ml doc 92 (O9): false = legacy
+        cfg["wide_sid"] = m_wide_sid;       // pr_ml doc 92 O352: false = legacy
         return cfg;
     }
 
@@ -161,7 +167,7 @@ public:
                 if (!cl || !in_grouping.count(cl)) { ++nseg_nocluster; continue; }
                 ++nseg;
                 Rows& r = rows[cl];
-                const int sid = seg_display_id(seg);
+                const int sid = seg_display_id(seg, m_wide_sid);
                 const auto dpc = seg->dpcloud(m_assoc_cloud);
                 const auto& gind = seg->global_indices(m_assoc_cloud);
                 const size_t ncloud = dpc ? dpc->npoints() : 0;
@@ -268,6 +274,7 @@ private:
     std::string m_grouping{"live"};
     std::string m_assoc_cloud{"associate_points"};
     bool m_seg_ext_id{false};   // pr_ml doc 92 (O9)
+    bool m_wide_sid{false};   // pr_ml doc 92 O352: false = legacy cluster_id * 1000
     std::string m_out_segments{"pr_segments"};
     std::string m_out_points{"pr_seg_points"};
 };
