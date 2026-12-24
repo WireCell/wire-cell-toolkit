@@ -8,11 +8,11 @@
 using namespace WireCell;
 using namespace WireCell::Clus;
 
-double Mlpr::network_x(double x_corrected, int dirx, const InputSettings& cfg)
+double Mlpr::network_x(double x_corrected, int dirx, const Frame& frame, double extra_time)
 {
-    const double shift = dirx * cfg.speed * cfg.trigger_offset;
+    const double shift = dirx * frame.speed * frame.trigger_offset;
     const double x = through_float(x_corrected + shift) - shift;
-    return cfg.extra_time == 0.0 ? x : x - dirx * cfg.speed * cfg.extra_time;
+    return extra_time == 0.0 ? x : x - dirx * frame.speed * extra_time;
 }
 
 double Mlpr::median_of(std::vector<double> v)
@@ -30,12 +30,16 @@ Mlpr::NetworkInput Mlpr::network_input(const InputPoints& pts, const InputSettin
     bool same = pts.y.size() == n && pts.z.size() == n && pts.dirx.size() == n && pts.no_single_blob.size() == n;
     for (const auto& q : pts.charge) same = same && q.size() == n;
     for (const auto& e : pts.error) same = same && e.size() == n;
-    if (!same) raise<ValueError>("Mlpr::network_input: the arrays of the points differ in length");
-    if (!(cfg.speed > 0 && cfg.lifetime > 0 && cfg.unit > 0) || cfg.volumes.empty()) {
+    if (!same || !(pts.frame.empty() || pts.frame.size() == n)) raise<ValueError>("Mlpr::network_input: the arrays of the points differ in length");
+    bool moving = !cfg.frames.empty();
+    for (const auto& f : cfg.frames) moving = moving && f.speed > 0;
+    if (!(moving && cfg.lifetime > 0 && cfg.unit > 0) || cfg.volumes.empty()) {
         raise<ValueError>("Mlpr::network_input: speed, lifetime, unit and the drift volumes must be given");
     }
     NetworkInput out;
     if (n == 0) return out;
+
+    const auto frame_of = [&](size_t i) -> const Frame& { return cfg.frames.at(pts.frame.empty() ? 0 : pts.frame[i]); };
 
     // positions: round first, then centre
     std::array<std::vector<double>, 3> pos;
@@ -44,7 +48,7 @@ Mlpr::NetworkInput Mlpr::network_input(const InputPoints& pts, const InputSettin
         if (pts.dirx[i] != 1 && pts.dirx[i] != -1) raise<ValueError>("Mlpr::network_input: drift direction %d of point %d", pts.dirx[i], i);
         // a cluster without a flash carries the time -1e12 (QLMatching): its corrected x is no position.  Centring could hide it.
         if (!(std::abs(pts.x[i]) < 1e5)) raise<ValueError>("Mlpr::network_input: corrected x of point %d is %f mm; does its cluster have a time?", i, pts.x[i]);
-        pos[0][i] = network_x(pts.x[i], pts.dirx[i], cfg);
+        pos[0][i] = network_x(pts.x[i], pts.dirx[i], frame_of(i), cfg.extra_time);
         pos[1][i] = through_float(pts.y[i]);
         pos[2][i] = through_float(pts.z[i]);
     }
@@ -68,7 +72,7 @@ Mlpr::NetworkInput Mlpr::network_input(const InputPoints& pts, const InputSettin
             if (std::abs(x - lo) <= edge || std::abs(x - hi) <= edge) out.near_edge[i] = 1;
             if (held || x < lo || x > hi) continue;
             held = true;
-            t = v.dirx * (x - v.x_response) / cfg.speed;
+            t = v.dirx * (x - v.x_response) / frame_of(i).speed;
         }
         if (!held) ++out.in_no_volume;
         const double factor = std::exp(std::max(t, 0.0) / (1000.0 * cfg.lifetime));

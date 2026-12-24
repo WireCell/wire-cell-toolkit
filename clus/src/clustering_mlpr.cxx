@@ -124,22 +124,25 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
                                      get(j, "x_cathode", 0.0) / units::mm});
         }
 
-        // one drift speed and one trigger offset for the whole detector, as the reference has them
-        bool first = true;
+        // the drift speed and the trigger offset of each face, as the T0 correction takes them; equal ones once.  The reference has one pair
+        // for a detector; ProtoDUNE-VD data can have one for the bottom and one for the top.
+        m_set.frames.clear();
+        m_frame.clear();
         for (const auto& [id, _] : m_dv->wpident_faces()) {
             const auto md = m_dv->metadata(WirePlaneId(id));
-            const double speed = md["drift_speed"].asDouble() / (units::mm / units::us);
-            const double offset = (md.isMember("trigger_offset") ? md["trigger_offset"].asDouble() : 0.0) / units::us;
-            if (!first && (speed != m_set.speed || offset != m_set.trigger_offset)) {
-                raise<ValueError>("ClusteringMlpr: the detector volumes have more than one drift speed or trigger offset");
+            const Mlpr::Frame f{md["drift_speed"].asDouble() / (units::mm / units::us),
+                                (md.isMember("trigger_offset") ? md["trigger_offset"].asDouble() : 0.0) / units::us};
+            if (!(f.speed > 0)) {
+                raise<ValueError>("ClusteringMlpr: the detector volumes give no drift speed; they must be configured before this component");
             }
-            m_set.speed = speed;
-            m_set.trigger_offset = offset;
-            first = false;
+            auto it2 = std::find(m_set.frames.begin(), m_set.frames.end(), f);
+            const WirePlaneId w(id);
+            m_frame[{w.apa(), w.face()}] = it2 - m_set.frames.begin();
+            if (it2 == m_set.frames.end()) m_set.frames.push_back(f);
         }
-        if (!(m_set.speed > 0)) {
-            raise<ValueError>("ClusteringMlpr: the detector volumes give no drift speed; they must be configured before this component");
-        }
+        if (m_set.frames.empty()) raise<ValueError>("ClusteringMlpr: the detector volumes hold no face");
+        std::string moves;
+        for (const auto& f : m_set.frames) moves += fmt::format("{}{} mm/us, trigger offset {} us", moves.empty() ? "" : " and ", f.speed, f.trigger_offset);
 
         m_forward = nullptr;
         const auto fwd = get<std::string>(cfg, "forward", "");
@@ -154,9 +157,9 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
             if (!m_forward) raise<ValueError>("ClusteringMlpr: pair_weights without forward");
             m_pairs = load_pairs(pairs);
         }
-        log->debug("detector {}: speed {} mm/us, trigger offset {} us, lifetime {} ms, unit {}, extra time {} us, {} drift volumes; network \"{}\", "
+        log->debug("detector {}: speed {}, lifetime {} ms, unit {}, extra time {} us, {} drift volumes; network \"{}\", "
                    "pair network \"{}\"",
-                   det, m_set.speed, m_set.trigger_offset, m_set.lifetime, m_set.unit, m_set.extra_time, m_set.volumes.size(), fwd, pairs);
+                   det, moves, m_set.lifetime, m_set.unit, m_set.extra_time, m_set.volumes.size(), fwd, pairs);
     }
 
     virtual void visit(Ensemble& ensemble) const
@@ -266,6 +269,8 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         p.y.push_back(raw[1] / units::mm);
         p.z.push_back(raw[2] / units::mm);
         p.dirx.push_back(dirx);
+        const WirePlaneId w(wpid);
+        p.frame.push_back(m_frame.at({w.apa(), w.face()}));    // direction() has refused an unknown face before
         p.charge[0].push_back(q);
         for (int k = 0; k < 3; ++k) p.charge[1 + k].push_back(qe[k]);
         for (int k = 0; k < 3; ++k) p.error[k].push_back(qe[3 + k]);
@@ -426,6 +431,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
     std::string m_seed_text;
     std::string m_dump;
     Mlpr::InputSettings m_set;
+    std::map<std::pair<int, int>, int> m_frame;    // APA and face -> entry of m_set.frames
     std::array<double, 7> m_class_weights{};
     ITensorForward::pointer m_forward;
     std::optional<Mlpr::PairNet> m_pairs;

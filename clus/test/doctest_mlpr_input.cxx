@@ -13,8 +13,7 @@ namespace {
     {
         Mlpr::InputSettings s;
         s.detector = Mlpr::Detector::sbnd;
-        s.speed = 2.0;
-        s.trigger_offset = 10.0;
+        s.frames = {{2.0, 10.0}};
         s.lifetime = 1.0;    // ms
         s.unit = 100.0;
         s.volumes = {{+1, 0.0, -10.0, 2000.0}};
@@ -57,13 +56,10 @@ TEST_CASE("mlpr position: rounded in the frame without the trigger offset, then 
 {
     const auto cfg = settings();
     const double x = 1234.56789012345;
-    CHECK(Mlpr::network_x(x, 1, cfg) == double(float(x + 20.0)) - 20.0);
-    CHECK(Mlpr::network_x(x, -1, cfg) == double(float(x - 20.0)) + 20.0);
-    auto hd = cfg;
-    hd.trigger_offset = 0;
-    hd.extra_time = 1.819;
-    CHECK(Mlpr::network_x(x, 1, hd) == double(float(x)) - 2.0 * 1.819);
-    CHECK(Mlpr::network_x(x, -1, hd) == double(float(x)) + 2.0 * 1.819);
+    CHECK(Mlpr::network_x(x, 1, {2.0, 10.0}) == double(float(x + 20.0)) - 20.0);
+    CHECK(Mlpr::network_x(x, -1, {2.0, 10.0}) == double(float(x - 20.0)) + 20.0);
+    CHECK(Mlpr::network_x(x, 1, {2.0, 0.0}, 1.819) == double(float(x)) - 2.0 * 1.819);
+    CHECK(Mlpr::network_x(x, -1, {2.0, 0.0}, 1.819) == double(float(x)) + 2.0 * 1.819);
 
     const auto in = Mlpr::network_input(points({0, 1000, 3000, 4000}), cfg);
     REQUIRE(in.size() == 4);
@@ -133,4 +129,32 @@ TEST_CASE("mlpr edge of a volume is marked; bad input is refused; an empty event
     auto bad = cfg;
     bad.volumes.clear();
     CHECK_THROWS(Mlpr::network_input(points({1}), bad));
+}
+
+TEST_CASE("mlpr frames: each point is rounded and corrected with the offset and speed of its own volume")
+{
+    auto cfg = settings();
+    cfg.frames = {{2.0, 10.0}, {1.5, -7.3}};
+    auto p = points({100.123456789, 100.123456789, 500, 900});
+    p.frame = {0, 1, 0, 1};
+    const auto in = Mlpr::network_input(p, cfg);
+    const double a = Mlpr::network_x(p.x[0], 1, cfg.frames[0]), b = Mlpr::network_x(p.x[1], 1, cfg.frames[1]);
+    CHECK(a != b);
+    CHECK(in.x[0] == float((a - in.median[0]) / 1000));
+    CHECK(in.x[3] == float((b - in.median[0]) / 1000));
+    // drift times of 900 mm at 1.5 mm/us, not at 2
+    CHECK(row(in, 3)[4] == doctest::Approx(std::log1p(std::exp(900 / 1.5 / 1000))).epsilon(1e-6));
+    // one frame, given or not given per point, is the same
+    cfg.frames.pop_back();
+    p.frame = {0, 0, 0, 0};
+    const auto one = Mlpr::network_input(p, cfg);
+    p.frame.clear();
+    CHECK(Mlpr::network_input(p, cfg).f == one.f);
+    // bad input
+    p.frame = {0, 0};
+    CHECK_THROWS(Mlpr::network_input(p, cfg));
+    p.frame = {0, 0, 0, 5};
+    CHECK_THROWS(Mlpr::network_input(p, cfg));
+    cfg.frames.clear();
+    CHECK_THROWS(Mlpr::network_input(points({1}), cfg));
 }

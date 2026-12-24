@@ -33,10 +33,16 @@ namespace WireCell::Clus::Mlpr {
         double x_anode{0}, x_cathode{0};
     };
 
-    struct InputSettings {
-        Detector detector{Detector::pdhd};
+    /// What the job's T0 correction took off the raw x of a point, beside the cluster's own time.
+    struct Frame {
         double speed{0};             // drift speed, mm/us
         double trigger_offset{0};    // us, the job's own: contained in the corrected x
+        bool operator==(const Frame& o) const { return speed == o.speed && trigger_offset == o.trigger_offset; }
+    };
+
+    struct InputSettings {
+        Detector detector{Detector::pdhd};
+        std::vector<Frame> frames;    // one for the whole detector, or several: ProtoDUNE-VD data can have one for the bottom and one for the top
         double lifetime{0};          // ms
         double unit{0};              // median charge per point in the training: belongs to the network
         double extra_time{0};        // us, taken off x as well: 1.819 on FD-HD, else 0
@@ -48,6 +54,7 @@ namespace WireCell::Clus::Mlpr {
         std::vector<double> x;                       // corrected for the cluster's time and the trigger offset
         std::vector<double> y, z;                    // raw
         std::vector<int> dirx;                       // drift direction, +1 or -1
+        std::vector<int> frame;                      // the point's entry in InputSettings::frames; empty = the first for all
         std::array<std::vector<double>, 4> charge;    // total, U, V, W
         std::array<std::vector<double>, 3> error;     // U, V, W; 1e11 or more = dead plane
         std::vector<char> no_single_blob;            // the point's cell is not exactly one saved blob: dead planes are cleared
@@ -76,7 +83,7 @@ namespace WireCell::Clus::Mlpr {
     inline bool is_dead(double error) { return static_cast<float>(error) >= 1e11f; }
 
     /// x of a point as the network has it, before centring: the corrected x, rounded in the frame without the trigger offset.
-    double network_x(double x_corrected, int dirx, const InputSettings& cfg);
+    double network_x(double x_corrected, int dirx, const Frame& frame, double extra_time = 0);
 
     /// The median of the values, numpy's: with an even number the mean of the two middle ones.  Throws ValueError when empty.
     double median_of(std::vector<double> v);

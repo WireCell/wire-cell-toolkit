@@ -31,8 +31,7 @@ namespace {
         const double unit[] = {4175.9404296875, 8626.2919921875, 4521.4755859375, 3333.17529296875, 6973.53076171875};
         Mlpr::InputSettings s;
         s.detector = static_cast<Mlpr::Detector>(det);
-        s.speed = speed[det];
-        s.trigger_offset = offset[det];
+        s.frames = {{speed[det], offset[det]}};
         s.lifetime = life[det];
         s.unit = unit[det];
         s.extra_time = det == 3 ? 1.819 : 0.0;
@@ -78,7 +77,7 @@ int main(int argc, char* argv[])
             const auto dir = r.ints("pt_dir"), pop = g.ints("pop"), valid = r.ints("tgt_frame_valid");
             p.dirx.assign(dir.begin(), dir.end());
             p.x = wide("pt_x");
-            for (size_t i = 0; i < p.x.size(); ++i) p.x[i] -= p.dirx[i] * cfg.speed * cfg.trigger_offset;
+            for (size_t i = 0; i < p.x.size(); ++i) p.x[i] -= p.dirx[i] * cfg.frames[0].speed * cfg.frames[0].trigger_offset;
             p.y = wide("pt_y");
             p.z = wide("pt_z");
             p.charge = {wide("pt_q"), wide("pt_uq"), wide("pt_vq"), wide("pt_wq")};
