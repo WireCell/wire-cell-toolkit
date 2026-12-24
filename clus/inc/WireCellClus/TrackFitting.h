@@ -172,6 +172,22 @@ namespace WireCell::Clus {
             // half are rounded up, so that such a point always goes the same way.  0 (default) = off => byte-identical.
             double steady = 0;
 
+            // pr_ml doc 119 (O804) -- the smoothing of the charge at a track's end (dQ_dx_multi_fit).  Between two neighbours the smoothing
+            // asks for a small bend of dQ/dx, but the last point has one neighbour only, and there it asks for a small step: a stopping
+            // proton's bright end is pulled down.  This factor stands on the overlap part of that one row; the part for dead planes
+            // stays.  1 (default) = as before => byte-identical; 0 = no pull on the last point.
+            double dqdx_end_smooth = 1;
+            double dqdx_end_smooth_len = 0;   // mm: the factor also stands on the points this far from the end along the track; 0 = the last one alone
+
+            // pr_ml doc 119 (O804) -- points without a charge cell (dQ_dx_multi_fit).  Only the smoothing holds them, and along a stretch of
+            // them it allows a straight line of any slope: the charge can run away to a thousand times the typical one.  > 0: such a point is
+            // also drawn to zero, with this weight against the smoothing's own (its weight at a point without any live plane is 1.5).  A
+            // stretch much longer than about sqrt(1.5 / weight) points then falls to zero, a shorter one is still bridged.  0 (default) =
+            // off => byte-identical.
+            double dqdx_empty_anchor = 0;
+            double dqdx_end_err_len = 0;      // mm, multi-track charge fit (pr_ml doc 119, O807): cells of a track's last stretch of this length get an error that does not grow with their charge, for the solve alone; 0 = off, bit for bit as before
+            double dqdx_empty_part = 0;       // with dqdx_empty_anchor: a point counts as empty when its cells carry less than this part of the median point's; 0 = none at all
+
             // doc pdvd/111 -- SEED RE-CENTRING before the first trajectory_fit
             // pass.  The fit only refines a point inside its association window
             // (~1.1 cm on pass 1, ~0.5 cm on pass 2) and the area smoothing

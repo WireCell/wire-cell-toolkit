@@ -381,6 +381,16 @@ void TrackFitting::set_parameter(const std::string& name, double value) {
         m_params.assoc_cont_center = value;
     } else if (name == "steady") {                     // pr_ml doc 117
         m_params.steady = value;
+    } else if (name == "dqdx_end_smooth") {            // pr_ml doc 119
+        m_params.dqdx_end_smooth = value;
+    } else if (name == "dqdx_end_smooth_len") {        // pr_ml doc 119
+        m_params.dqdx_end_smooth_len = value;
+    } else if (name == "dqdx_end_err_len") {           // pr_ml doc 119
+        m_params.dqdx_end_err_len = value;
+    } else if (name == "dqdx_empty_anchor") {          // pr_ml doc 119
+        m_params.dqdx_empty_anchor = value;
+    } else if (name == "dqdx_empty_part") {            // pr_ml doc 119
+        m_params.dqdx_empty_part = value;
     } else if (name == "traj_tie_len_2nd") {           // pr_ml doc 110
         m_params.traj_tie_len_2nd = value;
     } else if (name == "traj_tie_bend") {              // pr_ml doc 110
@@ -543,6 +553,16 @@ double TrackFitting::get_parameter(const std::string& name) const {
         return m_params.assoc_cont_center;
     } else if (name == "steady") {                     // pr_ml doc 117
         return m_params.steady;
+    } else if (name == "dqdx_end_smooth") {            // pr_ml doc 119
+        return m_params.dqdx_end_smooth;
+    } else if (name == "dqdx_end_smooth_len") {        // pr_ml doc 119
+        return m_params.dqdx_end_smooth_len;
+    } else if (name == "dqdx_end_err_len") {           // pr_ml doc 119
+        return m_params.dqdx_end_err_len;
+    } else if (name == "dqdx_empty_anchor") {          // pr_ml doc 119
+        return m_params.dqdx_empty_anchor;
+    } else if (name == "dqdx_empty_part") {            // pr_ml doc 119
+        return m_params.dqdx_empty_part;
     } else if (name == "traj_tie_len_2nd") {           // pr_ml doc 110
         return m_params.traj_tie_len_2nd;
     } else if (name == "traj_tie_bend") {              // pr_ml doc 110
@@ -9530,6 +9550,70 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
     
     if (n_tot > n_3D_pos) connected_vec.resize(n_tot);   // pr_ml doc 79: clump columns have no neighbours
 
+    // pr_ml doc 119 (O804): the points of a track's last stretch, from a point with one neighbour inwards along the only way there is
+    auto last_stretch = [&](double len) {
+        const size_t n = static_cast<size_t>(n_3D_pos);
+        std::vector<char> near(n, 0);
+        for (size_t i = 0; i < n && i < connected_vec.size(); i++) {
+            if (connected_vec[i].size() != 1) continue;
+            near[i] = 1;
+            double way = 0;
+            int before = static_cast<int>(i), at = connected_vec[i][0];
+            while (at >= 0 && static_cast<size_t>(at) < n) {
+                way += (traj_pts[at] - traj_pts[before]).magnitude();
+                if (way > len * units::mm || connected_vec[at].size() != 2) break;
+                near[at] = 1;
+                const int next = connected_vec[at][0] == before ? connected_vec[at][1] : connected_vec[at][0];
+                before = at;
+                at = next == static_cast<int>(i) ? -1 : next;
+            }
+        }
+        return near;
+    };
+
+    // pr_ml doc 119 (O807): dqdx_end_err_len > 0: a cell whose largest response is that of a point in a track's last stretch gets
+    // an error that does not grow with its charge, for the solve alone (its row of R and of the data is scaled).  After the solve
+    // the rows are put back: the predictions, their records and the chi2 keep the errors of before.
+    const bool end_err = m_params.dqdx_end_err_len > 0;
+    Eigen::SparseMatrix<double> RU_before, RV_before, RW_before;
+    Eigen::VectorXd data_u_before, data_v_before, data_w_before;
+    if (end_err) {
+        RU_before = RU; RV_before = RV; RW_before = RW;
+        data_u_before = data_u_2D; data_v_before = data_v_2D; data_w_before = data_w_2D;
+        const auto near = last_stretch(m_params.dqdx_end_err_len);
+        const double add_flat = std::max(add_uncer_ind, add_uncer_col);
+        size_t n_scaled = 0;
+        auto rescale = [&](const auto& plane_map, Eigen::SparseMatrix<double>& R, Eigen::VectorXd& data, double rel, double add) {
+            const Eigen::Index rows = R.rows();
+            std::vector<double> top(rows, 0), scale(rows, 1);
+            std::vector<char> at_end(rows, 0);
+            for (int k = 0; k < R.outerSize(); ++k) {
+                const char mine = k < n_3D_pos ? near[k] : 0;
+                for (Eigen::SparseMatrix<double>::InnerIterator it(R, k); it; ++it) {
+                    if (it.value() > top[it.row()]) { top[it.row()] = it.value(); at_end[it.row()] = mine; }
+                }
+            }
+            Eigen::Index row = 0;
+            for (const auto& [coord_key, result] : plane_map) {
+                const auto& m = result.first;
+                if (at_end[row] && m.charge > 0 && m.flag != 0) {
+                    const double grow = m.charge * m_params.rel_charge_uncer;
+                    const double own = std::max(m.charge_err * m.charge_err - grow * grow, m_params.add_charge_uncer * m_params.add_charge_uncer);
+                    scale[row] = std::sqrt((m.charge_err * m.charge_err + (m.charge * rel) * (m.charge * rel) + add * add) / (own + add_flat * add_flat));
+                    data(row) *= scale[row];
+                    ++n_scaled;
+                }
+                ++row;
+            }
+            for (int k = 0; k < R.outerSize(); ++k)
+                for (Eigen::SparseMatrix<double>::InnerIterator it(R, k); it; ++it) it.valueRef() *= scale[it.row()];
+        };
+        rescale(map_U_charge_2D, RU, data_u_2D, rel_uncer_ind, add_uncer_ind);
+        rescale(map_V_charge_2D, RV, data_v_2D, rel_uncer_ind, add_uncer_ind);
+        rescale(map_W_charge_2D, RW, data_w_2D, rel_uncer_col, add_uncer_col);
+        SPDLOG_LOGGER_DEBUG(s_log, "dQ_dx_multi_fit: {} cells at track ends with an error that does not grow", n_scaled);
+    }
+
     // Build weight matrices and apply compact matrix analysis
     Eigen::SparseMatrix<double> MU(n_2D_u, n_2D_u), MV(n_2D_v, n_2D_v), MW(n_2D_w, n_2D_w);
     for (int k = 0; k < n_2D_u; k++) MU.insert(k, k) = 1;
@@ -9570,6 +9654,8 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
     const size_t n3d = static_cast<size_t>(n_3D_pos);
     size_t n_close_terms = 0;   // how many overlap terms actually fire (liveness)
     size_t n_pairs = 0;
+    std::vector<char> near_end(n3d, 0);
+    if (m_params.dqdx_end_smooth != 1.0) near_end = last_stretch(m_params.dqdx_end_smooth_len);
     for (size_t i = 0; i < n3d; i++) {
         if (i >= connected_vec.size()) continue;
 
@@ -9590,9 +9676,11 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
             int col = connected_vec[i][j];
 
             double ou = overlap_u[i][j], ov = overlap_v[i][j], ow = overlap_w[i][j];
-            if (ou > m_params.overlap_th) { weight1 += close_ind_weight * (ou - 0.5) * (ou - 0.5); ++n_close_terms; }
-            if (ov > m_params.overlap_th) { weight1 += close_ind_weight * (ov - 0.5) * (ov - 0.5); ++n_close_terms; }
-            if (ow > m_params.overlap_th) { weight1 += close_col_weight * (ow - 0.5) * (ow - 0.5); ++n_close_terms; }
+            // pr_ml doc 119 (O804): dqdx_end_smooth, on the overlap terms of a point with one neighbour; 1 = as before, bit for bit
+            const double end = near_end[i] ? m_params.dqdx_end_smooth : 1.0;
+            if (ou > m_params.overlap_th) { weight1 += end * close_ind_weight * (ou - 0.5) * (ou - 0.5); ++n_close_terms; }
+            if (ov > m_params.overlap_th) { weight1 += end * close_ind_weight * (ov - 0.5) * (ov - 0.5); ++n_close_terms; }
+            if (ow > m_params.overlap_th) { weight1 += end * close_col_weight * (ow - 0.5) * (ow - 0.5); ++n_close_terms; }
 
             double dx_norm_row = (local_dx[row] + 0.001 * units::cm) / m_params.dx_norm_length;
             double dx_norm_col = (local_dx[col] + 0.001 * units::cm) / m_params.dx_norm_length;
@@ -9621,6 +9709,34 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
     Eigen::BiCGSTAB<Eigen::SparseMatrix<double>> solver;
     Eigen::VectorXd b = RUT * MU * data_u_2D + RVT * MV * data_v_2D + RWT * MW * data_w_2D;
     Eigen::SparseMatrix<double> A = RUT * MU * RU + RVT * MV * RV + RWT * MW * RW + FMatrixT * FMatrix;
+
+    if (m_params.dqdx_empty_anchor > 0) {   // pr_ml doc 119 (O804)
+        std::vector<Eigen::Triplet<double>> hold;
+        std::vector<double> seen(n_3D_pos, 0);
+        for (int i = 0; i < n_3D_pos; ++i) {
+            for (const auto* R : {&RU, &RV, &RW}) {
+                for (Eigen::SparseMatrix<double>::InnerIterator it(*R, i); it; ++it) seen[i] += std::abs(it.value());
+            }
+        }
+        // almost empty: its cells carry less than this part of what those of a typical point carry
+        double least = 0;
+        if (m_params.dqdx_empty_part > 0) {
+            std::vector<double> some;
+            for (double x : seen) if (x > 0) some.push_back(x);
+            if (!some.empty()) {
+                std::nth_element(some.begin(), some.begin() + some.size() / 2, some.end());
+                least = m_params.dqdx_empty_part * some[some.size() / 2];
+            }
+        }
+        for (int i = 0; i < n_3D_pos; ++i) {
+            if (seen[i] > least) continue;
+            const double w = lambda * m_params.dqdx_empty_anchor / ((local_dx[i] + 0.001 * units::cm) / m_params.dx_norm_length);
+            hold.emplace_back(i, i, w * w);
+        }
+        Eigen::SparseMatrix<double> H(n_tot, n_tot);
+        H.setFromTriplets(hold.begin(), hold.end());
+        A += H;
+    }
 
     if (n_tot > n_3D_pos) {
         // pr_ml doc 79: a clump column has no regulariser; a ridge of 1e-9 x the mean
@@ -9719,6 +9835,11 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
             }
             fflush(s_dq);
         }
+    }
+
+    if (end_err) {   // pr_ml doc 119 (O807): the errors of before for all that follows
+        RU = RU_before; RV = RV_before; RW = RW_before;
+        data_u_2D = data_u_before; data_v_2D = data_v_before; data_w_2D = data_w_before;
     }
 
     // Calculate predictions

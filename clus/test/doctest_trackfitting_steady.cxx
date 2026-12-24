@@ -15,6 +15,21 @@ TEST_CASE("track fit, steady: off by default, set and read by name")
     CHECK(tf.get_parameter("steady") == 0.0);
     tf.set_parameter("steady", 1);
     CHECK(tf.get_parameter("steady") == 1.0);
+    CHECK(tf.get_parameter("dqdx_end_smooth") == 1.0);
+    tf.set_parameter("dqdx_end_smooth", 0);
+    CHECK(tf.get_parameter("dqdx_end_smooth") == 0.0);
+    CHECK(tf.get_parameter("dqdx_end_smooth_len") == 0.0);
+    tf.set_parameter("dqdx_end_smooth_len", 20);
+    CHECK(tf.get_parameter("dqdx_end_smooth_len") == 20.0);
+    CHECK(tf.get_parameter("dqdx_empty_anchor") == 0.0);
+    CHECK(tf.get_parameter("dqdx_empty_part") == 0.0);
+    CHECK(tf.get_parameter("dqdx_end_err_len") == 0.0);
+    tf.set_parameter("dqdx_end_err_len", 20);
+    CHECK(tf.get_parameter("dqdx_end_err_len") == 20.0);
+    tf.set_parameter("dqdx_empty_part", 0.05);
+    CHECK(tf.get_parameter("dqdx_empty_part") == 0.05);
+    tf.set_parameter("dqdx_empty_anchor", 0.015);
+    CHECK(tf.get_parameter("dqdx_empty_anchor") == 0.015);
 }
 
 TEST_CASE("track fit, steady: the nearest of a lattice, asked at places halfway between its points")
