@@ -1,0 +1,72 @@
+# The external graph: from the network's pieces to the track fit
+
+*pr_ml docs 117 (builder) and 119 (path), 2026-12-24. Component `ClusteringEgBuild`; options `pr_external_path`, `pr_external_whole_event`, `pr_external_selected_only` of `TaggerCheckNeutrino`; settings in `cfg/pgrapher/common/eg_build.jsonnet`. The network before it: [external_graph_network.md](external_graph_network.md).*
+
+Status: **all off by default. No existing pipeline names the step `eg_build`, so existing jobs compile to the same configuration and give the same output as before.**
+
+## Repro
+
+```bash
+./build/clus/wcdoctest-clus -tc="eg tools*,eg build*,external path*"
+# network, graph, path and fit of one event, with your own files for <...>
+wcsonnet -A input=<tree.tar.gz> -A image=<folder> -A model=<e1.ts> -A pairs=<pairs.json> -A reality=sim -A output_dir=<dir> -S trigger_offset_us=249.562 \
+  -A trackfitting_config=pgrapher/experiment/pdhd/pdhd_track_fitting_ext_graph_sim.json -S 'eg_build={graph: "<dir>/graph.json"}' \
+  -S 'pipeline_names=["no_flash_t0","switch_scope","flag_mains","unmerge_assoc","image_deghost","steiner","mlpr","eg_build","fiducialutils","tagger_check_neutrino","tracking_visitor"]' \
+  pgrapher/experiment/pdhd/wct-ext-graph-perevt.jsonnet > job.json
+```
+
+Numbers below: wcp-porting-validation, pr_ml/docs, 117_results (d117_egbuild_RESULT_r1.md, egcpp_r3) and 119_results (pathcpp_r1, pathb_r1).
+
+## The builder
+
+`ClusteringEgBuild` reads the clouds `graph_pc`, `graph_edges` (CreateSteinerGraph with `graph_export`) and `mlpr` (ClusteringMlpr) of every cluster and writes one graph file (format: `ExternalGraph.h`).
+
+| step | what | code |
+|---|---|---|
+| places | peaks of the key-point score, each fitted to the scores around it | `EgPlaces.cxx` |
+| tracks | a line per track piece along shortest ways, cut at the places | `EgTracks.cxx` |
+| joins | pieces joined at the places, bodies tied to what they belong to | `EgJoin.cxx` |
+| file | vertices, segments, clumps of shower charge, and the marks | `EgWrite.cxx` |
+
+- The marks: `"fit"` on a vertex that the vertex fit should place, `"hold"` on a free track end 30 mm and more from the other end (`hold_ends`).
+- **It has no other options.** It is the port of a frozen Python program with its adopted choices, the start rule S1 among them.
+- **Ties:** of two equally short ways, or two equally near points, the lower number wins. Python takes what its library gives. That is the only difference in the code.
+- It uses the wire numbers that the toolkit stored with each point, and computes no wire position.
+
+**Agreement:** with the same rule for ties in Python every step gives Python's result on 199 of 199 events. The places come from a small fit that two libraries stop at slightly different points (below 0.001 mm mostly). On 800 validation events the final reading does not change: 1 event of 800 differs in one of five rows.
+
+## The path of held track ends (`pr_external_path`)
+
+A held end goes a fixed step back along its track (`pr_external_path_step`, one number per detector) and then to the nearest point of the line that a FREE fit gives its segment, drawn on straight beyond its end. The fit keeps it there. An end stays where the step put it when its segment has no such line, the line runs another way, or the shift would be above 10 mm.
+
+| value | how the free line is found | time of the fit job, mean, PDHD |
+|---|---|---|
+| `""` (default) | no path: a held end stays at the file's position | 43 s |
+| `"two_passes"` | a whole free fit first, on its own graph and fitter; then the fit | 63 s |
+| `"extra_round"` | one fit: the line after its second round; then the second round once more | 47 s |
+
+- `two_passes` gives the reference fits (version 3) in every branch, 199 of 199.
+- `extra_round` puts 96 to 99.8 % of the ends within 3 mm of those of `two_passes`, by detector, and no measure against the truth is worse by its limit. Protons within 3 mm of their true end: 71.3 % against 73.3 %.
+- Both need `pr_external_vertex_hold`.
+
+## Which clusters are fitted
+
+| `eg_build.select` | option of TaggerCheckNeutrino | use |
+|---|---|---|
+| `event` (default) | `pr_external_whole_event`: one fit of all clusters, whatever the flashes say | simulation; ProtoDUNE |
+| `flash` | `pr_external_selected_only`: the candidate's own clusters, those of its flash bundle in the beam window | SBND on data. **Not tested yet**, neither with real light matching nor with two bundles in the window |
+
+## Settings that go wrong without an error
+
+| setting | what to do |
+|---|---|
+| parameters of the track fit | `trackfitting_config` has no default when `eg_build` is used. `*_track_fitting_ext_graph_sim.json`: the reference fits, with the diffusion and widths of our simulation. `*_track_fitting_ext_graph_data.json` (ProtoDUNE-HD, ProtoDUNE-VD, SBND): the same but for the detector's own `DL`, `DT` and three transverse widths. The job refuses the wrong one of the two. **SBND's own widths were never measured on data,** so its fitted charge there is provisional |
+| drift speed | as for the network: give it for simulated events of ProtoDUNE-VD (1.48073) and FD-HD (1.60563) |
+| places in the fit file | the jobs write `pu`, `pv`, `pw` with `rec_fraction_sense`; a reader looks for the branch `fraction_sense` (root/docs/rec_fraction_sense.md) |
+
+## Known issues
+
+- Charge is lost where the path puts an end farther out (about 0.04 of the measured charge on 519 protons); the cause was not found.
+- The places of key points move by up to about 1 mm in rare events when the last digits of the input change.
+- `flag_shower` is 0 in every row of the fit file: the external path stops before any particle typing. The type of a segment stands in the graph file.
+- The log line `EXTGRAPH` counts the segments of the main cluster only, although all clusters are fitted. Count the lines `EXTSEG` instead.
