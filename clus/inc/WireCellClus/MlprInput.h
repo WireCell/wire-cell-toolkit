@@ -64,6 +64,14 @@ namespace WireCell::Clus::Mlpr {
         size_t size() const { return x.size() / 3; }
     };
 
+    /// v rounded to float32 and widened again.  ALWAYS use this for "as the reference stores it", never a plain pair of casts: GCC 12.2 at
+    /// -O2 drops double -> float -> double when it converts two neighbouring numbers at once.  The volatile keeps the rounding.
+    inline double through_float(double v)
+    {
+        volatile float f = static_cast<float>(v);
+        return static_cast<double>(f);
+    }
+
     /// Is this error that of a dead plane?
     inline bool is_dead(double error) { return static_cast<float>(error) >= 1e11f; }
 

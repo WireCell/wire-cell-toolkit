@@ -45,6 +45,24 @@ TEST_CASE("mlpr draws: CRC-32 of a text, and numpy's default_rng")
     CHECK(d.unit() == doctest::Approx(0.2697867137638703).epsilon(1e-15));
 }
 
+namespace {
+    // as the component stores a point: several coordinates side by side.  noipa: the compiler must not see the numbers
+    [[gnu::noipa]] void store(std::vector<Mlpr::Point3>& out, const Mlpr::Point3& p)
+    {
+        out.push_back({Mlpr::as_recorded(p[0]), Mlpr::as_recorded(p[1]), Mlpr::as_recorded(p[2])});
+    }
+}  // namespace
+
+TEST_CASE("mlpr as_recorded: rounds to float32 also where the compiler converts two numbers at once")
+{
+    // GCC 12.2 at -O2 turns double -> float -> double of a pair of neighbours into nothing (its SLP vectorizer)
+    std::vector<Mlpr::Point3> out;
+    store(out, {281.899999999986, 3543.5623677926383, 119.608711241});
+    CHECK(out[0][0] == 281.899993896484375);
+    CHECK(out[0][1] == 3543.562255859375);
+    CHECK(out[0][2] == 119.60871124267578125);
+}
+
 TEST_CASE("mlpr class: the first of the largest; groups")
 {
     uint16_t c[7] = {0, 5, 9, 9, 3, 0, 1};

@@ -16,6 +16,8 @@
 #ifndef WIRECELLCLUS_MLPRPIECES_H
 #define WIRECELLCLUS_MLPRPIECES_H
 
+#include "WireCellClus/MlprInput.h"    // through_float
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -81,7 +83,7 @@ namespace WireCell::Clus::Mlpr {
     };
 
     /// A coordinate as the reference's records hold it: float32, widened again.
-    inline double as_recorded(double mm) { return static_cast<double>(static_cast<float>(mm)); }
+    inline double as_recorded(double mm) { return through_float(mm); }
 
     /// The class of a point: the largest of the seven float16 class columns, the first one at a tie.
     int class_of(const uint16_t* seven);

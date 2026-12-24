@@ -126,6 +126,7 @@ TEST_CASE("mlpr edge of a volume is marked; bad input is refused; an empty event
     auto p = points({1, 2});
     p.y.pop_back();
     CHECK_THROWS(Mlpr::network_input(p, cfg));
+    CHECK_THROWS(Mlpr::network_input(points({1.6e9, 1.6e9 + 5}), cfg));    // no flash: a time of -1e12 was used
     p = points({1, 2});
     p.dirx[1] = 0;
     CHECK_THROWS(Mlpr::network_input(p, cfg));

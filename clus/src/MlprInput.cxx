@@ -11,7 +11,7 @@ using namespace WireCell::Clus;
 double Mlpr::network_x(double x_corrected, int dirx, const InputSettings& cfg)
 {
     const double shift = dirx * cfg.speed * cfg.trigger_offset;
-    const double x = static_cast<double>(static_cast<float>(x_corrected + shift)) - shift;
+    const double x = through_float(x_corrected + shift) - shift;
     return cfg.extra_time == 0.0 ? x : x - dirx * cfg.speed * cfg.extra_time;
 }
 
@@ -42,9 +42,11 @@ Mlpr::NetworkInput Mlpr::network_input(const InputPoints& pts, const InputSettin
     for (auto& p : pos) p.resize(n);
     for (size_t i = 0; i < n; ++i) {
         if (pts.dirx[i] != 1 && pts.dirx[i] != -1) raise<ValueError>("Mlpr::network_input: drift direction %d of point %d", pts.dirx[i], i);
+        // a cluster without a flash carries the time -1e12 (QLMatching): its corrected x is no position.  Centring could hide it.
+        if (!(std::abs(pts.x[i]) < 1e5)) raise<ValueError>("Mlpr::network_input: corrected x of point %d is %f mm; does its cluster have a time?", i, pts.x[i]);
         pos[0][i] = network_x(pts.x[i], pts.dirx[i], cfg);
-        pos[1][i] = static_cast<float>(pts.y[i]);
-        pos[2][i] = static_cast<float>(pts.z[i]);
+        pos[1][i] = through_float(pts.y[i]);
+        pos[2][i] = through_float(pts.z[i]);
     }
     for (int a = 0; a < 3; ++a) out.median[a] = median_of(pos[a]);
 
@@ -73,10 +75,10 @@ Mlpr::NetworkInput Mlpr::network_input(const InputPoints& pts, const InputSettin
 
         std::array<double, 4> q;
         // charges and errors as the reference's records hold them: float32
-        for (int k = 0; k < 4; ++k) q[k] = static_cast<double>(static_cast<float>(pts.charge[k][i])) * factor;
+        for (int k = 0; k < 4; ++k) q[k] = through_float(pts.charge[k][i]) * factor;
         for (int k = 0; k < 4; ++k) f[3 + k] = static_cast<float>(std::log1p(std::max(q[k], 0.0) / cfg.unit));
         for (int p = 0; p < 3; ++p) {
-            double e = static_cast<double>(static_cast<float>(pts.error[p][i]));
+            double e = through_float(pts.error[p][i]);
             if (!is_dead(e)) e *= factor;
             bool dead = is_dead(e);
             if (dead && pts.no_single_blob[i]) {

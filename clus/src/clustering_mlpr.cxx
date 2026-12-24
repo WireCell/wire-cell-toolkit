@@ -177,6 +177,11 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         save("X", in.x, {n, 3});
         save("cluster", ev.cluster, {n});
         save("wpid", ev.wpid, {n});
+        if (!m_dump.empty()) {
+            std::vector<double> raw;
+            for (const auto& p : ev.xraw) raw.insert(raw.end(), p.begin(), p.end());
+            save("xraw", raw, {n, 3});
+        }
         if (!m_forward || n == 0) return;
 
         const auto out = run(in, ensemble);
