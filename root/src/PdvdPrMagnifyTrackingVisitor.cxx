@@ -16,6 +16,7 @@
 #include "TFile.h"
 #include "TTree.h"
 
+#include "WireCellUtil/BuildConfig.h"      // WIRECELL_VERSION (pr_ml doc 92, O796)
 #include "WireCellUtil/NamedFactory.h"
 #include "WireCellUtil/String.h"
 #include "WireCellUtil/Units.h"
@@ -392,6 +393,11 @@ void Root::PdvdPrMagnifyTrackingVisitor::write_trun(TFile* output_tf) const
     tree->Branch("subRunNo", &subRunNo, "subRunNo/I");
     tree->Branch("dQdx_scale", &dQdx_scale, "dQdx_scale/D");
     tree->Branch("dQdx_offset", &dQdx_offset, "dQdx_offset/D");
+
+    // pr_ml doc 92, O796: the version of the toolkit that wrote the file, always there (no switch), as in the SBND PR writer's
+    // files.  A std::string branch, after the older ones, so that readers which name their branches see no change.
+    std::string wct_version = WIRECELL_VERSION;
+    tree->Branch("wct_version", &wct_version);
 
     tree->Fill();
 
