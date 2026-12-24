@@ -73,6 +73,7 @@ The steps are named `no_flash_t0` and `mlpr` in the PR jobs' `pipeline_names`; `
 | `unit`, `class_weights` | belong to the trained network. Never compute them again from new events |
 | the two network files | the module and the pair weights must come from the same training |
 | `extra_time` | FD-HD only, 1.819 us, in the network's input only |
+| `job_trigger_offset` | off by default. For a FD-HD job whose detector volumes carry `trigger_offset` = 1.819 us: `mlpr={..., job_trigger_offset: true}` keeps the network's input as it is, and graph and fit stand 2.92 mm nearer to the true drift position. Never set one of the two without the other |
 | `fixed_grid` | off by default. On (`mlpr={..., fixed_grid: true}`): the network's cells lie at fixed places of the detector. Off: they hang on the event's median and lowest points, and one point more or less at the event's edge gives another class to 0.2 to 0.5 % of all points; on, to less than 0.01 %. The quality against the truth is the same within its scatter |
 | `steady_pieces` | off by default. On (`mlpr={..., steady_pieces: true}`): the pieces depend on the places of the points and the seed only. Off: another order of the points gives another piece to 0.3 % of them, because each far link is drawn after all links before it and equally distant neighbours are taken as they come. The quality against the truth is the same within its scatter |
 
