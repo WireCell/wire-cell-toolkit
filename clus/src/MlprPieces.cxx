@@ -91,7 +91,7 @@ uint32_t Mlpr::text_seed(const std::string& text)
 }
 
 namespace {
-    using u128 = unsigned __int128;
+    __extension__ typedef unsigned __int128 u128;    // a release build compiles with -pedantic -Werror
     constexpr uint64_t mul_hi = 0x2360ED051FC65DA4ull, mul_lo = 0x4385DF649FCCF645ull;
     inline u128 join(uint64_t hi, uint64_t lo) { return (static_cast<u128>(hi) << 64) | lo; }
 }  // namespace
