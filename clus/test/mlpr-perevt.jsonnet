@@ -11,15 +11,38 @@ local jobs = {
     pdhd: import 'pgrapher/experiment/pdhd/wct-pr-perevt.jsonnet',
     pdvd: import 'pgrapher/experiment/protodunevd/wct-pr-perevt.jsonnet',
     sbnd: import 'pgrapher/experiment/sbnd/wct-pr-perevt.jsonnet',
+    fdhd: import 'pgrapher/experiment/dune10kt-1x2x6/wct-pr-perevt.jsonnet',
 };
-function(det, input, dump='', model='', pairs='', seed_text='', device='cpu', output_dir='.', run=1, subrun=1, event=1, trigger_offset_us=0, trigger_offset_top_us=null, drift_speed_mmus=null, chain=false, no_flash=true)
-    // PD-VD: the job's own default speed is 1.568; our simulation needs 1.48073, or the network's x and lifetime correction are off
-    assert det != 'pdvd' || drift_speed_mmus != null : 'PD-VD needs drift_speed_mmus (1.48073 in our simulation)';
+// FD-VD has no per-event PR job in the toolkit: the clustering node alone, on the toolkit's FD-VD geometry
+local fdvd_job(input, output_dir, run, subrun, event, anode_indices) =
+    local g = import 'pgraph.jsonnet';
+    local tools = (import 'pgrapher/common/tools.jsonnet')(import 'pgrapher/experiment/fdvd/params.jsonnet');
+    local anodes = if anode_indices == null then tools.anodes else [tools.anodes[i] for i in anode_indices];
+    local dv = (import 'pgrapher/experiment/fdvd/clus.jsonnet')(import 'pgrapher/experiment/fdvd/params.jsonnet', anodes).dv;
+    local graph = g.pipeline([
+        g.pnode({ type: 'TensorFileSource', name: 'tree', data: { inname: input, prefix: 'clustering_' } }, nin=0, nout=1),
+        g.pnode({
+            type: 'MultiAlgBlobClustering',
+            name: 'fdvd',
+            data: { inpath: 'pointtrees/%d', outpath: 'pointtrees/%d', perf: true, bee_dir: output_dir, bee_zip: '', use_config_rse: true, runNo: run, subRunNo: subrun,
+                    eventNo: event, save_deadarea: false, anodes: [wc.tn(a) for a in anodes], detector_volumes: wc.tn(dv), cluster_id_order: 'tree', pipeline: [] },
+        }, nin=1, nout=1, uses=anodes + [dv]),
+        g.pnode({ type: 'TensorFileSink', name: 'none', data: { outname: output_dir + '/trash.tar.gz', prefix: 'clustering_', dump_mode: true } }, nin=1, nout=0),
+    ]);
+    [{ type: 'wire-cell', data: { plugins: ['WireCellGen', 'WireCellPgraph', 'WireCellAux', 'WireCellSio', 'WireCellClus'], apps: ['Pgrapher'] } }]
+    + g.uses(graph) + [{ type: 'Pgrapher', data: { edges: g.edges(graph) } }];
+function(det, input, dump='', model='', pairs='', seed_text='', device='cpu', output_dir='.', run=1, subrun=1, event=1, trigger_offset_us=0, trigger_offset_top_us=null, drift_speed_mmus=null, chain=false, no_flash=true, anode_indices=null)
+    // The jobs' own default speeds are 1.568 (PD-VD) and 1.6 (FD-HD); our simulation needs 1.48073 and 1.60563, or the network's x and
+    // lifetime correction are off, without any error
+    assert (det != 'pdvd' && det != 'fdhd') || drift_speed_mmus != null : 'give drift_speed_mmus (our simulation: PD-VD 1.48073, FD-HD 1.60563)';
+    assert !(chain && (det == 'fdhd' || det == 'fdvd')) : 'chain is for ProtoDUNE and SBND data';
     local steps = if chain then ['switch_scope', 'steiner'] else [];
     local parts = if det == 'pdvd'
         then jobs.pdvd(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=steps,
                        trigger_offset_bot_us=trigger_offset_us, trigger_offset_top_us=if trigger_offset_top_us == null then trigger_offset_us else trigger_offset_top_us,
                        drift_speed_bot_mmus=drift_speed_mmus, drift_speed_top_mmus=drift_speed_mmus)
+        else if det == 'fdvd' then fdvd_job(input, output_dir, run, subrun, event, anode_indices)
+        else if det == 'fdhd' then jobs.fdhd(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=[])
         else jobs[det](input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=steps,
                        trigger_offset_us=trigger_offset_us);
     local is_mabc(c) = c.type == 'MultiAlgBlobClustering';
@@ -32,6 +55,10 @@ function(det, input, dump='', model='', pairs='', seed_text='', device='cpu', ou
     std.flattenArrays([
         if c.type == 'wire-cell' then [c { data+: { plugins+: if net == null then [] else ['WireCellPytorch'] } }]
         else if is_mabc(c) then (if net == null then [] else [net]) + first + [vis { uses:: null }, c { data+: { pipeline: [wc.tn(x) for x in first] + (if chain then super.pipeline else []) + [wc.tn(vis)], bee_zip: '' } }]
+        else if det == 'fdhd' && c.type == 'DetectorVolumes' then [c { data+: { metadata: {
+            [k]: c.data.metadata[k] + (if k == 'overall' then {} else { drift_speed: drift_speed_mmus * wc.mm / wc.us })
+            for k in std.objectFields(c.data.metadata)
+        } } }]
         else if chain && c.type == 'CreateSteinerGraph' then [c { data+: { graph_export: true } }]
         else [c]
         for c in parts
