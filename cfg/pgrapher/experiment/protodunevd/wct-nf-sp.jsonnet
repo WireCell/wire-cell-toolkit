@@ -38,6 +38,11 @@ function(
   orig_prefix   = 'protodune-orig-frames',  // input prefix; reads {prefix}-anode{N}.tar.bz2
   raw_prefix    = 'protodune-sp-frames-raw',   // output prefix for NF (raw) frames
   sp_prefix     = 'protodune-sp-frames',    // output prefix for SP frames
+  // File ending, and with it the compression, of the two outputs: 'tar.bz2' or
+  // 'tar.gz' (same content; written and read two to five times faster; the files
+  // are about a tenth larger, sparse ones up to twice as large).
+  // Default 'tar.bz2' => the compiled configuration is the same as before.
+  frame_ext     = 'tar.bz2',
   reality       = 'data',                   // 'data' enables the 512->500 ns Resampler on bottom anodes (n<4); 'sim' disables it
   sigoutform    = 'dense',                 // 'sparse' or 'dense'
   anode_indices = std.range(0, std.length(tools_all.anodes) - 1),
@@ -114,7 +119,7 @@ function(
         type: 'FrameFileSink',
         name: 'rawframesink%d' % anode_ident,
         data: {
-          outname: '%s-anode%d.tar.bz2' % [raw_prefix, anode_ident],
+          outname: '%s-anode%d.%s' % [raw_prefix, anode_ident, frame_ext],
           tags: ['raw%d' % anode_ident],
           digitize: false,
           masks: false,
@@ -129,7 +134,7 @@ function(
         type: 'FrameFileSink',
         name: 'spframesink%d' % anode_ident,
         data: {
-          outname: '%s-anode%d.tar.bz2' % [sp_prefix, anode_ident],
+          outname: '%s-anode%d.%s' % [sp_prefix, anode_ident, frame_ext],
           tags: ['gauss%d' % anode_ident, 'wiener%d' % anode_ident]
                 + (if dump_rawdecon then ['rawdecon%d' % anode_ident] else [])
                 + (if roi_debug then [t % anode_ident for t in
