@@ -115,9 +115,10 @@ namespace {
     }
 
     // fx_explain_bs for one part of a shower: ways that explain the part's points, the seed (the trunk) first.  Each new way starts at the
-    // farthest point of the largest unexplained group and runs to the ways so far, not to the guarded points near the shower's start
+    // farthest point of the largest unexplained group and runs to the ways so far, not to the guarded points near the shower's start.
+    // first: ways that are there from the start, beside the seed
     std::vector<std::vector<int>> body_ways(const std::vector<int>& rows, const Links& g, const Event& ev, const View& view, const std::vector<int>& piece,
-                                            const std::vector<int>& seed, const std::vector<char>& guarded)
+                                            const std::vector<int>& seed, const std::vector<char>& guarded, const std::vector<std::vector<int>>& first = {})
     {
         const auto X = take(ev.X, rows);
         const Tree tree(X);
@@ -149,6 +150,12 @@ namespace {
         };
         std::vector<std::vector<int>> loc{p}, groups;   // groups: the connected ones of points that are not explained
         add(p);
+        for (const auto& w : first) {
+            std::vector<int> q;
+            for (int v : w) q.push_back(static_cast<int>(std::lower_bound(rows.begin(), rows.end(), v) - rows.begin()));
+            add(q);
+            loc.push_back(std::move(q));
+        }
         // the connected groups of the nodes (rising numbers), in the order of their lowest node: components(g.part(nodes)), walked on g itself
         std::vector<int> label(c, -1), todo;   // -1: not among the nodes
         auto regroup = [&](const std::vector<int>& nodes) {
@@ -234,7 +241,8 @@ namespace {
     // Side branches without an order (Steady::body 2).  One tree of shortest ways leads from the trunk to every point of the part.  Space is
     // divided into fixed cells; from each cell that holds points beyond the reach of the trunk one way runs down the tree: from the point nearest
     // to the mean of the cell's points.  Ways that meet go on as one, and twigs below 12 mm are left out.  So a change in one place moves the
-    // ways there and no others; in body_ways() every way depends on all ways before it.
+    // ways there and no others; in body_ways() every way depends on all ways before it.  Groups that no way of the tree explains, for instance
+    // small ones across the border of two cells, are left to body_ways(), which starts from these ways.
     std::vector<std::vector<int>> cell_ways(const std::vector<int>& rows, const Links& g, const Event& ev, const View& view, const std::vector<int>& piece,
                                             const std::vector<int>& seed, const std::vector<char>& guarded, const Line& trunk)
     {
@@ -387,7 +395,12 @@ namespace {
             for (size_t i = 0; i < rows.size(); ++i) guard[rows[i]] = below(sfine[tfine.nearest(Xu[i]).second], BS_GUARD) && !above(dtr[i], R_OWN);
             const double Lt = arc(trunk).back();
 
-            auto ways = body == 2 ? cell_ways(rows, all.part(rows), ev, view, pc.of, sd, guard, trunk) : body_ways(rows, all.part(rows), ev, view, pc.of, sd, guard);
+            std::vector<std::vector<int>> first;
+            if (body == 2) {
+                first = cell_ways(rows, all.part(rows), ev, view, pc.of, sd, guard, trunk);
+                first.erase(first.begin());    // the seed
+            }
+            auto ways = body_ways(rows, all.part(rows), ev, view, pc.of, sd, guard, first);
             const std::set<int> sset(sd.begin(), sd.end());
             std::vector<std::vector<int>> br;
             for (auto& w : ways) {
