@@ -32,6 +32,11 @@ local tools_all = tools_maker(params);
 function(
   // Prefix for per-anode input files: "{input_prefix}-anode{N}.tar.bz2"
   input_prefix = 'protodune-sp-frames',
+  // File ending, and with it the compression, of the input files: 'tar.bz2' or
+  // 'tar.gz' (same content; written and read two to five times faster; the files
+  // are about a tenth larger, sparse ones up to twice as large).
+  // Default 'tar.bz2' => the compiled configuration is the same as before.
+  frame_ext = 'tar.bz2',
   // Indices into tools_all.anodes to process; default = all
   anode_indices = std.range(0, std.length(tools_all.anodes) - 1)
 )
@@ -48,7 +53,7 @@ function(
       type: 'FrameFileSource',
       name: 'frame_source_anode%d' % aid,
       data: {
-        inname: '%s-anode%d.tar.bz2' % [input_prefix, aid],
+        inname: '%s-anode%d.%s' % [input_prefix, aid, frame_ext],
         tags: ['gauss%d' % aid, 'wiener%d' % aid],
       },
     }, nin=0, nout=1);
