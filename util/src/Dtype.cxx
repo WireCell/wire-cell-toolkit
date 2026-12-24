@@ -2,6 +2,12 @@
 
 size_t WireCell::dtype_size(const std::string& dt)
 {
+    if (dt.size() == 2 && (dt[0] == 'f' || dt[0] == 'i' || dt[0] == 'u')) { // the frequent ones first
+        const char n = dt[1];
+        if (n == '4' || n == '8') return n - '0';
+        if (dt[0] != 'f' && (n == '1' || n == '2')) return n - '0';
+        return 0;
+    }
     if (dt == "c") return sizeof(char);
     if (dt == "B") return sizeof(std::byte);
     if (dt == "i1" or dt == "u1") return sizeof(int8_t);

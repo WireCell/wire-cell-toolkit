@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <array>
+#include <limits>
 #include "WireCellClus/IEnsembleVisitor.h"
 #include "WireCellClus/ClusteringFuncs.h"
 #include "WireCellClus/ClusteringFuncsMixins.h"
@@ -4131,6 +4134,17 @@ std::vector<int> WireCell::Clus::Facade::Separate_2(Cluster *cluster,
             for (int j = 0; j != num; j++) {
                 pt_clouds.push_back(std::make_shared<Simple3DPointCloud>());
             }
+            // The box round each group.  Groups whose boxes are farther apart than dis_cut have no two points nearer than that: no search needed.
+            const double huge = std::numeric_limits<double>::max();
+            std::vector<std::array<double, 3>> low(num, {huge, huge, huge}), high(num, {-huge, -huge, -huge});
+            const auto too_far = [&](int j, int k) {
+                double d2 = 0;
+                for (int a = 0; a < 3; ++a) {
+                    const double gap = std::max(low[j][a] - high[k][a], low[k][a] - high[j][a]);
+                    if (gap > 0) d2 += gap * gap;
+                }
+                return d2 > dis_cut * dis_cut * (1 + 1e-9);
+            };
             std::vector<int>::size_type i;
             for (i = 0; i != component.size(); ++i) {
                 vec_vec.at(component[i]).push_back(i);
@@ -4138,11 +4152,16 @@ std::vector<int> WireCell::Clus::Facade::Separate_2(Cluster *cluster,
                 for (const auto & pt : mcell->points(scope.pcname, scope.coords)) {
                     const std::vector<double> newpt = {pt.x(), pt.y(), pt.z()};
                     pt_clouds.at(component[i])->add(newpt);
+                    for (int a = 0; a < 3; ++a) {
+                        low[component[i]][a] = std::min(low[component[i]][a], newpt[a]);
+                        high[component[i]][a] = std::max(high[component[i]][a], newpt[a]);
+                    }
                 }
             }
 
             for (int j = 0; j != num; j++) {
                 for (int k = j + 1; k != num; k++) {
+                    if (too_far(j, k)) continue;
                     std::tuple<int, int, double> temp_results = pt_clouds.at(j)->get_closest_points(*(pt_clouds.at(k)));
                     if (std::get<2>(temp_results) < dis_cut) {
                         int index1 = vec_vec[j].front();
