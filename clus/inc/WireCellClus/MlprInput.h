@@ -40,6 +40,16 @@ namespace WireCell::Clus::Mlpr {
         bool operator==(const Frame& o) const { return speed == o.speed && trigger_offset == o.trigger_offset; }
     };
 
+    /// Where the network's cells lie.  The network sorts the points into cells and joins the cells two by two, up to `coarsest`.  Off
+    /// (coarsest 0): the cells are counted from the median of the points and the pairs from the lowest cell, so that a point more at the
+    /// event's edge can move all of them.  On: both are fixed to the detector.
+    struct FixedGrid {
+        double cell{0};        // mm, the network's
+        double coarsest{0};    // mm, the network's: cell x 2^(levels - 1)
+        double offset{0};      // mm, of the cell faces in the detector: away from the places where many points lie
+        bool on() const { return coarsest > 0; }
+    };
+
     struct InputSettings {
         Detector detector{Detector::pdhd};
         std::vector<Frame> frames;    // one for the whole detector, or several: ProtoDUNE-VD data can have one for the bottom and one for the top
@@ -47,6 +57,7 @@ namespace WireCell::Clus::Mlpr {
         double unit{0};              // median charge per point in the training: belongs to the network
         double extra_time{0};        // us, taken off x as well: 1.819 on FD-HD, else 0
         std::vector<DriftVolume> volumes;
+        FixedGrid grid;
     };
 
     /// The points of one event, all of them, one entry per point.
@@ -63,12 +74,13 @@ namespace WireCell::Clus::Mlpr {
 
     struct NetworkInput {
         std::vector<float> f;                        // n x 19
-        std::vector<float> x;                        // n x 3, the first three columns of f
+        std::vector<float> x;                        // n x 3, the first three columns of f; with FixedGrid from a fixed place instead
+        size_t extra{0};                             // rows behind the points in f and x that are no points: 1 with FixedGrid, else 0
         std::array<double, 3> median{{0, 0, 0}};      // mm
         std::array<size_t, 3> cleared{{0, 0, 0}};     // cleared cells of U, V, W
         size_t in_no_volume{0};                      // points without a drift volume: charge not corrected
         std::vector<char> near_edge;                 // within 0.002 mm of the end of a drift volume: rounding may switch the correction
-        size_t size() const { return x.size() / 3; }
+        size_t size() const { return x.size() / 3 - extra; }    // points
     };
 
     /// v rounded to float32 and widened again.  ALWAYS use this for "as the reference stores it", never a plain pair of casts: GCC 12.2 at

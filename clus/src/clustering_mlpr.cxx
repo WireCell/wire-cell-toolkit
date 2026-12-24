@@ -95,6 +95,8 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
     // unit              median charge per point in the training; belongs to the network
     // lifetime          electron lifetime
     // extra_time        taken off x as well (FD-HD 1.819 us, Xin's O718); default 0
+    // fixed_grid        {cell, coarsest, offset}: the network's cells at fixed places of the detector (Mlpr::FixedGrid) instead of at places
+    //                   that depend on the event's median and lowest points; absent = off
     // drift_volumes     [{dirx, x_response, x_anode, x_cathode}, ...]
     // forward           type:name of an ITensorForward; absent = the inputs are made, nothing else
     // class_weights     seven numbers, the first one 1; needed with forward
@@ -129,6 +131,9 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         m_set.unit = get(cfg, "unit", 0.0);
         m_set.lifetime = get(cfg, "lifetime", 0.0) / units::ms;
         m_set.extra_time = get(cfg, "extra_time", 0.0) / units::us;
+        const auto& jg = cfg["fixed_grid"];
+        m_set.grid = {get(jg, "cell", 0.0) / units::mm, get(jg, "coarsest", 0.0) / units::mm, get(jg, "offset", 0.0) / units::mm};
+        if (!jg.isNull() && !m_set.grid.on()) raise<ValueError>("ClusteringMlpr: fixed_grid needs cell and coarsest");
         m_set.volumes.clear();
         for (const auto& j : cfg["drift_volumes"]) {
             m_set.volumes.push_back({get(j, "dirx", 0), get(j, "x_response", 0.0) / units::mm, get(j, "x_anode", 0.0) / units::mm,
@@ -169,8 +174,10 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
             m_pairs = load_pairs(pairs);
         }
         log->debug("detector {}: speed {}, lifetime {} ms, unit {}, extra time {} us, {} drift volumes; network \"{}\", "
-                   "pair network \"{}\"",
-                   det, moves, m_set.lifetime, m_set.unit, m_set.extra_time, m_set.volumes.size(), fwd, pairs);
+                   "pair network \"{}\"; cells {}",
+                   det, moves, m_set.lifetime, m_set.unit, m_set.extra_time, m_set.volumes.size(), fwd, pairs,
+                   m_set.grid.on() ? fmt::format("fixed, {} to {} mm, offset {} mm", m_set.grid.cell, m_set.grid.coarsest, m_set.grid.offset)
+                                   : std::string("on the event's median"));
     }
 
     virtual void visit(Ensemble& ensemble) const
@@ -225,7 +232,8 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
             pin.pp.reserve(m * dim);
             for (size_t i = ev.nout; i < n; ++i) {    // the points outside the graph come first
                 pin.xraw.push_back(ev.xraw[i]);
-                pin.xnet.push_back({in.x[3 * i] * 1000.0f, in.x[3 * i + 1] * 1000.0f, in.x[3 * i + 2] * 1000.0f});    // mm, in float32
+                const float* at = &in.f[Mlpr::n_columns * i];
+                pin.xnet.push_back({at[0] * 1000.0f, at[1] * 1000.0f, at[2] * 1000.0f});    // mm, in float32
                 for (size_t k = 0; k < dim; ++k) pin.pp.push_back(Mlpr::as_half(pp[dim * i + k]));
                 pin.cls.push_back(cls[i]);
                 pin.cluster.push_back(ev.cluster[i]);
@@ -392,14 +400,14 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
 
     std::array<std::vector<float>, 4> run(const Mlpr::NetworkInput& in, const Ensemble& ensemble) const
     {
-        const size_t n = in.size();
+        const size_t n = in.size(), rows = n + in.extra;    // the rows behind the points are dropped from the output
         // the module takes metres; coordinates in mm would give wrong voxels without any error
         for (float v : in.x) {
             if (!(std::abs(v) < 100.0f)) raise<ValueError>("ClusteringMlpr: a position of %f m from the event's centre", v);
         }
         auto tens = std::make_shared<ITensor::vector>();
-        tens->push_back(std::make_shared<Aux::SimpleTensor>(ITensor::shape_t{n, size_t(Mlpr::n_columns)}, in.f.data()));
-        tens->push_back(std::make_shared<Aux::SimpleTensor>(ITensor::shape_t{n, size_t(3)}, in.x.data()));
+        tens->push_back(std::make_shared<Aux::SimpleTensor>(ITensor::shape_t{rows, size_t(Mlpr::n_columns)}, in.f.data()));
+        tens->push_back(std::make_shared<Aux::SimpleTensor>(ITensor::shape_t{rows, size_t(3)}, in.x.data()));
         const auto got = m_forward->forward(std::make_shared<Aux::SimpleTensorSet>(ensemble.get_scalar<int>("eventNo", 0), Configuration(), tens));
         Mlpr::clear_wide_registers();    // for this component and all steps behind it
         if (!got) raise<RuntimeError>("ClusteringMlpr: the network failed (see the log of the forward service)");
@@ -409,11 +417,11 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         const std::array<size_t, 4> width{7, 8, 2, 0};
         for (int k = 0; k < 4; ++k) {
             const auto s = ot[k]->shape();
-            if (s.size() != 2 || s[0] != n || (width[k] && s[1] != width[k]) || ot[k]->element_type() != typeid(float)) {
+            if (s.size() != 2 || s[0] != rows || (width[k] && s[1] != width[k]) || ot[k]->element_type() != typeid(float)) {
                 raise<RuntimeError>("ClusteringMlpr: output %d of the network has another shape or type", k);
             }
             const float* p = reinterpret_cast<const float*>(ot[k]->data());
-            out[k].assign(p, p + s[0] * s[1]);
+            out[k].assign(p, p + n * s[1]);
         }
         return out;
     }

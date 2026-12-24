@@ -73,6 +73,7 @@ The steps are named `no_flash_t0` and `mlpr` in the PR jobs' `pipeline_names`; `
 | `unit`, `class_weights` | belong to the trained network. Never compute them again from new events |
 | the two network files | the module and the pair weights must come from the same training |
 | `extra_time` | FD-HD only, 1.819 us, in the network's input only |
+| `fixed_grid` | off by default. On (`mlpr={..., fixed_grid: true}`): the network's cells lie at fixed places of the detector. Off: they hang on the event's median and lowest points, and one point more or less at the event's edge gives another class to 0.2 to 0.5 % of all points; on, to less than 0.01 %. The quality against the truth is the same within its scatter |
 
 ## Fixed in the code, not options
 
