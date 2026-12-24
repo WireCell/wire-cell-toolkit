@@ -7,8 +7,8 @@
 //   path         where a free track end stands: 'two_passes' (default) or 'extra_round' (ExternalPath.h); '' = at the network's key point
 //   select       which clusters are fitted.  'event' (default): all, in one fit.  'flash': those whose matched flash lies in the job's beam
 //                window (TaggerCheckNeutrino's own selection), for SBND on data (Xin's O780).  Not tested with two bundles in the window
-//   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm; far detectors);
-//                default '' = every end takes the detector's step
+//   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm;
+//                SBND and the far detectors); default '' = every end takes the detector's step
 //   steady       true: of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
 //                places a key point only where its points can fix it (EgBuild.h, Steady).  Changes the graphs; default false
 // A key that is not known stops the compilation.
@@ -16,11 +16,11 @@ local wc = import 'wirecell.jsonnet';
 {
     // mm back along the track from the network's key point, one number per detector (Xin's O763; pr_ml doc 119)
     step_mm: { sbnd: 0, pdhd: 3.2, pdvd: 0.5, fdhd: 2.7, fdvd: 0.7 },
-    // ends='charge' (pr_ml doc 119, O804; far detectors only): a free end where the first fit gives less than low_charge electrons per mm over
-    // the last 20 mm is not a stopping proton's; it takes this step instead (negative = outward).  C++ default 0 = off; the keys are left out
-    // when off, and the configuration is then that of before.
+    // ends='charge' (pr_ml doc 119, O804; SBND and the far detectors, chosen and tested on simulation; ProtoDUNE has no number and is refused):
+    // a free end where the first fit gives less than low_charge electrons per mm over the last 20 mm is not a stopping proton's; it takes this
+    // step instead (negative = outward).  C++ default 0 = off; the keys are left out when off, and the configuration is then that of before.
     low_charge: 8000,
-    low_step_mm: { fdhd: -1, fdvd: -1 },
+    low_step_mm: { sbnd: -3, fdhd: -1, fdvd: -1 },
 
     checked(set)::
         assert std.isObject(set) && std.objectHas(set, 'graph') : "the step 'eg_build' needs eg_build={graph:}";
