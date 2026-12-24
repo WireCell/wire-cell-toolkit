@@ -310,8 +310,10 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
                 const auto it = lpcs.find("3d");
                 if (it == lpcs.end() || it->second.size_major() == 0) continue;
                 const auto& ds = it->second;
+                // SBND data shifts each drift volume in y and z (pos_offset); the correction then keeps its own columns
+                const bool shifted = ds.has("y_cor") && ds.has("z_cor");
                 const auto xc = column<double>(ds, m_corrected_x, "3d", c), x = column<double>(ds, "x", "3d", c),
-                           y = column<double>(ds, "y", "3d", c), z = column<double>(ds, "z", "3d", c);
+                           y = column<double>(ds, shifted ? "y_cor" : "y", "3d", c), z = column<double>(ds, shifted ? "z_cor" : "z", "3d", c);
                 const auto qe = charges(ds, "3d", c);
                 const int ident = blob->wpid().ident(), dir = direction(ident);
                 const double q = blob->charge() / std::max<int>(blob->npoints(), 1);
@@ -354,8 +356,9 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
             }
 
             const auto& ds = ig->second;
+            // y and z of the corrected frame: the raw ones, but for the shift of SBND data
             const auto x = column<double>(ds, "x", "graph_pc", c), xr = column<double>(ds, "x_raw", "graph_pc", c),
-                       yr = column<double>(ds, "y_raw", "graph_pc", c), zr = column<double>(ds, "z_raw", "graph_pc", c);
+                       yr = column<double>(ds, "y", "graph_pc", c), zr = column<double>(ds, "z", "graph_pc", c);
             const auto wpid = column<int>(ds, "wpid", "graph_pc", c), blob = column<int>(ds, "blob", "graph_pc", c);
             const auto qe = charges(ds, "graph_pc", c);
             for (size_t i = 0; i < x.size(); ++i) {
