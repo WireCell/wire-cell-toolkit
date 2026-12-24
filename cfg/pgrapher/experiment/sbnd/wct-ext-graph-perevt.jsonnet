@@ -13,6 +13,8 @@
 // (clusters fitted: all on simulation; on data those with a matched flash in the beam window, Xin's O780, not tested yet: key select)
 // sbnd_track_fitting_ext_graph_sim.json of this folder for simulated events, ..._data.json for data (the detector's own diffusion and widths, Xin's
 // O787); no default, and the wrong one of the two is refused.
+// On data the free track ends take the detector's step (eg_build key ends = '') until the cut on their charge is compared with the data's
+// charge scale (pr_ml doc 119, O822); eg_build={..., ends:'charge'} switches it on.
 // A new file: no existing job changes.
 //
 // wcsonnet -A input=<tree> -A image=<folder> -A model=<e1.ts> -A pairs=<pairs.json> -A reality=data -A output_dir=<dir> -S run=.. -S subrun=..
@@ -29,7 +31,7 @@ function(input, image, model, pairs, reality, output_dir='.', run=0, subrun=0, e
     assert image != '' : 'image: the folder of the second imaging is needed';
     job(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=pipeline_names, save_tensors=save_tensors,
         trigger_offset_us=trigger_offset_us, reality=reality,
-        eg_build=if eg_build == null then null else { select: if reality == 'data' then 'flash' else 'event' } + eg_build, trackfitting_config=if trackfitting_config == '' then 'pgrapher/experiment/sbnd/sbnd_track_fitting.json' else trackfitting_config,
+        eg_build=if eg_build == null then null else { select: if reality == 'data' then 'flash' else 'event', [if reality == 'data' then 'ends']: '' } + eg_build, trackfitting_config=if trackfitting_config == '' then 'pgrapher/experiment/sbnd/sbnd_track_fitting.json' else trackfitting_config,
         mlpr={ model: model, pairs: pairs, device: device, seed_text: seed_text, dump: dump, lifetime_correction: reality == 'sim' },
         image_deghost_dir=image, image_deghost_select='all', image_deghost_fill_cluster_t0=true, image_deghost_strip_t0cor_leftover=true,
         image_deghost_harmonize_3d_keys=true, image_deghost_t0_split=true, retile_deghost=true, retile_deghost_writeback=false,

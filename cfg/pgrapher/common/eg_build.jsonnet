@@ -7,8 +7,10 @@
 //   path         where a free track end stands: 'two_passes' (default) or 'extra_round' (ExternalPath.h); '' = at the network's key point
 //   select       which clusters are fitted.  'event' (default): all, in one fit.  'flash': those whose matched flash lies in the job's beam
 //                window (TaggerCheckNeutrino's own selection), for SBND on data (Xin's O780).  Not tested with two bundles in the window
-//   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm;
-//                SBND and the far detectors); default '' = every end takes the detector's step
+//   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm).
+//                Default since Xin's O822 for the detectors of low_step_mm (SBND, FD-HD, FD-VD) with path 'two_passes'; '' = every end takes
+//                the detector's step, as on ProtoDUNE.  Tested on simulation: before it is used on data, low_charge is to be
+//                compared with the data's charge scale; until then the job gives '' there (sbnd/wct-ext-graph-perevt.jsonnet)
 //   steady       true: of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
 //                places a key point only where its points can fix it (EgBuild.h, Steady).  Changes the graphs; default false
 // A key that is not known stops the compilation.
@@ -21,6 +23,8 @@ local wc = import 'wirecell.jsonnet';
     // step instead (negative = outward).  C++ default 0 = off; the keys are left out when off, and the configuration is then that of before.
     low_charge: 8000,
     low_step_mm: { sbnd: -3, fdhd: -1, fdvd: -1 },
+
+    ends(det, set):: std.get(set, 'ends', if std.objectHas($.low_step_mm, det) && std.get(set, 'path', 'two_passes') == 'two_passes' then 'charge' else ''),
 
     checked(set)::
         assert std.isObject(set) && std.objectHas(set, 'graph') : "the step 'eg_build' needs eg_build={graph:}";
@@ -51,8 +55,8 @@ local wc = import 'wirecell.jsonnet';
         pr_external_vertex_hold: true,
         [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path']: std.get(set, 'path', 'two_passes'),
         [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path_step']: $.step_mm[det],
-        [if std.get(set, 'ends', '') == 'charge' then 'pr_external_path_low_charge']: $.low_charge,
-        [if std.get(set, 'ends', '') == 'charge' then 'pr_external_path_low_step']: $.low_step_mm[det],
+        [if $.ends(det, set) == 'charge' then 'pr_external_path_low_charge']: $.low_charge,
+        [if $.ends(det, set) == 'charge' then 'pr_external_path_low_step']: $.low_step_mm[det],
         [if std.get(set, 'select', 'event') == 'event' then 'pr_external_whole_event' else 'pr_external_selected_only']: true,
         fit_exclusion: false,
         mvfit_robust: false,
