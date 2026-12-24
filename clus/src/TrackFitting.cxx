@@ -1,4 +1,5 @@
 #include "WireCellClus/TrackFitting.h"
+#include "WireCellClus/GausCells.h"
 #include "WireCellClus/EndTrimGap.h"   // doc pdvd/38 gap-aware end trim
 #include "WireCellClus/DqdxSolveWarning.h"   // pr_ml doc 110: a charge solve that stopped before it converged
 #include "WireCellClus/TrackFitting_Util.h"
@@ -613,6 +614,7 @@ void TrackFitting::clear_graph(){
 // consumer that never fits again.  The 039252/5 heap profile put ~0.78 GB of
 // live heap in these members across the 12 candidate fitters.
 void TrackFitting::release_fit_scratch(){
+    m_shared_cells = {};
     m_charge_data.clear();
     m_dqdx_responses.clear();   // doc pdvd/81
     m_orig_charge_data.clear();
@@ -692,6 +694,7 @@ void TrackFitting::reset_for_new_event(){
     // to rebuild while it is non-empty, so leaving it is silent corruption
     // rather than a crash.
     global_rb_map.clear();
+    m_shared_cells = {};   // points into m_charge_data
 
     // Keyed by CoordReadout (apa, time, channel) -- the SAME key space in
     // every event, so a stale entry is not overwritten unless the new event
@@ -823,6 +826,7 @@ void TrackFitting::inherit_from(const TrackFitting& src, Facade::Cluster* cluste
     // without this copy it would scan every cluster in the grouping — as expensive
     // as a fully cold fitter.  The parent has already built this once.
     global_rb_map = src.global_rb_map;
+    m_shared_cells = {};
 
     // Pre-populate the cluster's charge data from the parent's per-cluster cache
     if (cluster) {
@@ -909,9 +913,12 @@ void TrackFitting::add_segment(std::shared_ptr<PR::Segment> segment){
         BuildGeometry();
     }
 
-    for (auto& cluster: m_clusters){
-        for (auto& blob: cluster->children()){
-            m_blobs.insert(blob);
+    // pr_ml O798: only when there is something new; m_blobs is a count for the log
+    if (inserted || m_blobs.empty()) {
+        for (auto& cluster: m_clusters){
+            for (auto& blob: cluster->children()){
+                m_blobs.insert(blob);
+            }
         }
     }
 
@@ -1255,6 +1262,7 @@ void TrackFitting::prepare_data() {
         }
     }
     if (new_clusters.empty()) return;
+    m_shared_cells = {};   // new cells come in
 
     // Process every new Facade::Cluster
     for (auto& cluster : new_clusters) {
@@ -1509,6 +1517,7 @@ void TrackFitting::collect_2D_charge(std::map<CoordReadout, ChargeMeasurement>& 
 
 void TrackFitting::fill_global_rb_map() {
     if (global_rb_map.size() != 0) return;
+    m_shared_cells = {};
 
     // Pre-size the hash map based on already-built charge data to avoid rehashing.
     if (!m_charge_data.empty()) {
@@ -6230,12 +6239,17 @@ void TrackFitting::multi_trajectory_fit(int charge_div_method, double div_sigma,
             auto same = [](const WireCell::Point& a, const WireCell::Point& b) { return a.x() == b.x() && a.y() == b.y() && a.z() == b.z(); };
             bool exempt = false;
             if (m_params.skip_revert_iso_xext_cut >= 0) {   // the extent along the drift, as skip_trajectory_point has it
-                double xmin = 1e300, xmax = -1e300;
-                for (const Blob* b : cluster->children()) {
-                    xmin = std::min(xmin, b->center_pos().x());
-                    xmax = std::max(xmax, b->center_pos().x());
+                // pr_ml O798: once per cluster and call of do_multi_tracking, not once per segment (this only feeds the count)
+                if (m_census_xext.first != cluster) {
+                    double xmin = 1e300, xmax = -1e300;
+                    for (const Blob* b : cluster->children()) {
+                        const double bx = b->center_pos().x();
+                        xmin = std::min(xmin, bx);
+                        xmax = std::max(xmax, bx);
+                    }
+                    m_census_xext = {cluster, (xmax > xmin) ? (xmax - xmin) : 0.0};
                 }
-                exempt = ((xmax > xmin) ? (xmax - xmin) : 0.0) < m_params.skip_revert_iso_xext_cut;
+                exempt = m_census_xext.second < m_params.skip_revert_iso_xext_cut;
             }
             const size_t n = init_ps.size();
             for (size_t i = 1; i + 1 < n; ++i) {
@@ -7854,35 +7868,51 @@ double TrackFitting::cal_gaus_integral_seg(int tbin, int wbin, std::vector<doubl
 
 
 void TrackFitting::update_dQ_dx_data() {
-    // Step 1: Loop over m_clusters to collect all track blobs
-    std::set<Facade::Blob*> track_blobs_set;
+    // pr_ml O798: which cells are shared depends on the clusters and their blobs, on global_rb_map and on the cells of m_charge_data,
+    // and stays the same from fit to fit of an event.  The list is kept (m_shared_cells) while all of these are the same; the places that
+    // fill, clear or copy the maps forget it.
+    std::vector<std::pair<const Facade::Cluster*, size_t>> of;   // the clusters, each with a sum over the addresses of its blobs
+    of.reserve(m_clusters.size());
     for (auto cluster : m_clusters) {
-        // Collect blobs from each cluster using toolkit convention
-        for (auto blob : cluster->children()) {
-            track_blobs_set.insert(blob);
-        }
+        size_t sum = 0;
+        for (auto blob : cluster->children()) sum += std::hash<const void*>{}(blob) * 0x9e3779b97f4a7c15ULL + 1;
+        of.emplace_back(cluster, sum);
     }
-    
-    // Step 2: Check each track measurement against global_rb_map to find shared wires.
-    // Iterate over m_charge_data (track-region only) instead of all of global_rb_map,
-    // reducing cost from O(N_all_blobs) to O(N_track_measurements).
-    for (auto& [coord_key, measurement] : m_charge_data) {
-        auto rb_it = global_rb_map.find(coord_key);
-        if (rb_it == global_rb_map.end()) continue;
-
-        bool is_shared = false;
-        for (auto blob : rb_it->second) {
-            if (track_blobs_set.find(blob) == track_blobs_set.end()) {
-                // Found a blob not belonging to our track clusters
-                is_shared = true;
-                break;
+    auto& kept = m_shared_cells;
+    if (kept.owner != this || kept.of != of || kept.ncharge != m_charge_data.size() || kept.nreadout != global_rb_map.size()) {
+        // Step 1: Loop over m_clusters to collect all track blobs
+        std::unordered_set<const Facade::Blob*> track_blobs_set;
+        for (auto cluster : m_clusters) {
+            // Collect blobs from each cluster using toolkit convention
+            for (auto blob : cluster->children()) {
+                track_blobs_set.insert(blob);
             }
         }
 
-        if (is_shared) {
-            m_orig_charge_data[coord_key] = measurement;
-            measurement.charge_err = m_params.share_charge_err; // High penalty for shared wires
+        // Step 2: Check each track measurement against global_rb_map to find shared wires.
+        // Iterate over m_charge_data (track-region only) instead of all of global_rb_map,
+        // reducing cost from O(N_all_blobs) to O(N_track_measurements).
+        kept.cells.clear();
+        for (auto& cell : m_charge_data) {
+            auto rb_it = global_rb_map.find(cell.first);
+            if (rb_it == global_rb_map.end()) continue;
+            for (auto blob : rb_it->second) {
+                if (track_blobs_set.find(blob) == track_blobs_set.end()) {
+                    // Found a blob not belonging to our track clusters
+                    kept.cells.push_back(&cell);   // an unordered_map's elements stay in their place
+                    break;
+                }
+            }
         }
+        kept.owner = this;
+        kept.of = std::move(of);
+        kept.ncharge = m_charge_data.size();
+        kept.nreadout = global_rb_map.size();
+    }
+
+    for (auto* cell : kept.cells) {
+        m_orig_charge_data[cell->first] = cell->second;
+        cell->second.charge_err = m_params.share_charge_err; // High penalty for shared wires
     }
 }
 
@@ -7911,148 +7941,112 @@ std::vector<std::vector<double>> TrackFitting::calculate_compact_matrix_multi(st
 
     // Initialize count vector for 2D measurements
     std::vector<int> count_2d(n_2d_measurements, 1);
-    
-    // Maps for storing relationships between 2D and 3D indices
-    std::map<int, std::set<int>> map_2d_to_3d;
-    std::map<int, std::set<int>> map_3d_to_2d;
-    // §4.5: flat vector gives O(1) access vs O(log N) for std::map<pair<int,int>,double>
-    // doc pdvd/28 round 2: the (row, col) -> value lookup used to be a DENSE
-    // n_3d x n_2d double array (a 1000-point STM fit over a 90k-row cluster:
-    // 720 MB, zero-filled per call).  Only the response matrix's nonzeros are
-    // ever written or read, so a sorted (key, value) vector answers every
-    // read identically (absent -> 0.0, as the zero-filled array did).
-    std::vector<std::pair<long long, double>> pair_values;
-    pair_values.reserve(response_matrix_transpose.nonZeros());
-    
-    // Build mapping structures by iterating through sparse matrix
+
+    // pr_ml O798: the relations 2D -> 3D and 3D -> 2D as sorted arrays (they were maps of sets, with a sorted list of all values for
+    // the lookup).  Every sum below runs over the same entries in the same order as before: the results are the same bits.
+    // A (3D, 2D) pair can stand twice in the matrix (a wrapped channel puts two wires of one plane into one 2D row): it counts once,
+    // with the value that comes LAST, and count_2d counts both, as before.
+    using Entry = std::pair<int, double>;                     // the other index, the value
+    std::vector<size_t> ptr_2d(1, 0), ptr_3d(n_3d_positions + 1, 0);
+    std::vector<Entry> of_2d;                                 // per 2D measurement: 3D positions, rising
+    of_2d.reserve(response_matrix_transpose.nonZeros());
     for (int k = 0; k < response_matrix_transpose.outerSize(); ++k) {
         int count = 0;
-        
+        const size_t begin = of_2d.size();
         for (Eigen::SparseMatrix<double>::InnerIterator it(response_matrix_transpose, k); it; ++it) {
-            int row = it.row();
-            int col = it.col();
-            double value = it.value();
-
-            // Build 2D to 3D mapping
-            if (map_2d_to_3d.find(col) != map_2d_to_3d.end()) {
-                map_2d_to_3d[col].insert(row);
-            } else {
-                std::set<int> temp_set;
-                temp_set.insert(row);
-                map_2d_to_3d[col] = temp_set;
-            }
-            
-            // Build 3D to 2D mapping  
-            if (map_3d_to_2d.find(row) != map_3d_to_2d.end()) {
-                map_3d_to_2d[row].insert(col);
-            } else {
-                std::set<int> temp_set;
-                temp_set.insert(col);
-                map_3d_to_2d[row] = temp_set;
-            }
-            
-            // Store pair values for later lookup
-            pair_values.emplace_back(static_cast<long long>(row) * n_2d_measurements + col, value);
+            of_2d.emplace_back(it.row(), it.value());
             count++;
         }
-        
+        const auto less = [](const Entry& a, const Entry& b) { return a.first < b.first; };
+        if (!std::is_sorted(of_2d.begin() + begin, of_2d.end(), less)) std::stable_sort(of_2d.begin() + begin, of_2d.end(), less);
+        size_t end = begin;
+        for (size_t i = begin; i < of_2d.size(); ++i) {
+            if (end > begin && of_2d[end - 1].first == of_2d[i].first) of_2d[end - 1] = of_2d[i];
+            else of_2d[end++] = of_2d[i];
+        }
+        of_2d.resize(end);
+        for (size_t i = begin; i < end; ++i) ++ptr_3d.at(of_2d[i].first + 1);
+        ptr_2d.push_back(end);
         count_2d.at(k) = count;
     }
-    // stable: a (row, col) can be entered twice -- a wrapped channel puts two wires
-    // of one plane into one 2D row and the response fill visits it once per wire
-    // -- and the dense array kept the LAST write in iteration order.
-    std::stable_sort(pair_values.begin(), pair_values.end(),
-                     [](const std::pair<long long, double>& a, const std::pair<long long, double>& b) { return a.first < b.first; });
-    
+    for (int row = 0; row < n_3d_positions; ++row) ptr_3d[row + 1] += ptr_3d[row];
+    std::vector<int> col_3d(of_2d.size());                    // per 3D position: 2D measurements, rising
+    std::vector<double> val_3d(of_2d.size());
+    {
+        auto next = ptr_3d;
+        for (size_t k = 0; k + 1 < ptr_2d.size(); ++k) {
+            for (size_t i = ptr_2d[k]; i < ptr_2d[k + 1]; ++i) {
+                const size_t at = next[of_2d[i].first]++;
+                col_3d[at] = static_cast<int>(k);
+                val_3d[at] = of_2d[i].second;
+            }
+        }
+    }
+
     // Calculate average count for 3D positions
     std::vector<std::pair<double, int>> average_count(n_3d_positions);
-    for (auto it = map_3d_to_2d.begin(); it != map_3d_to_2d.end(); ++it) {
-        int row = it->first;
+    for (int row = 0; row < n_3d_positions; ++row) {
+        if (ptr_3d[row] == ptr_3d[row + 1]) continue;
         double sum1 = 0.0;
         double sum2 = 0.0;
         int flag = 0;
-        
-        for (auto it1 = it->second.begin(); it1 != it->second.end(); ++it1) {
-            int col = *it1;
-            double val = dqdx_pair_value(pair_values, static_cast<long long>(row) * n_2d_measurements + col);
-            sum1 += count_2d[col] * val;
-            sum2 += val;
-            if (count_2d[col] > 2) {
-                flag = 1;
-            }
+        for (size_t i = ptr_3d[row]; i < ptr_3d[row + 1]; ++i) {
+            sum1 += count_2d[col_3d[i]] * val_3d[i];
+            sum2 += val_3d[i];
+            if (count_2d[col_3d[i]] > 2) flag = 1;
         }
-        average_count.at(row) = std::make_pair(sum1 / sum2, flag);
+        average_count[row] = std::make_pair(sum1 / sum2, flag);
     }
-    
+
     // Update 2D measurement weights based on 3D position sharing
-    for (auto it = map_2d_to_3d.begin(); it != map_2d_to_3d.end(); ++it) {
-        int col = it->first;
+    for (size_t col = 0; col + 1 < ptr_2d.size(); ++col) {
+        if (ptr_2d[col] == ptr_2d[col + 1]) continue;
         double sum1 = 0.0;
         double sum2 = 0.0;
         int flag = 0;
-        
-        for (auto it1 = it->second.begin(); it1 != it->second.end(); ++it1) {
-            int row = *it1;
-            double val = dqdx_pair_value(pair_values, static_cast<long long>(row) * n_2d_measurements + col);
-            if (average_count.at(row).second == 1) {
-                flag = 1;
-            }
-            sum1 += average_count.at(row).first * val;
+        for (size_t i = ptr_2d[col]; i < ptr_2d[col + 1]; ++i) {
+            const auto& [row, val] = of_2d[i];
+            if (average_count[row].second == 1) flag = 1;
+            sum1 += average_count[row].first * val;
             sum2 += val;
         }
-        
+
         // Adjust weight matrix coefficients based on sharing criteria
         if (flag == 1 && weight_matrix.coeffRef(col, col) == 1 && sum1 > cut_position * sum2) {
             weight_matrix.coeffRef(col, col) = std::pow(1.0 / (sum1 / sum2 - cut_position + 1), 2);
         }
     }
-    
+
     // Calculate sharing ratios between connected 3D positions (key difference from regular version)
-    for (auto it = map_3d_to_2d.begin(); it != map_3d_to_2d.end(); ++it) {
-        int row = it->first;
-        
+    for (int row = 0; row < n_3d_positions; ++row) {
+        if (ptr_3d[row] == ptr_3d[row + 1]) continue;
+
         // Skip if row is out of bounds for connected_vec
         if (row >= static_cast<int>(connected_vec.size())) continue;
-        
-        // For each connected neighbor defined in connected_vec
-        for (size_t i = 0; i < connected_vec.at(row).size(); i++) {
-            double sum[2] = {0.0, 0.0};
-            
-            // Find the connected neighbor
-            auto it1 = map_3d_to_2d.find(connected_vec.at(row).at(i));
-            
-            // Count total connections for current 3D position
-            for (auto it3 = it->second.begin(); it3 != it->second.end(); ++it3) {
-                sum[0] += 1.0;  // Total count (using 1 instead of val as in WCP)
-            }
-            
-            // Count shared connections with this connected neighbor
-            if (it1 != map_3d_to_2d.end()) {
-                std::vector<int> common_results(it->second.size());
-                auto it3 = std::set_intersection(
-                    it->second.begin(), it->second.end(),
-                    it1->second.begin(), it1->second.end(),
-                    common_results.begin()
-                );
-                common_results.resize(it3 - common_results.begin());
-                
-                for (auto it4 = common_results.begin(); it4 != common_results.end(); ++it4) {
-                    sum[1] += 1.0;  // Shared count (using 1 instead of val as in WCP)
+
+        // For each connected neighbor defined in connected_vec: the share of this position's measurements that it has too (counts, as in WCP)
+        const double total = static_cast<double>(ptr_3d[row + 1] - ptr_3d[row]);
+        for (const int other : connected_vec[row]) {
+            size_t shared = 0;
+            if (other >= 0 && other < n_3d_positions) {
+                size_t i = ptr_3d[row], j = ptr_3d[other];
+                while (i < ptr_3d[row + 1] && j < ptr_3d[other + 1]) {
+                    if (col_3d[i] < col_3d[j]) ++i;
+                    else if (col_3d[j] < col_3d[i]) ++j;
+                    else { ++shared; ++i; ++j; }
                 }
             }
-            
-            // Calculate sharing ratio for this connected neighbor
-            results.at(row).push_back(sum[1] / (sum[0] + 1e-9));
+            results[row].push_back(static_cast<double>(shared) / (total + 1e-9));
         }
     }
-    
+
     // Ensure all result vectors have the correct size
     for (size_t i = 0; i < results.size(); i++) {
         if (i < connected_vec.size() && results.at(i).size() != connected_vec.at(i).size()) {
             results.at(i).resize(connected_vec.at(i).size(), 0.0);
         }
     }
-    
+
     // Return the 2D vector directly (consistent with WCPPID)
     return results;
 }
@@ -8895,6 +8889,10 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
             const auto& set_VT = precomp_VT.count(af_key) ? precomp_VT.at(af_key) : empty_wt_set;
             const auto& set_WT = precomp_WT.count(af_key) ? precomp_WT.at(af_key) : empty_wt_set;
 
+            // pr_ml O798: every factor of the integrals once per time bin and once per wire bin (GausCells.h; the same bits)
+            GausAxis axis_T(centers_T, sigmas_T, 0.5*cur_ntime_ticks, m_params.gaus_nsigma), axis_U(centers_U, sigmas_U, 0.5, m_params.gaus_nsigma),
+                axis_V(centers_V, sigmas_V, 0.5, m_params.gaus_nsigma), axis_W(centers_W, sigmas_W, 0.5, m_params.gaus_nsigma);
+
             // Wire-indexed response matrix fill: iterate only wires within search_range
             const int int_sr = static_cast<int>(std::ceil(m_params.search_range));
             const double time_sr = m_params.search_range * cur_ntime_ticks;
@@ -8910,8 +8908,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                         if (it == wire_map.end()) continue;
                         for (const auto& row : it->second) {
                             if (std::abs(row.time - centers_T.front()) > time_sr) continue;
-                            double value = cal_gaus_integral_seg(row.time, row.wire, centers_T, sigmas_T,
-                                                               centers_U, sigmas_U, weights, 0, m_params.gaus_nsigma, cur_ntime_ticks);
+                            double value = gaus_cell(axis_T.at(row.time), axis_U.at(row.wire), weights);
                             if (row.flag == 0 && value > 0) reg_flag_u[idx] = 1;
                             if (value > 0 && row.charge > 0 && row.flag != 0) {
                                 double total_err = sqrt(row.charge_err*row.charge_err +
@@ -8935,8 +8932,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                         if (it == wire_map.end()) continue;
                         for (const auto& row : it->second) {
                             if (std::abs(row.time - centers_T.front()) > time_sr) continue;
-                            double value = cal_gaus_integral_seg(row.time, row.wire, centers_T, sigmas_T,
-                                                               centers_V, sigmas_V, weights, 0, m_params.gaus_nsigma, cur_ntime_ticks);
+                            double value = gaus_cell(axis_T.at(row.time), axis_V.at(row.wire), weights);
                             if (row.flag == 0 && value > 0) reg_flag_v[idx] = 1;
                             if (value > 0 && row.charge > 0 && row.flag != 0) {
                                 double total_err = sqrt(row.charge_err*row.charge_err +
@@ -8960,8 +8956,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                         if (it == wire_map.end()) continue;
                         for (const auto& row : it->second) {
                             if (std::abs(row.time - centers_T.front()) > time_sr) continue;
-                            double value = cal_gaus_integral_seg(row.time, row.wire, centers_T, sigmas_T,
-                                                               centers_W, sigmas_W, weights, 0, m_params.gaus_nsigma, cur_ntime_ticks);
+                            double value = gaus_cell(axis_T.at(row.time), axis_W.at(row.wire), weights);
                             if (row.flag == 0 && value > 0) reg_flag_w[idx] = 1;
                             if (value > 0 && row.charge > 0 && row.flag != 0) {
                                 double total_err = sqrt(row.charge_err*row.charge_err +
@@ -9200,6 +9195,9 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
         const auto& set_VT = precomp_VT.count(af_key_v) ? precomp_VT.at(af_key_v) : empty_wt_set;
         const auto& set_WT = precomp_WT.count(af_key_v) ? precomp_WT.at(af_key_v) : empty_wt_set;
 
+        GausAxis axis_T(centers_T, sigmas_T, 0.5*cur_ntime_ticks, m_params.gaus_nsigma), axis_U(centers_U, sigmas_U, 0.5, m_params.gaus_nsigma),
+            axis_V(centers_V, sigmas_V, 0.5, m_params.gaus_nsigma), axis_W(centers_W, sigmas_W, 0.5, m_params.gaus_nsigma);
+
         // Wire-indexed response matrix fill for vertex
         const int int_sr_v = static_cast<int>(std::ceil(m_params.search_range));
         const double time_sr_v = m_params.search_range * cur_ntime_ticks;
@@ -9215,8 +9213,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                     if (it == wire_map.end()) continue;
                     for (const auto& row : it->second) {
                         if (std::abs(row.time - centers_T.front()) > time_sr_v) continue;
-                        double value = cal_gaus_integral_seg(row.time, row.wire, centers_T, sigmas_T,
-                                                           centers_U, sigmas_U, weights, 0, m_params.gaus_nsigma, cur_ntime_ticks);
+                        double value = gaus_cell(axis_T.at(row.time), axis_U.at(row.wire), weights);
                         if (row.flag == 0 && value > 0) reg_flag_u[vertex_idx] = 1;
                         if (value > 0 && row.charge > 0 && row.flag != 0) {
                             double total_err = sqrt(row.charge_err*row.charge_err +
@@ -9240,8 +9237,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                     if (it == wire_map.end()) continue;
                     for (const auto& row : it->second) {
                         if (std::abs(row.time - centers_T.front()) > time_sr_v) continue;
-                        double value = cal_gaus_integral_seg(row.time, row.wire, centers_T, sigmas_T,
-                                                           centers_V, sigmas_V, weights, 0, m_params.gaus_nsigma, cur_ntime_ticks);
+                        double value = gaus_cell(axis_T.at(row.time), axis_V.at(row.wire), weights);
                         if (row.flag == 0 && value > 0) reg_flag_v[vertex_idx] = 1;
                         if (value > 0 && row.charge > 0 && row.flag != 0) {
                             double total_err = sqrt(row.charge_err*row.charge_err +
@@ -9265,8 +9261,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                     if (it == wire_map.end()) continue;
                     for (const auto& row : it->second) {
                         if (std::abs(row.time - centers_T.front()) > time_sr_v) continue;
-                        double value = cal_gaus_integral_seg(row.time, row.wire, centers_T, sigmas_T,
-                                                           centers_W, sigmas_W, weights, 0, m_params.gaus_nsigma, cur_ntime_ticks);
+                        double value = gaus_cell(axis_T.at(row.time), axis_W.at(row.wire), weights);
                         if (row.flag == 0 && value > 0) reg_flag_w[vertex_idx] = 1;
                         if (value > 0 && row.charge > 0 && row.flag != 0) {
                             double total_err = sqrt(row.charge_err*row.charge_err +
@@ -9409,11 +9404,13 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
             const int col = n_tot;
             size_t nfill = 0;
             ApaFaceKey af_key = {apa, face};
+            GausAxis axis_T(centers_T, sigmas_T, 0.5*cur_ntime_ticks, m_params.gaus_nsigma);
             auto fill_plane = [&](const std::map<ApaFaceKey, WireRowMap>& widx, std::vector<double>& centers,
                                   std::vector<double>& sigmas, double rel_uncer, double add_uncer,
                                   std::vector<Eigen::Triplet<double>>& trip) {
                 auto pit = widx.find(af_key);
                 if (pit == widx.end()) return;
+                GausAxis axis(centers, sigmas, 0.5, m_params.gaus_nsigma);
                 const auto& wire_map = pit->second;
                 int cw = static_cast<int>(std::round(centers.front()));
                 for (int dw = -int_sr; dw <= int_sr; ++dw) {
@@ -9421,8 +9418,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
                     if (it == wire_map.end()) continue;
                     for (const auto& row : it->second) {
                         if (std::abs(row.time - centers_T.front()) > time_sr) continue;
-                        double value = cal_gaus_integral_seg(row.time, row.wire, centers_T, sigmas_T,
-                                                             centers, sigmas, weights, 0, m_params.gaus_nsigma, cur_ntime_ticks);
+                        double value = gaus_cell(axis_T.at(row.time), axis.at(row.wire), weights);
                         if (value > 0 && row.charge > 0 && row.flag != 0) {
                             double total_err = sqrt(row.charge_err*row.charge_err + (row.charge*rel_uncer)*(row.charge*rel_uncer) + add_uncer*add_uncer);
                             trip.emplace_back(row.row, col, value / total_err);
@@ -10785,6 +10781,7 @@ void TrackFitting::vtx_dump(const char* tag)
 }
 
 void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fit, bool flag_force_load_data, bool flag_exclusion, bool flag_hack, Facade::Cluster* cluster_filter){
+    m_census_xext = {nullptr, 0.0};   // pr_ml O798
     {   // doc pr/108 stage dump: one shared file per process, call counter shared by all fitters.
         // doc pr/109 sec 9 adds the exclusion-decision dump on the same counter.
         static FILE* s_dump = [](){ const char* p = getenv("WCT_TRAJ_DUMP"); return p ? fopen(p, "a") : nullptr; }();

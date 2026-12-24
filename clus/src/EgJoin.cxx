@@ -140,17 +140,38 @@ namespace {
             reach.add(src);
             const Tree t(take(X, src));
             for (size_t i = 0; i < c; ++i) {
-                if (!expl[i]) near[i] = std::min(near[i], t.nearest(X[i]).first);
+                if (!expl[i]) near[i] = t.nearest_within(X[i], near[i]);
             }
         };
         std::vector<std::vector<int>> loc{p}, groups;   // groups: the connected ones of points that are not explained
         add(p);
+        // the connected groups of the nodes (rising numbers), in the order of their lowest node: components(g.part(nodes)), walked on g itself
+        std::vector<int> label(c, -1), todo;   // -1: not among the nodes
         auto regroup = [&](const std::vector<int>& nodes) {
-            int nc = 0;
-            const auto l = components(g.part(nodes), &nc);
+            for (int v : nodes) label[v] = 0;
             const size_t at = groups.size();
-            groups.resize(at + nc);
-            for (size_t i = 0; i < nodes.size(); ++i) groups[at + l[i]].push_back(nodes[i]);
+            for (int s : nodes) {
+                if (label[s] > 0) continue;
+                groups.emplace_back();
+                const int num = static_cast<int>(groups.size() - at);   // 1, 2, ...
+                label[s] = num;
+                todo.push_back(s);
+                while (!todo.empty()) {
+                    const int v = todo.back();
+                    todo.pop_back();
+                    for (size_t k = g.ptr()[v]; k < g.ptr()[v + 1]; ++k) {
+                        const int u = g.to()[k];
+                        if (label[u] == 0) {
+                            label[u] = num;
+                            todo.push_back(u);
+                        }
+                    }
+                }
+            }
+            for (int v : nodes) {
+                groups[at + label[v] - 1].push_back(v);
+                label[v] = -1;
+            }
         };
         auto left = [&](const std::vector<int>& nodes) {
             std::vector<int> un;

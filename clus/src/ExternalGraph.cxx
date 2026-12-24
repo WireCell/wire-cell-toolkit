@@ -14,6 +14,7 @@
 #include "WireCellUtil/String.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <map>
 
@@ -104,15 +105,53 @@ PR::ExternalGraph PR::read_external_graph(const std::string& path)
 }
 
 namespace {
+    double median(std::vector<double>& d)
+    {
+        std::sort(d.begin(), d.end());
+        const size_t n = d.size();
+        return n % 2 ? d[n / 2] : 0.5 * (d[n / 2 - 1] + d[n / 2]);
+    }
     double median_distance(const Facade::Cluster& cluster, const std::vector<WireCell::Point>& pts)
     {
         std::vector<double> d;
         d.reserve(pts.size());
         for (const auto& p : pts) d.push_back((cluster.get_closest_wcpoint(p).second - p).magnitude());
-        std::sort(d.begin(), d.end());
-        const size_t n = d.size();
-        return n % 2 ? d[n / 2] : 0.5 * (d[n / 2 - 1] + d[n / 2]);
+        return median(d);
     }
+
+    /// the box around a cluster's points
+    struct Box {
+        bool empty{true};
+        double lo[3], hi[3];
+        explicit Box(const Facade::Cluster* c)
+        {
+            const int n = c ? c->npoints() : 0;
+            for (int i = 0; i < n; ++i) {
+                const auto p = c->point3d(i);
+                const double x[3] = {p.x(), p.y(), p.z()};
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = empty ? x[k] : std::min(lo[k], x[k]);
+                    hi[k] = empty ? x[k] : std::max(hi[k], x[k]);
+                }
+                empty = false;
+            }
+        }
+        double median_distance(const std::vector<WireCell::Point>& pts) const
+        {
+            std::vector<double> d;
+            d.reserve(pts.size());
+            for (const auto& p : pts) {
+                const double x[3] = {p.x(), p.y(), p.z()};
+                double s = 0;
+                for (int k = 0; k < 3; ++k) {
+                    const double out = std::max({lo[k] - x[k], x[k] - hi[k], 0.0});
+                    s += out * out;
+                }
+                d.push_back(std::sqrt(s));
+            }
+            return median(d);
+        }
+    };
 }
 
 PR::ExternalGraphStats PR::build_external_graph(PatternAlgorithms& pa, Graph& graph, Facade::Cluster& cluster, TrackFitting& tf,
@@ -176,14 +215,27 @@ PR::ExternalGraphStats PR::build_external_graph(PatternAlgorithms& pa, Graph& gr
 PR::ExternalAssignment PR::assign_external_graph(const ExternalGraph& eg, const std::vector<const Facade::Cluster*>& clusters,
                                                  double max_med_dist)
 {
+    // pr_ml O798: a cluster whose box already lies farther than another cluster's median distance is not measured.  The median of the
+    // distances to the box is never above the median distance, so the nearest cluster, and a tie, come out as if all were measured.
+    std::vector<Box> box;
+    for (const auto* c : clusters) box.emplace_back(c);
+    std::vector<double> low(clusters.size());
     auto nearest = [&](const std::vector<WireCell::Point>& pts, int& ib, double& mb) {
         ib = -1;
         mb = std::numeric_limits<double>::infinity();
+        int first = -1;   // the most likely one, measured first
+        for (size_t k = 0; k < clusters.size(); ++k) {
+            if (box[k].empty) continue;
+            low[k] = box[k].median_distance(pts);
+            if (first < 0 || low[k] < low[first]) first = static_cast<int>(k);
+        }
+        const double cap = first < 0 ? mb : median_distance(*clusters[first], pts);
         for (size_t k = 0; k < clusters.size(); ++k) {
             const auto* c = clusters[k];
             if (!c) continue;
-            if (k > 0 && c->npoints() == 0) continue;
-            const double md = median_distance(*c, pts);
+            if (k > 0 && box[k].empty) continue;
+            if (!box[k].empty && low[k] > std::min(cap, mb) * (1 + 1e-9)) continue;   // the margin: for the rounding of the two distances
+            const double md = static_cast<int>(k) == first ? cap : median_distance(*c, pts);
             if (ib < 0 || md < mb) { ib = static_cast<int>(k); mb = md; }   // strict: ties stay with the earlier cluster
         }
     };

@@ -1335,6 +1335,9 @@ namespace WireCell::Clus {
         // pointer-keyed containers; this is int-keyed regardless).  Lives for
         // this TrackFitting instance (one multi-track fitting pass).
         std::unordered_map<int, double> m_cluster_xext_cache;
+        // pr_ml O798: the same extent for the count of tied points, of the last cluster asked for; forgotten at the start of every
+        // do_multi_tracking.  Not the cache above: filling that one earlier could change its answer where two clusters share an ident.
+        std::pair<const Facade::Cluster*, double> m_census_xext{nullptr, 0.0};
 
         // Helper method to get parameter value or default
         double get_param_or_default(double param_value, double default_value) const {
@@ -1564,6 +1567,15 @@ namespace WireCell::Clus {
         std::map<Coord2D, std::set<int>> m_2d_to_3d;  ///< Internal 2D→3D mapping
         std::map<int, Point3DInfo> m_3d_to_2d;               ///< Internal 3D→2D mapping
     
+        // pr_ml O798: the cells of m_charge_data that a blob of another cluster shares, and what they were found from (update_dQ_dx_data).
+        // `owner` guards against a copied object, whose list would point into the other one's map.
+        struct SharedCells {
+            const TrackFitting* owner{nullptr};
+            std::vector<std::pair<const Facade::Cluster*, size_t>> of;
+            size_t ncharge{0}, nreadout{0};
+            std::vector<std::pair<const CoordReadout, ChargeMeasurement>*> cells;
+        } m_shared_cells;
+
         // Global (apa, time, channel) to blobs
         std::unordered_map<CoordReadout, std::unordered_set<Facade::Blob*>, CoordReadoutHash> global_rb_map;
 

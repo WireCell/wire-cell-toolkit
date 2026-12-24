@@ -94,9 +94,12 @@ TEST_CASE("eg tools: lines, nearest points and quantiles")
             if (Eg::dist(p[i], x) <= 3.5) ball.push_back(i);
         }
         CHECK(t.nearest(x).second == best);    // the lower number at a tie
+        const double d = t.nearest(x).first;   // the search with a bound: min(bound, d) to the bit
+        for (double bound : {0.0, 0.5 * d, d, std::nextafter(d, 0.0), std::nextafter(d, Eg::INF), 2 * d + 1, Eg::INF}) CHECK(t.nearest_within(x, bound) == std::min(bound, d));
         CHECK(t.ball(x, 3.5) == ball);
     }
     CHECK(Eg::Tree().nearest({0, 0, 0}).first == Eg::INF);
+    CHECK(Eg::Tree().nearest_within({0, 0, 0}, 3.0) == 3.0);
     CHECK(Eg::quantile({4, 1, 3, 2}, 0.5) == 2.5);
 }
 
