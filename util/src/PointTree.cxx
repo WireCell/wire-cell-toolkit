@@ -67,9 +67,12 @@ Tree::ScopedBase::~ScopedBase ()
 {
 }
 
-static void assure_arrays(const std::vector<std::string>& have, // ds keys
-                          const Tree::Scope& scope)
+static void assure_arrays(const Dataset& ds, const Tree::Scope& scope)
 {
+    if (std::all_of(scope.coords.begin(), scope.coords.end(), [&](const auto& name) { return ds.has(name); })) {
+        return;                 // the usual case, called once per node
+    }
+    const auto have = ds.keys();
     // check that it has the coordinate arrays
     std::vector<std::string> want(scope.coords), both, missing;
     std::sort(want.begin(), want.end());
@@ -117,7 +120,7 @@ void Tree::ScopedBase::fill_cache()
     const Scope& s = scope();
     for (auto* node : m_nodes) {
         Dataset& pc = node->value.local_pcs()[s.pcname];
-        assure_arrays(pc.keys(), s); // sanity check
+        assure_arrays(pc, s); // sanity check
         m_pcs.push_back(std::ref(pc));
         m_npoints += pc.size_major();
         ++m_node_count;
@@ -277,7 +280,7 @@ void WireCell::PointCloud::Tree::Points::init(const WireCell::PointCloud::Tree::
         }
         // Check for coordintate arrays on first construction. 
         Dataset& pc = it->second;
-        assure_arrays(pc.keys(), scope); // throws if user logic error detected
+        assure_arrays(pc, scope); // throws if user logic error detected
         
         bool want_if_in_scope = sci.selector(node);
         // Tell scoped view about its new node if selector wants it

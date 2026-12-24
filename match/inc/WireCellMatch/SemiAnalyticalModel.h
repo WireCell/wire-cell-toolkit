@@ -100,6 +100,11 @@ namespace WireCell::Match {
                              const WireCell::Point& hotspot,
                              double rxy, double d_c) const;
 
+        // The same numbers as VUVVisibility(), bit by bit, for all flat detectors on the point's side together (only when every
+        // detector is flat and faces the drift).
+        void direct_flat(std::vector<double>& vis, const WireCell::Point& scintPoint,
+                         const std::vector<unsigned int>* opdet_mask, double r) const;
+
         double Gaisser_Hillas(double x, const double* par) const;
         double Rectangle_SolidAngle(double a, double b, double d) const;
         double Rectangle_SolidAngle(const Dims& o,
@@ -123,6 +128,8 @@ namespace WireCell::Match {
         std::vector<std::vector<double>> m_GHvuvpars_flat;
         std::vector<double> m_border_corr_angulo_flat;
         std::vector<std::vector<double>> m_border_corr_flat;
+        // slopes of m_border_corr_flat between its angles; empty = direct_flat() is not used
+        std::vector<std::vector<double>> m_border_slope_flat;
         // dome PD
         std::vector<std::vector<double>> m_GHvuvpars_dome;
         std::vector<double> m_border_corr_angulo_dome;

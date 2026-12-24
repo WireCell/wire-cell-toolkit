@@ -198,18 +198,21 @@ Dataset Dataset::zeros_like(size_t nmaj)
 Dataset::name_list_t Dataset::keys() const
 {
     name_list_t ret;
-    for (const auto& [k,_] : m_store) {
+    ret.reserve(m_store.size());
+    for (const auto& [k,_] : m_store) { // a map: the names come sorted
         ret.push_back(k);
     }
-    std::sort(ret.begin(), ret.end());
     return ret;
 }
 bool Dataset::has(const std::string& key) const
 {
-    for (const auto& [k,_] : m_store) {
-        if (k == key) return true;
-    }
-    return false;
+    return m_store.find(key) != m_store.end();
+}
+bool Dataset::same_keys(const Dataset& other) const
+{
+    return m_store.size() == other.m_store.size() &&
+           std::equal(m_store.begin(), m_store.end(), other.m_store.begin(),
+                      [](const auto& a, const auto& b) { return a.first == b.first; });
 }
 size_t Dataset::size_major() const
 {

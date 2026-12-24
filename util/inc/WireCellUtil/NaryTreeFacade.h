@@ -4,6 +4,7 @@
 #include "WireCellUtil/NaryTreeNotified.h"
 
 #include <map>
+#include <typeinfo>
 
 namespace WireCell::NaryTree {
 
@@ -105,6 +106,9 @@ namespace WireCell::NaryTree {
             facade_type* base = m_facade.get();
             if (!base) {
                 return nullptr;
+            }
+            if (typeid(*base) == typeid(FACADE)) { // the usual case, without a walk through the class tree
+                return static_cast<FACADE*>(base);
             }
             FACADE* ret = dynamic_cast<FACADE*>(base);
             if (!ret) {

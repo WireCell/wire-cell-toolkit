@@ -14,6 +14,12 @@ using namespace WireCell::Clus;
 
 void Graphs::connect_graph_closely(const Facade::Cluster& cluster, Weighted::Graph& graph, int num_neighbors)
 {
+    // With five neighbours, the usual number, the _pid version below builds the same graph, edge by edge in the same order, in a faster way.
+    if (num_neighbors == 5) {
+        connect_graph_closely_pid(cluster, graph);
+        return;
+    }
+
     // What follows used to be in Cluster::Establish_close_connected_graph().
     // It is/was called from examine_graph() and Create_graph().
 

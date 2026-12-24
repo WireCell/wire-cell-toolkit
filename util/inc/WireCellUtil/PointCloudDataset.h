@@ -128,6 +128,9 @@ namespace WireCell::PointCloud {
 
         /// Return the sorted names of the arrays in this.
         name_list_t keys() const;
+
+        /// Return true if the other dataset holds arrays of exactly the same names.
+        bool same_keys(const Dataset& other) const;
         bool has(const std::string& key) const;
 
         /// Return a Dataset with same name and type of arrays as this
