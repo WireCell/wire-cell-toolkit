@@ -38,6 +38,7 @@
 local wc = import 'wirecell.jsonnet';
 local g = import 'pgraph.jsonnet';
 local clus = import 'pgrapher/common/clus.jsonnet';
+local mlpr_lib = import 'pgrapher/common/mlpr.jsonnet';  // pr_ml doc 109
 local clus_mod = import 'pgrapher/experiment/protodunevd/clus.jsonnet';
 // doc pdvd/41 sec 9: the MEASURED curved (space-charge) fiducial surface.  Used
 // only when the curved_fv knob below is on; the file is otherwise inert.
@@ -718,6 +719,9 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
               // pr_ml doc 32 sec B.4: ClusteringImageDeghost t0_split (cells a t0 conflict leaves behind are taken with
               // their owner's t0).  C++ default TRUE (flipped); null => key omitted, false restores the one-t0 rule.
               image_deghost_t0_split=null,
+              // pr_ml doc 109: settings of the step "mlpr" (the external graph network), see step() in pgrapher/common/mlpr.jsonnet.  Used only when
+              // pipeline_names holds "mlpr"; "no_flash_t0" is the step for clusters without a flash.  Neither named => byte-identical config.
+              mlpr=null,
               // nu_skip_cosmic: tagger_check_neutrino skips in-window mains
               // already tagged cosmic upstream (flag_TGM, flag_STM, or Q/L
               // lm_flag>0), so neutrino PR runs only on untagged nu candidates.
@@ -1681,6 +1685,10 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
                 data: { grouping: 'live', bundle_gid: 0, cluster_t0: 0.0,
                         [if bundle_truth_iids != [] then 'truth_iids']: bundle_truth_iids },
             },
+            // pr_ml doc 109: clusters without a matched flash at time 0, marked; first in the pipeline.  Absent from pipeline_names => absent
+            // from the compiled config, as the step 'mlpr' (after steiner, which then writes its graph clouds).
+            no_flash_t0: mlpr_lib.no_flash_t0('pr'),
+            mlpr: mlpr_lib.step('pdvd', dv, mlpr),
             switch_scope: cm_old.switch_scope(),
             // doc pdvd/125: replace the blobs of the beam bundle's clusters by the
             // deghosting cascade's cells (grouping 'deghost').  Same window keys
@@ -1836,6 +1844,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
                                 base_weight_blank_alpha=if steiner_base_weight_blank_alpha == null then 0.5 else steiner_base_weight_blank_alpha,   // doc pdvd/115; FLIPPED by doc pdvd/116
                                 base_weight_scope=if steiner_base_weight_scope == null then 'tree+path' else steiner_base_weight_scope,   // doc pdvd/116
                                 skip_flags=steiner_skip_flags)
+              + (if std.member(pipeline_names, 'mlpr') then { data+: { graph_export: true } } else {})   // pr_ml doc 109
               + { data+: { [if steiner_terminal_charge != null then 'terminal_charge_threshold']: steiner_terminal_charge,
                            [if steiner_ctpc_3d_support_cm != null then 'ctpc_3d_support_cm']: steiner_ctpc_3d_support_cm,
                            [if steiner_ctpc_3d_support_scope != null then 'ctpc_3d_support_scope']: steiner_ctpc_3d_support_scope,

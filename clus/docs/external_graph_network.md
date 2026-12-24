@@ -57,6 +57,12 @@ The light matching writes the time -1e12 on a cluster it matches to no flash. Th
 
 **Step 4 is needed on ProtoDUNE and SBND.** The network was trained on images made a second time, with the learned ghost removal. The light matching keeps using the first image. On 30 data events the network called 17, 24 and 51 % of the points ghosts with the first image (ProtoDUNE-HD, ProtoDUNE-VD, SBND), and 0.5, 0.3 and 4.5 % with the second. The values are in `images` of `mlpr.jsonnet`; they are stricter than those stored with the ghost-removal models. The far detectors have one image only.
 
+## The per-event jobs
+
+`cfg/pgrapher/experiment/{pdhd,protodunevd,sbnd}/wct-ext-graph-perevt.jsonnet` run all of this on the point tree after the light matching. They are the detector's PR job with the steps above and the training's settings. The image folder, the two network files and `reality` (data or simulation) have no default, nor has the drift speed of ProtoDUNE-VD. A missing one stops the compilation.
+
+The steps are named `no_flash_t0` and `mlpr` in the PR jobs' `pipeline_names`; `mlpr` takes its settings from the argument `mlpr` (see `step()` in `mlpr.jsonnet`). A job that names neither compiles to the same configuration as before.
+
 ## Settings that go wrong without an error
 
 | setting | what to do |

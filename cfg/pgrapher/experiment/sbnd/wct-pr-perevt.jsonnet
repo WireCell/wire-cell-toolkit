@@ -936,6 +936,9 @@ function(
     // gives each cell its owner's t0 instead of leaving the cells of the minority t0.  C++ default TRUE (flipped);
     // null => key omitted, false restores the one-t0 rule.
     image_deghost_t0_split = null,
+    // pr_ml doc 109: settings of the step 'mlpr' (the external graph network): { model:, pairs:, ... }, see step() in
+    // pgrapher/common/mlpr.jsonnet.  Used only when pipeline_names holds 'mlpr' => byte-identical config otherwise.
+    mlpr = null,
     // The per-point truth cloud on the cascade cells (simulation): '' => no labeler.  Set (the drifted
     // sim-depos) => a TruthPointLabeler per anode with these settings; pass the event's clustering values
     // (time offset 268 us, the imaging drift speed, the Stage A truth.npz) and, as image_deghost_truth_extra,
@@ -4009,6 +4012,7 @@ function(
                              image_deghost_harmonize_3d_keys=image_deghost_harmonize_3d_keys,
                              image_deghost_dump_dir=image_deghost_dump_dir,   // pr_ml doc 32
                              image_deghost_t0_split=image_deghost_t0_split,   // pr_ml doc 32 sec B.4
+                             mlpr=mlpr,   // pr_ml doc 109
                              retile_deghost=retile_deghost,   // pr_ml doc 28 step 2
                              retile_deghost_ml_levels=retile_deghost_ml_levels,
                              retile_deghost_model_dir=retile_deghost_model_dir,
@@ -4087,7 +4091,7 @@ function(
                      + (if needs_root then ['WireCellRoot'] else [])
                      // pr_ml doc 28: the cascade-tree TruthPointLabeler (image_deghost_truth_depos); '' => not loaded
                      + (if image_deghost_dir != '' && image_deghost_truth_depos != '' then ['WireCellTruth'] else [])
-                     + (if retile_deghost then ['WireCellPytorch'] else []),   // pr_ml doc 28 step 2
+                     + (if retile_deghost || std.member(pipeline_names, 'mlpr') then ['WireCellPytorch'] else []),   // pr_ml doc 28 step 2
             apps: ['Pgrapher'],
         },
     };

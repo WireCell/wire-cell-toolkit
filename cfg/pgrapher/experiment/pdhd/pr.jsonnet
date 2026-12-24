@@ -50,6 +50,7 @@
 local wc = import 'wirecell.jsonnet';
 local g = import 'pgraph.jsonnet';
 local clus = import 'pgrapher/common/clus.jsonnet';
+local mlpr_lib = import 'pgrapher/common/mlpr.jsonnet';  // pr_ml doc 109
 local clus_mod = import 'pgrapher/experiment/pdhd/clus.jsonnet';
 // doc pdhd/09: the measured space-charge (curved) fiducial surface, used only when
 // the curved_fv knob below is on; the file is otherwise inert.
@@ -205,6 +206,9 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1,
               // pr_ml doc 32 sec B.4: ClusteringImageDeghost t0_split (cells a t0 conflict leaves behind are taken with
               // their owner's t0).  C++ default TRUE (flipped); null => key omitted, false restores the one-t0 rule.
               image_deghost_t0_split=null,
+              // pr_ml doc 109: settings of the step "mlpr" (the external graph network), see step() in pgrapher/common/mlpr.jsonnet.  Used only when
+              // pipeline_names holds "mlpr"; "no_flash_t0" is the step for clusters without a flash.  Neither named => byte-identical config.
+              mlpr=null,
               // PDVD boundary vetoes for the STM verdict (doc 25 M3).  All C++
               // default OFF; keys omitted when off => byte-identical config.
               // readout_edge_guard: the stop's fitted arrival tick within
@@ -1581,6 +1585,10 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1,
                 name: 'pr',
                 data: { grouping: 'live', bundle_gid: 0, cluster_t0: 0.0 },
             },
+            // pr_ml doc 109: clusters without a matched flash at time 0, marked; first in the pipeline.  Absent from pipeline_names => absent
+            // from the compiled config, as the step 'mlpr' (after steiner, which then writes its graph clouds).
+            no_flash_t0: mlpr_lib.no_flash_t0('pr'),
+            mlpr: mlpr_lib.step('pdhd', dv, mlpr),
             switch_scope: cm_old.switch_scope(),
             // pr_ml doc 29 sec 6.3 (pr_ml doc 28 "combination 3"): replace the blobs of every live cluster
             // (image_deghost_select 'all'; 'main' = main clusters) by the overlapping cells of the deghost grouping.
@@ -1715,6 +1723,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1,
                                 base_weight_blank_alpha=if steiner_base_weight_blank_alpha == null then 0.5 else steiner_base_weight_blank_alpha,   // doc pdvd/115; FLIPPED by doc pdvd/116
                                 base_weight_scope=if steiner_base_weight_scope == null then 'tree+path' else steiner_base_weight_scope,   // doc pdvd/116
                                 skip_flags=steiner_skip_flags)
+              + (if std.member(pipeline_names, 'mlpr') then { data+: { graph_export: true } } else {})   // pr_ml doc 109
               + { data+: { [if steiner_terminal_charge != null then 'terminal_charge_threshold']: steiner_terminal_charge } },
             // The doc pr/23 second steiner pass, named right after protect_bundle:
             // replace=false rebuilds ONLY the clusters protect_bundle purged

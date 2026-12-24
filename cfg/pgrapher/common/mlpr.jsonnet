@@ -59,4 +59,15 @@ local wc = import 'wirecell.jsonnet';
         } + $.detectors[det] + extra,
         uses: (if std.isString(dv) then [] else [dv]) + (if forward != null then [forward] else []),
     },
+
+    // The step 'mlpr' of the PR jobs (cm_by_name in pdhd/pr.jsonnet, protodunevd/pr.jsonnet, sbnd/clus.jsonnet).  dv: the job's detector
+    // volumes object.  set: model and pairs (files of one training) are needed; device ('cpu'), lifetime_correction (true; false on data,
+    // Xin's O783), seed_text and dump are optional.  A key that is not known stops the compilation.
+    step(det, dv, set)::
+        local known = ['device', 'dump', 'lifetime_correction', 'model', 'pairs', 'seed_text'];
+        assert std.isObject(set) && std.objectHas(set, 'model') && std.objectHas(set, 'pairs') : "the step 'mlpr' needs mlpr={model:, pairs:}";
+        assert std.length(std.setDiff(std.objectFields(set), known)) == 0 : 'mlpr: unknown key among ' + std.toString(std.objectFields(set));
+        $.points(det, dv, $.network(set.model, std.get(set, 'device', 'cpu'), 'mlpr'), set.pairs, name='pr', seed_text=std.get(set, 'seed_text', ''),
+                 dump=std.get(set, 'dump', ''),
+                 extra=if std.get(set, 'lifetime_correction', true) then {} else { lifetime: $.no_lifetime_correction }),
 }

@@ -16,6 +16,7 @@ local wc = import 'wirecell.jsonnet';
 local g = import 'pgraph.jsonnet';
 local f = import 'pgrapher/common/funcs.jsonnet';
 local clus = import 'pgrapher/common/clus.jsonnet';
+local mlpr_lib = import 'pgrapher/common/mlpr.jsonnet';  // pr_ml doc 109
 local dead_regions = import 'pgrapher/experiment/sbnd/dead_regions.jsonnet';
 local truth = import 'pgrapher/common/truth.jsonnet';  // pr_ml doc 19/20 T6 (per-point truth labels)
 
@@ -2573,6 +2574,9 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
        // pr_ml doc 32 sec B.4: ClusteringImageDeghost t0_split (cells a t0 conflict leaves behind are taken with their
        // owner's t0).  C++ default TRUE (flipped); null => key omitted, false restores the one-t0 rule.
        image_deghost_t0_split=null,
+       // pr_ml doc 109: settings of the step "mlpr" (the external graph network), see step() in pgrapher/common/mlpr.jsonnet.  Used only when
+       // pipeline_names holds "mlpr"; "no_flash_t0" is the step for clusters without a flash.  Neither named => byte-identical config.
+       mlpr=null,
        // pr_ml doc 28 step 2 (owner 2026-10-27, gap-fill arm): the Steiner-stage retile in the doc pdvd/131 GAPFILL
        // mode (ImproveCluster_2 "retile_deghost", C++ absent = off), as protodunevd/pr.jsonnet: the cluster's blobs
        // are the fixed base, gaps along its path are bridged by one-wire corridors at cell resolution, and the
@@ -2756,6 +2760,10 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
                 },
                 uses: anodes + [dv] + samplers,
             },
+            // pr_ml doc 109: clusters without a matched flash at time 0, marked; first in the pipeline.  Absent from pipeline_names => absent
+            // from the compiled config, as the step 'mlpr' (after steiner, which then writes its graph clouds).
+            no_flash_t0: mlpr_lib.no_flash_t0('pr'),
+            mlpr: mlpr_lib.step('sbnd', dv, mlpr),
             switch_scope: cm_old.switch_scope(),
             // pr_ml doc 28 ("combination 3"): replace the blobs of every live cluster (image_deghost_select
             // 'all'; 'main' = main clusters) by the overlapping cells of the deghost grouping.  Needs
@@ -2875,7 +2883,8 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
                                 terminal_blank_plane_mode=if steiner_blank_plane_mode == null then 'prefer3' else steiner_blank_plane_mode,
                                 terminal_blank_plane_radius=steiner_blank_plane_radius,
                                 base_weight_blank_alpha=if steiner_base_weight_blank_alpha == null then 0.5 else steiner_base_weight_blank_alpha,
-                                base_weight_scope=if steiner_base_weight_scope == null then 'tree+path' else steiner_base_weight_scope),
+                                base_weight_scope=if steiner_base_weight_scope == null then 'tree+path' else steiner_base_weight_scope)
+              + (if std.member(pipeline_names, 'mlpr') then { data+: { graph_export: true } } else {}),   // pr_ml doc 109
             // The doc pr/23 second steiner pass, named right after protect_bundle:
             // replace=false rebuilds ONLY the clusters protect_bundle purged
             // (split retained + fragments).  A replace=true second pass would
