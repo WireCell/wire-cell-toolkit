@@ -19,6 +19,7 @@ codebase. Start with the overview, then follow the links to each deep-dive docum
 | [data_structures.md](data_structures.md) | Facade layer, PR::Graph, PR::Vertex, PR::Segment |
 | [bee_output.md](bee_output.md) | Bee ZIP format: point-cloud dumps and particle-flow tree |
 | [magnify_tracking_output.md](magnify_tracking_output.md) | ROOT tracking output, conversion tool, Magnify-tracking viewer |
+| [external_graph_network.md](external_graph_network.md) | The external graph network: `ClusteringMlpr`, `ClusteringNoFlashT0`, settings and limits |
 
 ## Quick Reference: Pipeline Stages
 
