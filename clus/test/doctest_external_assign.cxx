@@ -163,3 +163,32 @@ TEST_CASE("doc 92: assign_external_graph gives a tie to the earlier cluster (the
     const auto as3 = PR::assign_external_graph(eg3, {&m, &b}, 6 * units::mm);
     CHECK(as3.seg_cluster[0] == 1);
 }
+
+// pr_ml doc 92 O798: clusters that lie too far by their box are not measured; the answer is that of measuring every one
+TEST_CASE("doc 92: assign_external_graph gives the same as measuring every cluster")
+{
+    Points::node_t root;
+    auto& ens = *root.value.facade<Ensemble>();
+    auto& live = ens.make_grouping("live");
+    std::vector<const Cluster*> cl;
+    for (int i = 0; i < 12; ++i) cl.push_back(&add_cluster(live, i + 1, 3 + i, 7.0 * ((5 * i) % 12)));   // rows 7 mm apart, in a mixed order
+    std::vector<double> y;
+    for (int i = 0; i < 90; ++i) y.push_back(-4 + i * 1.0);   // also halfway between two rows: ties
+    const auto eg = graph_of(y, y);
+    const auto as = PR::assign_external_graph(eg, cl, 3 * units::mm);
+    std::vector<PR::ExternalAssignment> each;
+    for (const auto* c : cl) each.push_back(PR::assign_external_graph(eg, {c}, 3 * units::mm));   // one cluster: its median distance
+    int ties = 0;
+    for (size_t i = 0; i < y.size(); ++i) {
+        size_t best = 0;
+        for (size_t k = 1; k < cl.size(); ++k) {
+            ties += each[k].seg_md[i] == each[best].seg_md[i];
+            if (each[k].seg_md[i] < each[best].seg_md[i]) best = k;
+        }
+        CHECK(as.seg_nearest[i] == (int) best);
+        CHECK(as.seg_md[i] == each[best].seg_md[i]);
+        CHECK(as.clump_nearest[i] == (int) best);
+        CHECK(as.clump_md[i] == each[best].clump_md[i]);
+    }
+    CHECK(ties > 0);
+}
