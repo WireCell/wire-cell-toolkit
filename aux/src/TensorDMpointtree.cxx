@@ -92,7 +92,7 @@ ITensor::vector WireCell::Aux::TensorDM::as_tensors(
             // round-trip.  Warn on the silent-drop case -- it cost a
             // debugging session once (perblob/real_cluster_id, SBND flash
             // merge).
-            if (!cpc.keys().empty()) {
+            if (!cpc.same_keys(pcds) && !cpc.keys().empty()) {
                 for (const auto& key : pcds.keys()) {
                     if (!cpc.has(key)) {
                         spdlog::warn("TensorDM::as_tensors: dropping array '{}' of local PC '{}': "

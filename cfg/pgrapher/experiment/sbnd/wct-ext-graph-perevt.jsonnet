@@ -13,6 +13,9 @@
 // (clusters fitted: all on simulation; on data those with a matched flash in the beam window, Xin's O780, not tested yet: key select)
 // sbnd_track_fitting_ext_graph_sim.json of this folder for simulated events, ..._data.json for data (the detector's own diffusion and widths, Xin's
 // O787); no default, and the wrong one of the two is refused.
+// On data the free track ends take the detector's step (eg_build key ends = '') until the cut on their charge is compared with the data's
+// charge scale (pr_ml doc 119, O822); eg_build={..., ends:'charge'} switches it on.
+// steady  true (default): the steady rules of network, graph builder and track fit (Xin's O821).  false: those rules off (the whole state before 24 December 2026 also needs eg_build={..., ends:'', bodies:''})
 // A new file: no existing job changes.
 //
 // wcsonnet -A input=<tree> -A image=<folder> -A model=<e1.ts> -A pairs=<pairs.json> -A reality=data -A output_dir=<dir> -S run=.. -S subrun=..
@@ -21,7 +24,7 @@ local mlpr = import 'pgrapher/common/mlpr.jsonnet';
 local job = import 'pgrapher/experiment/sbnd/wct-pr-perevt.jsonnet';
 local own = mlpr.images.sbnd;
 function(input, image, model, pairs, reality, output_dir='.', run=0, subrun=0, event=0, trigger_offset_us=null,
-         device='cpu', seed_text='', dump='', save_tensors='', eg_build=null, trackfitting_config='',
+         device='cpu', seed_text='', dump='', save_tensors='', eg_build=null, trackfitting_config='', steady=true,
          pipeline_names=['no_flash_t0', 'switch_scope', 'unmerge_bundle', 'unmerge_assoc', 'image_deghost', 'steiner', 'mlpr'])
     assert reality == 'data' || reality == 'sim' : "reality is 'data' or 'sim'";
     assert !std.member(pipeline_names, 'eg_build') || trackfitting_config != '' : 'eg_build: give trackfitting_config, the settings of the track fit';
@@ -29,8 +32,8 @@ function(input, image, model, pairs, reality, output_dir='.', run=0, subrun=0, e
     assert image != '' : 'image: the folder of the second imaging is needed';
     job(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=pipeline_names, save_tensors=save_tensors,
         trigger_offset_us=trigger_offset_us, reality=reality,
-        eg_build=if eg_build == null then null else { select: if reality == 'data' then 'flash' else 'event' } + eg_build, trackfitting_config=if trackfitting_config == '' then 'pgrapher/experiment/sbnd/sbnd_track_fitting.json' else trackfitting_config,
-        mlpr={ model: model, pairs: pairs, device: device, seed_text: seed_text, dump: dump, lifetime_correction: reality == 'sim' },
+        eg_build=if eg_build == null then null else { select: if reality == 'data' then 'flash' else 'event', [if reality == 'data' then 'ends']: '', steady: steady } + eg_build, trackfitting_config=if trackfitting_config == '' then 'pgrapher/experiment/sbnd/sbnd_track_fitting.json' else trackfitting_config,
+        mlpr={ model: model, pairs: pairs, device: device, seed_text: seed_text, dump: dump, lifetime_correction: reality == 'sim', fixed_grid: steady, steady_pieces: steady },
         image_deghost_dir=image, image_deghost_select='all', image_deghost_fill_cluster_t0=true, image_deghost_strip_t0cor_leftover=true,
         image_deghost_harmonize_3d_keys=true, image_deghost_t0_split=true, retile_deghost=true, retile_deghost_writeback=false,
         retile_deghost_ml_levels=own.retile_levels, retile_deghost_model_dir=own.model_dir, retile_deghost_cut_max_depth=own.cut_max_depth,

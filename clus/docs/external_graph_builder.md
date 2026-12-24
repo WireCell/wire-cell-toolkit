@@ -35,7 +35,7 @@ Numbers below: wcp-porting-validation, pr_ml/docs, 117_results (d117_egbuild_RES
 
 **Agreement:** with the same rule for ties in Python every step gives Python's result on 199 of 199 events. The places come from a small fit that two libraries stop at slightly different points (below 0.001 mm mostly). On 800 validation events the final reading does not change: 1 event of 800 differs in one of five rows.
 
-## Steady rules (`steady: true` in the set `eg_build`; off by default)
+## Steady rules (on by default in the set `eg_build` since 24 December 2026; `steady: false` switches them off)
 
 The image points stand on a lattice, so equal lengths are common. Without these rules the last digit, or the order in which the points come, decides which of two equal ways is taken.
 
@@ -45,6 +45,19 @@ The image points stand on a lattice, so equal lengths are common. Without these 
 | `spread_places` | true | a key point's place is fitted only along the directions in which the points around it spread by more than 0.1 mm. Often they stand on one line, and the distances then fix no more than a circle around it |
 
 Share of the graphs' length that ends up more than 1 mm elsewhere, 199 events: points in another order 13.5 % to 0.00 %; last digits changed 0.80 % to 0.01 %. **On changes the graphs:** 16 % of the length moves once. The final reading on 800 validation events has no row worse beyond its limit (117_results/d117_steady_RESULT_r1.md). Off: the 800 graphs are byte for byte those of before.
+
+## Big shower parts without a start (`body_any`)
+
+A shower part gets its side branches from a trunk that begins at a start place. A part in which no point reaches the start score of 0.5 got one line of about 70 mm and nothing else. With `body_any` > 0 a part of at least that many points gets its side branches without a start too; no start is made, and all other parts stay as they are. 0 = off is the default of the C++; `eg_build` sets 1000 for all detectors (key `bodies`; `''` = off).
+
+| simulation | off | 1000 |
+|---|---|---|
+| shower parts of 1,000 points and more without lines, 199 events: SBND / PDHD / FD-HD / FD-VD, of 46 / 88 / 91 / 42 | 7 / 12 / 13 / 8 | 1 / 1 / 1 / 2 |
+| length of the added lines within 5 mm of a true deposit (of the lines there before) | (39 %) | 41 % |
+
+- 800 validation events: 166 graphs change, no row of the final reading is worse in any event.
+- Not cured: a big part with a wrong start inside it.
+- Source: pr_ml 109_results/d109_shower_any_RESULT_r1.md.
 
 ## The path of held track ends (`pr_external_path`)
 
@@ -59,6 +72,21 @@ A held end goes a fixed step back along its track (`pr_external_path_step`, one 
 - `two_passes` gives the reference fits (version 3) in every branch, 199 of 199.
 - `extra_round` puts 96 to 99.8 % of the ends within 3 mm of those of `two_passes`, by detector, and no measure against the truth is worse by its limit. Protons within 3 mm of their true end: 71.3 % against 73.3 %.
 - Both need `pr_external_vertex_hold`.
+
+### Ends with little charge (`pr_external_path_low_charge`, `pr_external_path_low_step`)
+
+The step back was measured on stopping protons. Other free ends then stand too early. With `two_passes`, an end whose charge density over the last 20 mm of the free first fit is below `pr_external_path_low_charge` (electrons per mm) takes `pr_external_path_low_step` instead (negative = outward). Both are 0 = off in the C++. `eg_build` sets them by default for the detectors in the table (key `ends`; `''` = off); for ProtoDUNE there is no number, and asking for it is refused.
+
+| simulation, events that did not choose the numbers | cut | step | free ends that are not stopping protons, within 3 mm of the true end | stopping protons |
+|---|---|---|---|---|
+| SBND | 8,000 e/mm | 3 mm outward | 45.0 % to 84.6 % | 93.5 % to 93.5 % |
+| FD-HD | 8,000 e/mm | 1 mm outward | 34.7 % to 53.2 % | 68.1 % to 67.6 % |
+| FD-VD | 8,000 e/mm | 1 mm outward | 61.2 % to 68.1 % | 75.0 % to 75.0 % |
+
+- Price on FD-HD: ends more than 3 mm too far out rise from 6 to 14 %.
+- A place outside the sensitive volume is not held; the fit then places that end.
+- The cut is an absolute charge. Compare it with the charge scale of the data before using it there; SBND's job keeps the rule off for `reality='data'` until that is done.
+- Sources: pr_ml 119_results/d119_farends_RESULT_r1.md, d119_nearends_RESULT_r1.md.
 
 ## Which clusters are fitted
 

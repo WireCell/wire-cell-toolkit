@@ -196,6 +196,23 @@ SemiAnalyticalModel::SemiAnalyticalModel(const Configuration& VUVHits,
         m_border_corr_angulo_flat = as_vd(VUVHits["GH_border_angulo_flat"]);
         m_border_corr_flat = as_vvd(VUVHits["GH_border_flat"]);
     }
+    const auto flat = [](const OpticalDetector& od) { return od.type == 0 && od.orientation == 0; };
+    const std::size_t nang = m_border_corr_angulo_flat.size();
+    if (m_isFlatPDCorr && std::all_of(m_opdets.begin(), m_opdets.end(), flat) && nang >= 2 && m_border_corr_flat.size() >= 3 &&
+        m_GHvuvpars_flat.size() >= 4) {
+        for (int k = 0; k < 3; ++k) {
+            const auto& y = m_border_corr_flat[k];
+            if (y.size() < nang) {
+                m_border_slope_flat.clear();
+                break;
+            }
+            std::vector<double> slope(nang - 1);
+            for (std::size_t i = 0; i + 1 < nang; ++i) {    // as in interpolate()
+                slope[i] = (y[i + 1] - y[i]) / (m_border_corr_angulo_flat[i + 1] - m_border_corr_angulo_flat[i]);
+            }
+            m_border_slope_flat.push_back(slope);
+        }
+    }
     if (m_isDomePDCorr) {
         m_GHvuvpars_dome = as_vvd(VUVHits["GH_PARS_dome"]);
         m_border_corr_angulo_dome = as_vd(VUVHits["GH_border_angulo_dome"]);
@@ -231,6 +248,10 @@ void SemiAnalyticalModel::detectedDirectVisibilities(std::vector<double>& vis,
     // pass into VUVVisibility instead of recomputing it per opdet. Bit-identical.
     const double r = std::hypot(scintPoint.y() - m_geom.active_center_y,
                                 scintPoint.z() - m_geom.active_center_z);
+    if (!m_border_slope_flat.empty()) {
+        direct_flat(vis, scintPoint, opdet_mask, r);
+        return;
+    }
     for (std::size_t i = 0; i < m_opdets.size(); ++i) {
         // Skip caller-masked opdets: their visibility is discarded downstream, so
         // computing it is wasted (leaves vis[i]=0, bit-identical to the masked path).
@@ -245,6 +266,112 @@ void SemiAnalyticalModel::detectedDirectVisibilities(std::vector<double>& vis,
         if (distance > m_maxPDDistance) continue;
         vis[i] = VUVVisibility(scintPoint, od, r, distance);
     }
+}
+
+namespace {
+    // On x86 the loops below are compiled a second time for AVX2 and the processor's own version is taken when the program starts.  AVX2 without
+    // FMA: both versions round every single operation, so they give the same bits.
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#define FLAT_CLONES __attribute__((target_clones("avx2", "default"), optimize("O3")))
+#else
+#define FLAT_CLONES
+#endif
+    // Per detector the four numbers Rectangle_SolidAngle(a, b, d) for a = far_a, near_a and b = far_b, near_b:
+    // s[0] far far, s[1] near far, s[2] far near, s[3] near near
+    FLAT_CLONES void rectangles(int n, const double* __restrict far_a, const double* __restrict near_a, const double* __restrict far_b,
+                                const double* __restrict near_b, const double* __restrict d, double (*__restrict s)[64])
+    {
+        constexpr double a3 = -2.08730442907856008e-02, a2 = 7.68769404161671888e-02, a1 = -2.12871094165645952e-01,
+                         a0 = 1.57075835365209659e+00;
+        const auto angle = [](double aa, double bb) __attribute__((always_inline)) {
+            const double aux = (1. + aa + bb) / ((1. + aa) * (1. + bb));
+            const double x = std::sqrt(aux);    // never negative: fast_acos() without its second branch
+            return 4. * ((((a3 * x + a2) * x + a1) * x + a0) * std::sqrt(1.0 - x));
+        };
+        for (int i = 0; i < n; ++i) {
+            const double two_d = 2. * d[i];
+            const double fa = far_a[i] / two_d, na = near_a[i] / two_d, fb = far_b[i] / two_d, nb = near_b[i] / two_d;
+            const double fa2 = fa * fa, na2 = na * na, fb2 = fb * fb, nb2 = nb * nb;
+            s[0][i] = angle(fa2, fb2);
+            s[1][i] = angle(na2, fb2);
+            s[2][i] = angle(fa2, nb2);
+            s[3][i] = angle(na2, nb2);
+        }
+    }
+}  // namespace
+
+void SemiAnalyticalModel::direct_flat(std::vector<double>& vis, const WireCell::Point& p, const std::vector<unsigned int>* opdet_mask,
+                                      double r) const
+{
+    constexpr int nblock = 64;
+    int index[nblock];
+    bool swap[nblock];
+    double sign[nblock][3], dist[nblock], cosine[nblock];
+    double far_a[nblock], near_a[nblock], far_b[nblock], near_b[nblock], depth[nblock], s[4][nblock];
+    const auto& angle = m_border_corr_angulo_flat;
+    const std::size_t nang = angle.size(), nbins = m_GHvuvpars_flat[0].size();
+
+    int n = 0;
+    const auto finish = [&]() {
+        rectangles(n, far_a, near_a, far_b, near_b, depth, s);
+        for (int k = 0; k < n; ++k) {
+            const double second = s[swap[k] ? 2 : 1][k], third = s[swap[k] ? 1 : 2][k];    // summed in the order of the formula
+            const double solid_angle = (((s[0][k] + sign[k][0] * second) + sign[k][1] * third) + sign[k][2] * s[3][k]) * .25;
+            const double distance = dist[k];
+            const double theta = fast_acos(cosine[k]) * 180. / kPi;
+            const double visibility_geo = std::exp(-distance / m_geom.vuv_absorption_length) * (solid_angle / (4. * kPi));
+            const std::size_t j = angle_bin(theta, m_delta_angulo_vuv, nbins);
+            std::size_t i = 0;    // the interval of interpolate()
+            if (theta >= angle[nang - 2]) i = nang - 2;
+            else {
+                while (theta > angle[i + 1]) i++;
+            }
+            double pars[4];
+            for (int q = 0; q < 4; ++q) pars[q] = m_GHvuvpars_flat[q][j];
+            for (int q = 0; q < 3; ++q) pars[q] += (m_border_corr_flat[q][i] + m_border_slope_flat[q][i] * (theta - angle[i])) * r;
+            double GH = Gaisser_Hillas(distance, pars);
+            if (!std::isfinite(GH) || GH < 0 || GH > 10) GH = 0;
+            vis[index[k]] = GH * visibility_geo / cosine[k];
+        }
+        n = 0;
+    };
+
+    for (std::size_t i = 0; i < m_opdets.size(); ++i) {
+        if (opdet_mask && i < opdet_mask->size() && (*opdet_mask)[i] == 0) continue;
+        const auto& od = m_opdets[i];
+        if ((p.x() < 0.) != (od.center.x() < 0.)) continue;
+        const Vector relative = p - od.center;
+        const double distance = relative.magnitude();
+        if (distance > m_maxPDDistance) continue;
+
+        // The four rectangles of Rectangle_SolidAngle(o, v, 0): both sides outside the detector's height and width, or inside
+        const double d1 = std::abs(relative.y()), dz = std::abs(relative.z()), d2 = std::abs(relative.x()), h = od.h, w = od.w;
+        const bool yout = isDefinitelyGreaterThan(d1, h * .5), zout = isDefinitelyGreaterThan(dz, w * .5);
+        const bool yin = d1 <= h * .5, zin = dz <= w * .5;
+        if ((isApproximatelyZero(d1) && isApproximatelyZero(relative.z())) || !(yout || yin) || !(zout || zin)) {
+            vis[i] = VUVVisibility(p, od, r, distance);    // in front of the middle, or on an edge to the last digit
+            continue;
+        }
+        // yin and yout can both be true only through the tolerance; the order of the tests is that of Rectangle_SolidAngle()
+        const bool oo = yout && zout, ii = !oo && yin && zin, oi = !oo && !ii && yout && zin, io = !oo && !ii && !oi;
+        const bool a_out = oo || oi, b_out = oo || io;
+        const double A = a_out ? d1 - h * .5 : -d1 + h * .5;
+        const double B = b_out ? dz - w * .5 : -dz + w * .5;
+        far_a[n] = 2. * (a_out ? A + h : h - A);
+        near_a[n] = 2. * A;
+        far_b[n] = 2. * (b_out ? B + w : w - B);
+        near_b[n] = 2. * B;
+        depth[n] = d2;
+        swap[n] = io;
+        sign[n][0] = ii ? 1 : -1;
+        sign[n][1] = oo ? -1 : 1;
+        sign[n][2] = (oo || ii) ? 1 : -1;
+        index[n] = static_cast<int>(i);
+        dist[n] = distance;
+        cosine[n] = d2 / distance;
+        if (++n == nblock) finish();
+    }
+    if (n) finish();
 }
 
 double SemiAnalyticalModel::VUVVisibility(const WireCell::Point& scintPoint,

@@ -326,6 +326,10 @@ public:
         // end takes pr_external_path_step.  Needs "two_passes": "extra_round" has no charge when it places the ends.
         double m_pr_external_path_low_charge{0.0};       // electrons per mm
         double m_pr_external_path_low_step{0.0};         // mm
+        // pr_ml doc 117 (Xin's O821): true = the track fit's parameter "steady" is set to 1 after its parameter file is read: choices between
+        // two equal cases do not hang on the last digit (TrackFitting.h).  false (default) = as the file says.  Acts only with
+        // pr_fit_only = "external".
+        bool m_pr_external_steady{false};
         // pr_ml doc 117: true = the external graph is fitted once, for all clusters of the event: one candidate, its main the longest
         // cluster, whatever the flashes say.  false (default) = one fit per selected candidate.  Acts only with pr_fit_only = "external".
         bool m_pr_external_whole_event{false};

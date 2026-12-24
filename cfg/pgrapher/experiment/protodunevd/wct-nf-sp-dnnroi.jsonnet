@@ -32,6 +32,11 @@ local tools_all = tools_maker(params);
 function(
   orig_prefix   = 'protodune-orig-frames',  // input prefix; reads {prefix}-anode{N}.tar.bz2
   sp_prefix     = 'protodune-sp-dnnroi-frames',  // output prefix for post-DNN frames
+  // File ending, and with it the compression, of the output: 'tar.bz2' or
+  // 'tar.gz' (same content; written and read two to five times faster; the files
+  // are about a tenth larger, sparse ones up to twice as large).
+  // Default 'tar.bz2' => the compiled configuration is the same as before.
+  frame_ext     = 'tar.bz2',
   reality       = 'data',                   // 'data' enables the 512->500 ns Resampler on bottom anodes (n<4)
   sigoutform    = 'dense',                  // 'sparse' or 'dense'
   anode_indices = std.range(0, std.length(tools_all.anodes) - 1),
@@ -229,7 +234,7 @@ function(
       type: 'FrameFileSink',
       name: 'dnnroiframesink%d' % n,
       data: {
-        outname: '%s-anode%d.tar.bz2' % [sp_prefix, n],
+        outname: '%s-anode%d.%s' % [sp_prefix, n, frame_ext],
         tags: if use_l1sp_dnn
               then ['gauss%d' % n, 'wiener%d' % n, 'raw%d' % n]
               else ['gauss%d' % n],

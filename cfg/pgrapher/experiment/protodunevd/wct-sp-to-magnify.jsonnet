@@ -41,6 +41,11 @@ local tools_all = tools_maker(params);
 
 function(
   input_prefix      = 'protodune-sp-frames',
+  // File ending, and with it the compression, of the SP frames: 'tar.bz2' or
+  // 'tar.gz' (same content; written and read two to five times faster; the files
+  // are about a tenth larger, sparse ones up to twice as large).
+  // Default 'tar.bz2' => the compiled configuration is the same as before.
+  frame_ext         = 'tar.bz2',
   anode_indices     = std.range(0, std.length(tools_all.anodes) - 1),
   output_file       = 'magnify.root',
   run               = 0,
@@ -49,6 +54,7 @@ function(
   nticks            = 6000,  // fallback only; readout varies by run, run_sp_to_magnify_evt.sh probes and passes the actual value
   include_raw       = true,
   raw_input_prefix  = 'protodune-sp-frames-raw',
+  raw_frame_ext     = 'tar.bz2',
   include_orig      = false,
   orig_input_prefix = 'protodune-orig-frames',
   // Special-mode pre-Wire-filter pre-ROI deconvolved waveform.  Set true
@@ -81,7 +87,7 @@ function(
       type: 'FrameFileSource',
       name: 'frame_source_anode%d' % aid,
       data: {
-        inname: '%s-anode%d.tar.bz2' % [input_prefix, aid],
+        inname: '%s-anode%d.%s' % [input_prefix, aid, frame_ext],
         tags: ['gauss%d' % aid, 'wiener%d' % aid]
               + (if include_rawdecon then ['rawdecon%d' % aid] else []),
       },
@@ -116,7 +122,7 @@ function(
       type: 'FrameFileSource',
       name: 'raw_source_anode%d' % aid,
       data: {
-        inname: '%s-anode%d.tar.bz2' % [raw_input_prefix, aid],
+        inname: '%s-anode%d.%s' % [raw_input_prefix, aid, raw_frame_ext],
         tags: ['raw%d' % aid],
       },
     }, nin=0, nout=1);
