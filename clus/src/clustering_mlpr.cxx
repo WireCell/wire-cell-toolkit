@@ -86,6 +86,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         cfg["corrected_x"] = m_corrected_x;
         cfg["seed_text"] = m_seed_text;
         cfg["dump"] = m_dump;
+        cfg["cluster_times"] = "";
         return cfg;
     }
 
@@ -102,6 +103,9 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
     // seed_text         text whose CRC-32 seeds the far links; empty = "run/subrun/event"
     // cloud             name of the cluster cloud with the result
     // dump              npz file; empty = none
+    // cluster_times     file {"<ident of a cluster>": time in us}: these clusters stand at that time in the network's input, as after a
+    //                   perfect light matching; nothing else is moved.  For simulated trees whose clusters carry no time; every cluster
+    //                   with points must be named; empty = none
     virtual void configure(const Configuration& cfg)
     {
         NeedDV::configure(cfg);
@@ -110,6 +114,13 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         m_corrected_x = get(cfg, "corrected_x", m_corrected_x);
         m_seed_text = get(cfg, "seed_text", m_seed_text);
         m_dump = get(cfg, "dump", m_dump);
+        m_times.clear();
+        const auto times = get<std::string>(cfg, "cluster_times", "");
+        if (!times.empty()) {
+            const auto jt = Persist::load(times);
+            for (const auto& name : jt.getMemberNames()) m_times[std::stoi(name)] = jt[name].asDouble();
+            log->debug("cluster_times: {} clusters of {}", m_times.size(), times);
+        }
 
         const auto det = get<std::string>(cfg, "detector", "");
         const auto it = std::find(detectors.begin(), detectors.end(), det);
@@ -262,15 +273,15 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
 
     // x, y, z in mm; the toolkit's unit of length is the mm
     void add(Event& ev, double x, const Mlpr::Point3& raw, int dirx, double q, const std::array<double, 6>& qe, bool none, int cluster,
-             int wpid) const
+             int wpid, double time) const
     {
         auto& p = ev.pts;
-        p.x.push_back(x / units::mm);
         p.y.push_back(raw[1] / units::mm);
         p.z.push_back(raw[2] / units::mm);
         p.dirx.push_back(dirx);
         const WirePlaneId w(wpid);
         p.frame.push_back(m_frame.at({w.apa(), w.face()}));    // direction() has refused an unknown face before
+        p.x.push_back(time == 0.0 ? x / units::mm : x / units::mm - dirx * m_set.frames[p.frame.back()].speed * time);    // cluster_times
         p.charge[0].push_back(q);
         for (int k = 0; k < 3; ++k) p.charge[1 + k].push_back(qe[k]);
         for (int k = 0; k < 3; ++k) p.error[k].push_back(qe[3 + k]);
@@ -278,6 +289,14 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         ev.xraw.push_back({Mlpr::as_recorded(raw[0] / units::mm), Mlpr::as_recorded(raw[1] / units::mm), Mlpr::as_recorded(raw[2] / units::mm)});
         ev.cluster.push_back(cluster);
         ev.wpid.push_back(wpid);
+    }
+
+    double time_of(const Cluster& cluster) const
+    {
+        if (m_times.empty()) return 0.0;
+        const auto it = m_times.find(cluster.get_cluster_id());
+        if (it == m_times.end()) raise<ValueError>("ClusteringMlpr: cluster %d is not in cluster_times; event refused", cluster.get_cluster_id());
+        return it->second;
     }
 
     void read(Grouping& grouping, Event& ev) const
@@ -318,7 +337,8 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
                 const int ident = blob->wpid().ident(), dir = direction(ident);
                 const double q = blob->charge() / std::max<int>(blob->npoints(), 1);
                 for (size_t i = 0; i < x.size(); ++i) {
-                    add(ev, xc[i], {x[i], y[i], z[i]}, dir, q, {qe[0][i], qe[1][i], qe[2][i], qe[3][i], qe[4][i], qe[5][i]}, false, c, ident);
+                    add(ev, xc[i], {x[i], y[i], z[i]}, dir, q, {qe[0][i], qe[1][i], qe[2][i], qe[3][i], qe[4][i], qe[5][i]}, false, c, ident,
+                        time_of(*clusters[c]));
                 }
             }
         }
@@ -364,7 +384,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
             for (size_t i = 0; i < x.size(); ++i) {
                 if (blob[i] < 0 || size_t(blob[i]) >= np.size()) raise<ValueError>("ClusteringMlpr: cluster %d, point %d names no cell", c, i);
                 add(ev, x[i], {xr[i], yr[i], zr[i]}, direction(wpid[i]), total[blob[i]],
-                    {qe[0][i], qe[1][i], qe[2][i], qe[3][i], qe[4][i], qe[5][i]}, !single[blob[i]], c, wpid[i]);
+                    {qe[0][i], qe[1][i], qe[2][i], qe[3][i], qe[4][i], qe[5][i]}, !single[blob[i]], c, wpid[i], time_of(*cluster));
             }
             ev.clusters.emplace_back(cluster, x.size());
         }
@@ -434,6 +454,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
     std::string m_corrected_x{"x_t0cor"};
     std::string m_seed_text;
     std::string m_dump;
+    std::map<int, double> m_times;    // cluster_times: ident -> us
     Mlpr::InputSettings m_set;
     std::map<std::pair<int, int>, int> m_frame;    // APA and face -> entry of m_set.frames
     std::array<double, 7> m_class_weights{};
