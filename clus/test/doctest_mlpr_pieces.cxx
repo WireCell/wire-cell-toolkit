@@ -184,3 +184,67 @@ TEST_CASE("mlpr columns after the network: shares, embedding, score, capped dist
     CHECK(c[15] == 0);
     CHECK(Mlpr::half_value(c[16]) == 1);    // 40 mm and more
 }
+
+TEST_CASE("mlpr pair network: equal to the plain formula, also far out; both directions of a link exactly equal")
+{
+    // three layers with fixed pseudo-random weights; the first ones large, so that the GELU's table, its ends and beyond are used
+    const int dim = 4, n = 60;
+    Mlpr::Draws draw(5);
+    const auto layer = [&](int nout, int nin, double size) {
+        Mlpr::PairNet::Layer l{nout, nin, {}, {}};
+        for (int a = 0; a < nout * nin; ++a) l.weight.push_back(size * (2 * draw.unit() - 1));
+        for (int a = 0; a < nout; ++a) l.bias.push_back(2 * draw.unit() - 1);
+        return l;
+    };
+    const auto a = layer(8, 4 * dim + 3, 6.0), b = layer(8, 8, 0.6), c = layer(1, 8, 0.2);
+    std::vector<double> pp;
+    std::vector<Mlpr::Point3> x;
+    for (int i = 0; i < n * dim; ++i) pp.push_back(Mlpr::as_half(2 * draw.unit() - 1));
+    for (int i = 0; i < n; ++i) x.push_back({30 * draw.unit(), 30 * draw.unit(), 30 * draw.unit()});
+    Mlpr::Links l;
+    for (int r = 0; r < 1500; ++r) {    // more than one chunk
+        const int i = draw.raw() % n, j = draw.raw() % n;
+        l.add(i, j, 0);
+        l.add(j, i, 0);
+    }
+    const auto gelu = [](double v) { return 0.5 * v * std::erfc(-v / std::sqrt(2.0)); };
+    double lowest = 0, highest = 0;
+    const auto apply = [](const Mlpr::PairNet::Layer& w, const std::vector<double>& in) {
+        std::vector<double> out(w.bias);
+        for (int o = 0; o < w.nout; ++o) {
+            for (int k = 0; k < w.nin; ++k) out[o] += w.weight[o * w.nin + k] * in[k];
+        }
+        return out;
+    };
+    const auto plain = [&](int i, int j) {
+        std::vector<double> in(4 * dim + 3);
+        for (int k = 0; k < dim; ++k) {
+            const double p = pp[i * dim + k], q = pp[j * dim + k];
+            in[k] = p;
+            in[dim + k] = q;
+            in[2 * dim + k] = p - q;
+            in[3 * dim + k] = p * q;
+        }
+        for (int k = 0; k < 3; ++k) in[4 * dim + k] = (x[j][k] - x[i][k]) / 10.0;
+        for (const auto* w : {&a, &b}) {
+            in = apply(*w, in);
+            for (double& v : in) {
+                lowest = std::min(lowest, v);
+                highest = std::max(highest, v);
+                v = gelu(v);
+            }
+        }
+        return apply(c, in)[0];
+    };
+    const auto p = Mlpr::PairNet({a, b, c}, dim).p_cut(pp, x, l);
+    double worst = 0;
+    int unequal = 0;
+    for (size_t e = 0; e < l.size(); e += 2) {
+        unequal += p[e] != p[e + 1];
+        worst = std::max(worst, std::abs(p[e] - 1 / (1 + std::exp(-0.5 * (plain(l.i[e], l.j[e]) + plain(l.j[e], l.i[e]))))));
+    }
+    CHECK(unequal == 0);
+    CHECK(worst < 1e-14);
+    CHECK(lowest < -9);
+    CHECK(highest > 9);
+}

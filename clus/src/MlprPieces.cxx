@@ -335,53 +335,81 @@ Mlpr::PairNet::PairNet(std::array<Layer, 3> layers, int dim)
     if (nin != 1) raise<ValueError>("Mlpr::PairNet: %d outputs, not 1", nin);
 }
 
+namespace {
+    // The exact GELU, x * Phi(x), about eight times faster than through std::erf: Phi from a table with step 1/64 and its Taylor series to the
+    // sixth power.  The series' error is below 1e-17; Phi differs from 0.5 * (1 + erf(x / sqrt 2)) by its rounding only (2e-16).
+    class Gelu {
+      public:
+        Gelu()
+          : m_c(2 * n_half + 1)
+        {
+            for (int a = -n_half; a <= n_half; ++a) {
+                const double t = a / 64.0, p = std::exp(-0.5 * t * t) / std::sqrt(2.0 * M_PI), t2 = t * t;
+                m_c[a + n_half] = {0.5 * std::erfc(-t / std::sqrt(2.0)), p,         -p * t / 2.0, p * (t2 - 1.0) / 6.0, -p * t * (t2 - 3.0) / 24.0,
+                                   p * (t2 * (t2 - 6.0) + 3.0) / 120.0,  -p * t * (t2 * (t2 - 10.0) + 15.0) / 720.0};
+            }
+        }
+        double operator()(double x) const
+        {
+            if (!(x > -8.5)) return x < -8.5 ? 0.0 * x : x;    // not a number stays one
+            if (x > 8.5) return x;
+            const int a = static_cast<int>(x * 64.0 + n_half + 0.5);
+            const auto& c = m_c[a];
+            const double d = x - (a - n_half) / 64.0;
+            return x * (c[0] + d * (c[1] + d * (c[2] + d * (c[3] + d * (c[4] + d * (c[5] + d * c[6]))))));
+        }
+
+      private:
+        static constexpr int n_half = 545;    // 8.5 * 64 + 1
+        std::vector<std::array<double, 7>> m_c;
+    };
+}  // namespace
+
+// The first layer's input of a pair is (p_i, p_j, p_i - p_j, p_i * p_j, s).  With its weights (A, B, C, D, S) the layer gives
+//   (A + C) p_i + (B - C) p_j + D (p_i * p_j) + S s,   and for the pair the other way round   (A + C) p_j + (B - C) p_i + D (p_i * p_j) - S s.
+// The first two terms belong to single points and are computed once per point.  Both ways are added in the same order, so that the links
+// i -> j and j -> i get exactly the same probability: their order in the watershed then follows the place in the list, as in the reference.
 std::vector<double> Mlpr::PairNet::p_cut(const std::vector<double>& pp, const std::vector<Point3>& xnet, const Links& links) const
 {
     using Matrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
     using MapM = Eigen::Map<const Matrix>;
     using MapV = Eigen::Map<const Eigen::RowVectorXd>;
+    static const Gelu gelu;
+    clear_wide_registers();
     if (pp.size() != xnet.size() * m_dim) raise<ValueError>("Mlpr::PairNet: %d pair numbers for %d points", pp.size(), xnet.size());
     std::vector<double> out(links.size());
-    const size_t chunk = 2048;
-    const auto apply = [&](const Matrix& in, int l) -> Matrix {
-        const auto& L = m_layers[l];
-        Matrix h = in * MapM(L.weight.data(), L.nout, L.nin).transpose();
-        h.rowwise() += MapV(L.bias.data(), L.nout);
-        return h;
-    };
-    const auto gelu = [](Matrix& h) {
-        double* v = h.data();
-        const double root2 = std::sqrt(2.0);
-        for (Eigen::Index a = 0; a < h.size(); ++a) v[a] = 0.5 * v[a] * (1.0 + std::erf(v[a] / root2));    // not the tanh form
-    };
+    if (links.size() == 0) return out;
+    const auto weight = [&](int l) { return MapM(m_layers[l].weight.data(), m_layers[l].nout, m_layers[l].nin); };
+    const auto bias = [&](int l) { return MapV(m_layers[l].bias.data(), m_layers[l].nout); };
+    const auto w0 = weight(0);
+    const int dim = m_dim, h0 = m_layers[0].nout;
+    const Matrix first = (w0.middleCols(0, dim) + w0.middleCols(2 * dim, dim)).transpose();
+    const Matrix second = (w0.middleCols(dim, dim) - w0.middleCols(2 * dim, dim)).transpose();
+    const Matrix both = w0.middleCols(3 * dim, dim).transpose(), step = w0.middleCols(4 * dim, 3).transpose();
+    const Matrix w1 = weight(1).transpose(), w2 = weight(2).transpose();
+    const size_t chunk = 1024;
+    const MapM points(pp.data(), xnet.size(), dim);
+    const Matrix as_first = points * first, as_second = points * second;
+    Matrix product(chunk, dim), ds(chunk, 3), h(2 * chunk, h0);    // rows 0 .. m-1: (i, j), rows m .. 2m-1: (j, i)
     for (size_t c = 0; c < links.size(); c += chunk) {
-        const size_t m = std::min(chunk, links.size() - c);
-        Matrix in(2 * m, 4 * m_dim + 3);    // rows 0 .. m-1: (i, j), rows m .. 2m-1: (j, i)
-        for (size_t a = 0; a < m; ++a) {
+        const Eigen::Index m = std::min(chunk, links.size() - c);
+        for (Eigen::Index a = 0; a < m; ++a) {
             const int i = links.i[c + a], j = links.j[c + a];
-            const double *pi = &pp[size_t(i) * m_dim], *pj = &pp[size_t(j) * m_dim];
-            for (int k = 0; k < m_dim; ++k) {
-                in(a, k) = pi[k];
-                in(a, m_dim + k) = pj[k];
-                in(a, 2 * m_dim + k) = pi[k] - pj[k];
-                in(a, 3 * m_dim + k) = pi[k] * pj[k];
-                in(m + a, k) = pj[k];
-                in(m + a, m_dim + k) = pi[k];
-                in(m + a, 2 * m_dim + k) = pj[k] - pi[k];
-                in(m + a, 3 * m_dim + k) = pi[k] * pj[k];
-            }
-            for (int k = 0; k < 3; ++k) {
-                const double s = (xnet[j][k] - xnet[i][k]) / 10.0;
-                in(a, 4 * m_dim + k) = s;
-                in(m + a, 4 * m_dim + k) = -s;
-            }
+            product.row(a) = points.row(i).cwiseProduct(points.row(j));
+            for (int k = 0; k < 3; ++k) ds(a, k) = (xnet[j][k] - xnet[i][k]) / 10.0;
         }
-        Matrix h = apply(in, 0);
-        gelu(h);
-        h = apply(h, 1);
-        gelu(h);
-        h = apply(h, 2);
-        for (size_t a = 0; a < m; ++a) out[c + a] = 1.0 / (1.0 + std::exp(-0.5 * (h(a, 0) + h(m + a, 0))));
+        const Matrix same = (product.topRows(m) * both).rowwise() + bias(0), other = ds.topRows(m) * step;
+        h.resize(2 * m, h0);
+        for (Eigen::Index a = 0; a < m; ++a) {
+            const int i = links.i[c + a], j = links.j[c + a];
+            h.row(a) = (as_first.row(i) + as_second.row(j)) + (same.row(a) + other.row(a));
+            h.row(m + a) = (as_first.row(j) + as_second.row(i)) + (same.row(a) - other.row(a));
+        }
+        for (Eigen::Index a = 0; a < h.size(); ++a) h.data()[a] = gelu(h.data()[a]);
+        Matrix g = (h * w1).rowwise() + bias(1);
+        for (Eigen::Index a = 0; a < g.size(); ++a) g.data()[a] = gelu(g.data()[a]);
+        const Matrix last = (g * w2).rowwise() + bias(2);
+        for (Eigen::Index a = 0; a < m; ++a) out[c + a] = 1.0 / (1.0 + std::exp(-0.5 * (last(a, 0) + last(m + a, 0))));
     }
     return out;
 }

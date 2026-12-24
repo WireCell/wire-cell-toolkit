@@ -79,6 +79,16 @@ namespace WireCell::Clus::Mlpr {
         return static_cast<double>(f);
     }
 
+    /// Clears the upper halves of the wide vector registers.  A library that leaves them in use (seen after reading compressed files and after
+    /// the network) makes all later SSE code of this thread 2 to 5 times slower on some processors, until something clears them.  No number
+    /// changes.  Code compiled for AVX does this by itself.
+    inline void clear_wide_registers()
+    {
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__AVX__)
+        if (__builtin_cpu_supports("avx")) __asm__ volatile("vzeroupper");
+#endif
+    }
+
     /// Is this error that of a dead plane?
     inline bool is_dead(double error) { return static_cast<float>(error) >= 1e11f; }
 

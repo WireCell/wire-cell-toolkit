@@ -96,6 +96,12 @@ A point whose wire plane id is in no detector volume stops the job, on purpose: 
 
 What is left comes from the choice among equally distant points.
 
+## Time and memory
+
+One core, on the largest event measured (535,038 points): 32 s for all of `ClusteringMlpr`, 19 s of it for the input and the network. The job needs up to 6.6 GB. The time grows with the number of points.
+
+**A trap:** a library can leave the wide vector registers of the processor in use, and all later code of that thread that is built without AVX then runs 2 to 5 times slower. No result changes, so nothing shows it but the time. It was seen after the network and after reading compressed files. `Mlpr::clear_wide_registers()` ends that state; the component calls it after the network, so the steps behind it profit as well.
+
 ## Known limits
 
 - A cluster without a flash is placed at time 0, so its x is not its true place.

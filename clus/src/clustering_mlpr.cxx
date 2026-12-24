@@ -381,6 +381,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         tens->push_back(std::make_shared<Aux::SimpleTensor>(ITensor::shape_t{n, size_t(Mlpr::n_columns)}, in.f.data()));
         tens->push_back(std::make_shared<Aux::SimpleTensor>(ITensor::shape_t{n, size_t(3)}, in.x.data()));
         const auto got = m_forward->forward(std::make_shared<Aux::SimpleTensorSet>(ensemble.get_scalar<int>("eventNo", 0), Configuration(), tens));
+        Mlpr::clear_wide_registers();    // for this component and all steps behind it
         if (!got) raise<RuntimeError>("ClusteringMlpr: the network failed (see the log of the forward service)");
         const auto& ot = *got->tensors();
         if (ot.size() != 4) raise<RuntimeError>("ClusteringMlpr: the network gave %d tensors, not 4", ot.size());
