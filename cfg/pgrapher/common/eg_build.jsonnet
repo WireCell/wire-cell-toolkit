@@ -11,8 +11,9 @@
 //                Default since Xin's O822 for the detectors of low_step_mm (SBND, FD-HD, FD-VD) with path 'two_passes'; '' = every end takes
 //                the detector's step, as on ProtoDUNE.  Tested on simulation: before it is used on data, low_charge is to be
 //                compared with the data's charge scale; until then the job gives '' there (sbnd/wct-ext-graph-perevt.jsonnet)
-//   steady       true: of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
-//                places a key point only where its points can fix it (EgBuild.h, Steady).  Changes the graphs; default false
+//   steady       true (default since Xin's O821): of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
+//                places a key point only where its points can fix it (EgBuild.h, Steady); the track fit chooses between equal cases by a
+//                fixed rule (its parameter steady).  false: as before O821, other graphs and fits
 // A key that is not known stops the compilation.
 local wc = import 'wirecell.jsonnet';
 {
@@ -37,7 +38,7 @@ local wc = import 'wirecell.jsonnet';
     step(set, name='pr'):: {
         type: 'ClusteringEgBuild',
         name: name,
-        data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', false) then { tie: 0.001 * wc.mm, spread_places: true } else {}),
+        data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', true) then { tie: 0.001 * wc.mm, spread_places: true } else {}),
     },
 
     // added to the data of TaggerCheckNeutrino: the settings of the reference fits (d119_reffit_r3_page.md).  The parameters of the track fit
@@ -53,6 +54,7 @@ local wc = import 'wirecell.jsonnet';
         pr_external_close_merge_mode: 'passes',
         pr_external_vertex_fit: 'keep',
         pr_external_vertex_hold: true,
+        [if std.get(set, 'steady', true) then 'pr_external_steady']: true,
         [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path']: std.get(set, 'path', 'two_passes'),
         [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path_step']: $.step_mm[det],
         [if $.ends(det, set) == 'charge' then 'pr_external_path_low_charge']: $.low_charge,

@@ -1630,15 +1630,12 @@ std::pair<double, double> Cluster::hough_transform(const geo_point_t& origin, co
 {
     constexpr double pi = 3.141592653589793;
 
-    using direction_parameter_function_f = std::function<double(const Vector& dir)>;
-
     // Parameter axis 1 is some measure of theta angle (angle or cosine)
     const int nbins1 = 180;
     // param_space == costh_phi
-    direction_parameter_function_f theta_param = theta_cosine;
+    const bool by_angle = param_space == HoughParamSpace::theta_phi;
     double min1 = -1.0, max1 = 1.0;
     if (param_space == HoughParamSpace::theta_phi) {
-        theta_param = theta_angle;
         min1 = 0;
         max1 = pi;
     }
@@ -1647,7 +1644,6 @@ std::pair<double, double> Cluster::hough_transform(const geo_point_t& origin, co
     const int nbins2 = 360;
     const double min2 = -pi;
     const double max2 = +pi;
-    direction_parameter_function_f phi_param = phi_angle;
 
     // The Hough histogram is nbins1*nbins2 (= 64 800) bins but SPARSE: only the few
     // in-radius points are ever filled.  Building a dense grid cost a 64 800-double
@@ -1703,8 +1699,8 @@ std::pair<double, double> Cluster::hough_transform(const geo_point_t& origin, co
         const auto npoints = blob->npoints();
         const Vector dir = (pt - origin).norm();
 
-        const double p1 = theta_param(dir);
-        const double p2 = phi_param(dir);
+        const double p1 = by_angle ? theta_angle(dir) : theta_cosine(dir);
+        const double p2 = phi_angle(dir);
         const int i = ax1.index(p1);
         const int j = ax2.index(p2);
         if (i < 0 || i >= nbins1 || j < 0 || j >= nbins2) return;  // inner bins only

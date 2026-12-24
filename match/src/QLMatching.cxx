@@ -1939,7 +1939,8 @@ void QLMatching::build_bundles(ApaRun& run)
                 const double ub = run.s * ((b.xhi + flash_x_offset) - run.anode_x);
                 const double ulo = std::min(ua, ub);
                 const double uhi = std::max(ua, ub);
-                if (uhi < m_anode_ext1 || ulo > run.u_cathode + m_cathode_ext1 ||
+                // A blob without charge adds exactly 0 to every prediction: the same short way.
+                if (b.charge == 0.0 || uhi < m_anode_ext1 || ulo > run.u_cathode + m_cathode_ext1 ||
                     b.yhi < run.y_lo || b.ylo > run.y_hi ||
                     b.zhi < run.z_lo || b.zlo > run.z_hi) {
                     for (int i = 0; i < b.npts; i += vstride) {
