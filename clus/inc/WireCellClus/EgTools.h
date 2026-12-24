@@ -61,6 +61,8 @@ namespace WireCell::Clus::Eg {
         size_t size() const { return m_p.size(); }
         /// (distance, number) of the nearest point; (inf, 0) in an empty tree
         std::pair<double, size_t> nearest(const Vec3& x) const;
+        /// min(bound, distance of the nearest point), without a search beyond the bound
+        double nearest_within(const Vec3& x, double bound) const;
         /// numbers of the points within r (r included), rising
         std::vector<int> ball(const Vec3& x, double r) const;
         /// pairs i < j within r, sorted

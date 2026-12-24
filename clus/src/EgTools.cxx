@@ -169,6 +169,38 @@ std::pair<double, size_t> Eg::Tree::nearest(const Vec3& x) const
     return {std::sqrt(best), static_cast<size_t>(num)};
 }
 
+double Eg::Tree::nearest_within(const Vec3& x, double bound) const
+{
+    if (m_p.empty()) return bound;
+    const double inf2 = bound * bound * (1 + 1e-12);   // a little beyond the bound: the last word is the comparison of the distances
+    double best = std::isfinite(inf2) ? inf2 : INF;
+    bool found = false;
+    static thread_local std::vector<std::pair<int, double>> todo;
+    todo.assign(1, {0, 0.0});
+    while (!todo.empty()) {
+        const auto [id, far] = todo.back();
+        todo.pop_back();
+        if (far > best) continue;
+        const Node& n = m_n[id];
+        if (n.left < 0) {
+            for (int k = n.lo; k < n.hi; ++k) {
+                const Vec3 v = m_p[m_i[k]] - x;
+                const double d2 = dot(v, v);
+                if (d2 < best) {
+                    best = d2;
+                    found = true;
+                }
+            }
+            continue;
+        }
+        const double u = at(x, n.axis) - n.cut;
+        const int near_ = u < 0 ? n.left : n.right, other = u < 0 ? n.right : n.left;
+        todo.emplace_back(other, std::max(far, u * u));
+        todo.emplace_back(near_, far);
+    }
+    return found ? std::min(bound, std::sqrt(best)) : bound;
+}
+
 std::vector<int> Eg::Tree::ball(const Vec3& x, double r) const
 {
     std::vector<int> out;
