@@ -1,6 +1,7 @@
 #ifndef WIRECELLCLUS_TRACKFITTING_UTIL_H
 #define WIRECELLCLUS_TRACKFITTING_UTIL_H
 
+#include <cmath>
 #include "WireCellUtil/Point.h"
 
 #include <vector>
@@ -52,6 +53,30 @@ namespace WireCell::Clus::TrackFittingUtil {
                                    double min_u_dis, double min_v_dis, double min_w_dis,
                                    double pitch_u, double pitch_v, double pitch_w,
                                    float& range_u, float& range_v, float& range_w);
+
+    /// Of the nearest points of a search, the same one whatever the last digits and the order of the points (TrackFitting's parameter
+    /// `steady`): of all within `eq` of the smallest distance the one with the lowest x, then y, then z, where positions within `eq` are
+    /// equal, then the lowest number.  found: (number, squared distance), the nearest first; position(number) gives the point.
+    template <class Found, class Position>
+    size_t steady_nearest(const Found& found, double eq, Position position)
+    {
+        const double reach = std::sqrt(found.front().second) + eq;
+        size_t best = found.front().first;
+        WireCell::Point b = position(best);
+        for (const auto& [k, d2] : found) {
+            if (std::sqrt(d2) > reach) continue;
+            const WireCell::Point q = position(k);
+            int before = 0;
+            for (int c = 0; c < 3 && !before; ++c) {
+                if (std::abs(q[c] - b[c]) > eq) before = q[c] < b[c] ? 1 : -1;
+            }
+            if (before > 0 || (before == 0 && k < best)) {
+                best = k;
+                b = q;
+            }
+        }
+        return best;
+    }
 
 } // namespace WireCell::Clus::TrackFittingUtil
 

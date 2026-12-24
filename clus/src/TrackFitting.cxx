@@ -379,6 +379,8 @@ void TrackFitting::set_parameter(const std::string& name, double value) {
         m_params.fit_weight_pow = value;
     } else if (name == "assoc_cont_center") {
         m_params.assoc_cont_center = value;
+    } else if (name == "steady") {                     // pr_ml doc 117
+        m_params.steady = value;
     } else if (name == "traj_tie_len_2nd") {           // pr_ml doc 110
         m_params.traj_tie_len_2nd = value;
     } else if (name == "traj_tie_bend") {              // pr_ml doc 110
@@ -539,6 +541,8 @@ double TrackFitting::get_parameter(const std::string& name) const {
         return m_params.fit_weight_pow;
     } else if (name == "assoc_cont_center") {
         return m_params.assoc_cont_center;
+    } else if (name == "steady") {                     // pr_ml doc 117
+        return m_params.steady;
     } else if (name == "traj_tie_len_2nd") {           // pr_ml doc 110
         return m_params.traj_tie_len_2nd;
     } else if (name == "traj_tie_bend") {              // pr_ml doc 110
@@ -2338,7 +2342,7 @@ void TrackFitting::organize_segments_path_3rd(double step_size){
             WireCell::Point p1 = curr_pts.at(i);
             
             double dis_end = sqrt(pow(p1.x() - end_p.x(), 2) + pow(p1.y() - end_p.y(), 2) + pow(p1.z() - end_p.z(), 2));
-            if (dis_end < step_size) continue;
+            if (dis_end + steady_mm() < step_size) continue;
             
             double dis_prev = sqrt(pow(p1.x() - pts.back().x(), 2) + pow(p1.y() - pts.back().y(), 2) + pow(p1.z() - pts.back().z(), 2));
             
@@ -2368,7 +2372,7 @@ void TrackFitting::organize_segments_path_3rd(double step_size){
         {
             double dis1 = sqrt(pow(pts.back().x() - end_p.x(), 2) + pow(pts.back().y() - end_p.y(), 2) + pow(pts.back().z() - end_p.z(), 2));
             
-            if (dis1 < step_size * 0.6) {
+            if (dis1 + steady_mm() < step_size * 0.6) {
                 if (pts.size() <= 1) {
                     // Do nothing
                 } else {
@@ -2387,8 +2391,8 @@ void TrackFitting::organize_segments_path_3rd(double step_size){
                         pts.push_back(tmp_p);
                     }
                 }
-            } else if (dis1 > step_size * 1.6) {
-                int npoints = std::round(dis1 / step_size);
+            } else if (dis1 + steady_mm() > step_size * 1.6) {
+                int npoints = std::round(dis1 / step_size + steady_frac());
                 WireCell::Point p_save = pts.back();
                 for (int j = 0; j + 1 < npoints; j++) {
                     WireCell::Point p(
@@ -2473,7 +2477,7 @@ void TrackFitting::organize_segments_path_2nd(double low_dis_limit, double end_p
                 for (auto it = curr_pts.begin(); it != curr_pts.end(); it++) {
                     p2 = *it;
                     dis1 = sqrt(pow(start_p.x() - p2.x(), 2) + pow(start_p.y() - p2.y(), 2) + pow(start_p.z() - p2.z(), 2));
-                    if (dis1 > low_dis_limit) break;
+                    if (dis1 + steady_mm() > low_dis_limit) break;
                 }
                 if (dis1 != 0) {
                     start_p = WireCell::Point(
@@ -2502,7 +2506,7 @@ void TrackFitting::organize_segments_path_2nd(double low_dis_limit, double end_p
                 for (auto it = curr_pts.rbegin(); it != curr_pts.rend(); it++) {
                     p2 = *it;
                     dis1 = sqrt(pow(end_p.x() - p2.x(), 2) + pow(end_p.y() - p2.y(), 2) + pow(end_p.z() - p2.z(), 2));
-                    if (dis1 > low_dis_limit) break;
+                    if (dis1 + steady_mm() > low_dis_limit) break;
                 }
                 if (dis1 != 0) {
                     end_p = WireCell::Point(
@@ -2531,14 +2535,14 @@ void TrackFitting::organize_segments_path_2nd(double low_dis_limit, double end_p
                 dis = sqrt(pow(p1.x() - pts.back().x(), 2) + pow(p1.y() - pts.back().y(), 2) + pow(p1.z() - pts.back().z(), 2));
             }
             
-            if (dis1 < low_dis_limit * 0.8) {
+            if (dis1 + steady_mm() < low_dis_limit * 0.8) {
                 continue;
-            } else if (dis < low_dis_limit * 0.8) {
+            } else if (dis + steady_mm() < low_dis_limit * 0.8) {
                 continue;
-            } else if (dis < low_dis_limit * 1.6) {
+            } else if (dis + steady_mm() < low_dis_limit * 1.6) {
                 pts.push_back(p1);
             } else {
-                int npoints = std::round(dis / low_dis_limit);
+                int npoints = std::round(dis / low_dis_limit + steady_frac());
                 WireCell::Point p_save = pts.back();
                 for (int j = 0; j != npoints; j++) {
                     WireCell::Point p(
@@ -2554,10 +2558,10 @@ void TrackFitting::organize_segments_path_2nd(double low_dis_limit, double end_p
         // Handle final connection to end point
         {
             double dis1 = sqrt(pow(pts.back().x() - end_p.x(), 2) + pow(pts.back().y() - end_p.y(), 2) + pow(pts.back().z() - end_p.z(), 2));
-            if (dis1 < low_dis_limit * 0.2) {
+            if (dis1 + steady_mm() < low_dis_limit * 0.2) {
                 if (pts.size() > 1) pts.pop_back();
-            } else if (dis1 > low_dis_limit * 1.6) {
-                int npoints = std::round(dis1 / low_dis_limit);
+            } else if (dis1 + steady_mm() > low_dis_limit * 1.6) {
+                int npoints = std::round(dis1 / low_dis_limit + steady_frac());
                 WireCell::Point p_save = pts.back();
                 for (int j = 0; j + 1 < npoints; j++) {
                     WireCell::Point p(
@@ -2620,7 +2624,7 @@ void TrackFitting::organize_segments_path(double low_dis_limit, double end_point
                 for (auto it = temp_wcps_vec.begin(); it != temp_wcps_vec.end(); it++) {
                     p2 = *it;
                     dis1 = sqrt(pow(start_p.x() - p2.x(), 2) + pow(start_p.y() - p2.y(), 2) + pow(start_p.z() - p2.z(), 2));
-                    if (dis1 > low_dis_limit) break;
+                    if (dis1 + steady_mm() > low_dis_limit) break;
                 }
                 if (dis1 != 0) {
                     start_p = WireCell::Point(
@@ -2649,7 +2653,7 @@ void TrackFitting::organize_segments_path(double low_dis_limit, double end_point
                 for (auto it = temp_wcps_vec.rbegin(); it != temp_wcps_vec.rend(); it++) {
                     p2 = *it;
                     dis1 = sqrt(pow(end_p.x() - p2.x(), 2) + pow(end_p.y() - p2.y(), 2) + pow(end_p.z() - p2.z(), 2));
-                    if (dis1 > low_dis_limit) break;
+                    if (dis1 + steady_mm() > low_dis_limit) break;
                 }
                 if (dis1 != 0) {
                     end_p = WireCell::Point(
@@ -2678,14 +2682,14 @@ void TrackFitting::organize_segments_path(double low_dis_limit, double end_point
                 dis = sqrt(pow(p1.x() - pts.back().x(), 2) + pow(p1.y() - pts.back().y(), 2) + pow(p1.z() - pts.back().z(), 2));
             }
             
-            if (dis1 < low_dis_limit * 0.8) {
+            if (dis1 + steady_mm() < low_dis_limit * 0.8) {
                 continue;
-            } else if (dis < low_dis_limit * 0.8) {
+            } else if (dis + steady_mm() < low_dis_limit * 0.8) {
                 continue;
-            } else if (dis < low_dis_limit * 1.6) {
+            } else if (dis + steady_mm() < low_dis_limit * 1.6) {
                 pts.push_back(p1);
             } else {
-                int npoints = std::round(dis / low_dis_limit);
+                int npoints = std::round(dis / low_dis_limit + steady_frac());
                 WireCell::Point p_save = pts.back();
                 for (int j = 0; j != npoints; j++) {
                     WireCell::Point p(
@@ -2701,10 +2705,10 @@ void TrackFitting::organize_segments_path(double low_dis_limit, double end_point
         // Handle final connection to end point
         {
             double dis1 = sqrt(pow(pts.back().x() - end_p.x(), 2) + pow(pts.back().y() - end_p.y(), 2) + pow(pts.back().z() - end_p.z(), 2));
-            if (dis1 < low_dis_limit * 0.2) {
+            if (dis1 + steady_mm() < low_dis_limit * 0.2) {
                 if (pts.size() > 1) pts.pop_back();
-            } else if (dis1 > low_dis_limit * 1.6) {
-                int npoints = std::round(dis1 / low_dis_limit);
+            } else if (dis1 + steady_mm() > low_dis_limit * 1.6) {
+                int npoints = std::round(dis1 / low_dis_limit + steady_frac());
                 WireCell::Point p_save = pts.back();
                 for (int j = 0; j + 1 < npoints; j++) {
                     WireCell::Point p(
@@ -2749,7 +2753,7 @@ std::vector<WireCell::Point> TrackFitting::organize_orig_path(std::shared_ptr<PR
         for (auto it = temp_wcps_vec.begin(); it != temp_wcps_vec.end(); it++) {
             p2 = *it;
             dis1 = sqrt(pow(p1.x() - p2.x(), 2) + pow(p1.y() - p2.y(), 2) + pow(p1.z() - p2.z(), 2));
-            if (dis1 > low_dis_limit) break;
+            if (dis1 + steady_mm() > low_dis_limit) break;
         }
         if (dis1 != 0) {
             WireCell::Point extended_p1(
@@ -2772,12 +2776,12 @@ std::vector<WireCell::Point> TrackFitting::organize_orig_path(std::shared_ptr<PR
             dis = sqrt(pow(p1.x() - pts.back().x(), 2) + pow(p1.y() - pts.back().y(), 2) + pow(p1.z() - pts.back().z(), 2));
         }
 
-        if (dis < low_dis_limit * 0.8) {
+        if (dis + steady_mm() < low_dis_limit * 0.8) {
             continue;
-        } else if (dis < low_dis_limit * 1.6) {
+        } else if (dis + steady_mm() < low_dis_limit * 1.6) {
             pts.push_back(p1);
         } else {
-            int npoints = std::round(dis / low_dis_limit);
+            int npoints = std::round(dis / low_dis_limit + steady_frac());
             WireCell::Point p_save = pts.back();
             for (int j = 0; j != npoints; j++) {
                 WireCell::Point p(
@@ -2801,7 +2805,7 @@ std::vector<WireCell::Point> TrackFitting::organize_orig_path(std::shared_ptr<PR
         for (auto it = temp_wcps_vec.rbegin(); it != temp_wcps_vec.rend(); it++) {
             p2 = *it;
             dis1 = sqrt(pow(p1.x() - p2.x(), 2) + pow(p1.y() - p2.y(), 2) + pow(p1.z() - p2.z(), 2));
-            if (dis1 > low_dis_limit) break;
+            if (dis1 + steady_mm() > low_dis_limit) break;
         }
         if (dis1 != 0) {
             WireCell::Point extended_p1(
@@ -2897,7 +2901,7 @@ std::vector<WireCell::Point> TrackFitting::examine_end_ps_vec(std::shared_ptr<PR
         auto wpid = m_dv->contained_by(p);
         if (wpid.face() == -1 || wpid.apa() == -1) return false;
         auto p_raw = transform->backward(p, cluster_t0, wpid.face(), wpid.apa());
-        return m_grouping->is_good_point(p_raw, wpid.apa(), wpid.face(), 0.2*units::cm, 0, 0,
+        return m_grouping->is_good_point(p_raw, wpid.apa(), wpid.face(), 0.2*units::cm + steady_mm(), 0, 0,
                                          m_params.good_point_pitch_frac);
     };
 
@@ -2917,7 +2921,7 @@ std::vector<WireCell::Point> TrackFitting::examine_end_ps_vec(std::shared_ptr<PR
                 // this function takes the raw points ...
                 auto temp_p_raw = transform->backward(ps_list.front(), cluster_t0, test_wpid.face(), test_wpid.apa());
                 // std::cout << temp_p_raw << " " << ps_list.front() << " " << test_wpid.apa() << " " << test_wpid.face() << std::endl;
-                if (m_grouping->is_good_point(temp_p_raw, test_wpid.apa(), test_wpid.face(), 0.2*units::cm, 0, 0,
+                if (m_grouping->is_good_point(temp_p_raw, test_wpid.apa(), test_wpid.face(), 0.2*units::cm + steady_mm(), 0, 0,
                                               m_params.good_point_pitch_frac)) break;
             }
             temp_start = ps_list.front();
@@ -2945,7 +2949,7 @@ std::vector<WireCell::Point> TrackFitting::examine_end_ps_vec(std::shared_ptr<PR
         if (ps_list.size() > 0) {
             double dis_step = 0.2*units::cm;
             double temp_dis = sqrt(pow(temp_start.x() - ps_list.front().x(), 2) + pow(temp_start.y() - ps_list.front().y(), 2) + pow(temp_start.z() - ps_list.front().z(), 2));
-            int ntest = std::round(temp_dis/dis_step);
+            int ntest = std::round(temp_dis / dis_step + steady_frac());
             for (int i = 1; i < ntest; i++) {
                 WireCell::Point test_p(temp_start.x() + (ps_list.front().x() - temp_start.x())/ntest * i,
                                        temp_start.y() + (ps_list.front().y() - temp_start.y())/ntest * i,
@@ -2955,7 +2959,7 @@ std::vector<WireCell::Point> TrackFitting::examine_end_ps_vec(std::shared_ptr<PR
                 if (test_wpid.face() != -1 && test_wpid.apa() != -1) {
                     // this function takes the raw points ...
                     auto temp_p_raw = transform->backward(test_p, cluster_t0, test_wpid.face(), test_wpid.apa());
-                    if (m_grouping->is_good_point(temp_p_raw, test_wpid.apa(), test_wpid.face(), 0.2*units::cm, 0, 0,
+                    if (m_grouping->is_good_point(temp_p_raw, test_wpid.apa(), test_wpid.face(), 0.2*units::cm + steady_mm(), 0, 0,
                                                   m_params.good_point_pitch_frac)) {
                         ps_list.push_front(test_p);
                         break;
@@ -2999,7 +3003,7 @@ std::vector<WireCell::Point> TrackFitting::examine_end_ps_vec(std::shared_ptr<PR
             if (test_wpid.face() != -1 && test_wpid.apa() != -1) {
                 //this function takes the raw points ...
                 auto temp_p_raw = transform->backward(ps_list.back(), cluster_t0, test_wpid.face(), test_wpid.apa());
-                if (m_grouping->is_good_point(temp_p_raw, test_wpid.apa(), test_wpid.face(), 0.2*units::cm, 0, 0,
+                if (m_grouping->is_good_point(temp_p_raw, test_wpid.apa(), test_wpid.face(), 0.2*units::cm + steady_mm(), 0, 0,
                                               m_params.good_point_pitch_frac)) break;
             }
             temp_end = ps_list.back();
@@ -3020,7 +3024,7 @@ std::vector<WireCell::Point> TrackFitting::examine_end_ps_vec(std::shared_ptr<PR
         if (ps_list.size() > 0) {
             double dis_step = 0.2*units::cm;
             double temp_dis = sqrt(pow(temp_end.x() - ps_list.back().x(), 2) + pow(temp_end.y() - ps_list.back().y(), 2) + pow(temp_end.z() - ps_list.back().z(), 2));
-            int ntest = std::round(temp_dis/dis_step);
+            int ntest = std::round(temp_dis / dis_step + steady_frac());
             for (int i = 1; i < ntest; i++) {
                 WireCell::Point test_p(temp_end.x() + (ps_list.back().x() - temp_end.x())/ntest * i,
                                        temp_end.y() + (ps_list.back().y() - temp_end.y())/ntest * i,
@@ -3031,7 +3035,7 @@ std::vector<WireCell::Point> TrackFitting::examine_end_ps_vec(std::shared_ptr<PR
                 if (test_wpid.face() != -1 && test_wpid.apa() != -1) {
                     // the following function takes raw points ...
                     auto temp_p_raw = transform->backward(test_p, cluster_t0, test_wpid.face(), test_wpid.apa());
-                    if (m_grouping->is_good_point(temp_p_raw, test_wpid.apa(), test_wpid.face(), 0.2*units::cm, 0, 0,
+                    if (m_grouping->is_good_point(temp_p_raw, test_wpid.apa(), test_wpid.face(), 0.2*units::cm + steady_mm(), 0, 0,
                                                   m_params.good_point_pitch_frac)) {
                         ps_list.push_back(test_p);
                         break;
@@ -3128,9 +3132,9 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
         for (auto it = ps_vec.begin(); it != ps_vec.end(); it++) {
             p2 = *it;
             dis1 = sqrt(pow(p1.x() - p2.x(), 2) + pow(p1.y() - p2.y(), 2) + pow(p1.z() - p2.z(), 2));
-            if (dis1 > low_dis_limit) break;
+            if (dis1 + steady_mm() > low_dis_limit) break;
         }
-        if (dis1 > low_dis_limit) {
+        if (dis1 + steady_mm() > low_dis_limit) {
             WireCell::Point extended_p1(
                 p1.x() + (p1.x() - p2.x()) / dis1 * end_point_limit,
                 p1.y() + (p1.y() - p2.y()) / dis1 * end_point_limit,
@@ -3152,12 +3156,12 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
         
         // std::cout << i << " " << dis << " " << low_dis_limit * 0.8 << " " << low_dis_limit * 1.6 << std::endl;
 
-        if (dis < low_dis_limit * 0.8) {
+        if (dis + steady_mm() < low_dis_limit * 0.8) {
             continue;
-        } else if (dis < low_dis_limit * 1.6) {
+        } else if (dis + steady_mm() < low_dis_limit * 1.6) {
             pts.push_back(p1);
         } else {
-            int npoints = std::round(dis / low_dis_limit);
+            int npoints = std::round(dis / low_dis_limit + steady_frac());
             WireCell::Point p_save = pts.back();
             for (int j = 0; j != npoints; j++) {
                 WireCell::Point p(
@@ -3178,7 +3182,7 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
         for (auto it = ps_vec.rbegin(); it != ps_vec.rend(); it++) {
             p2 = *it;
             dis1 = sqrt(pow(p1.x() - p2.x(), 2) + pow(p1.y() - p2.y(), 2) + pow(p1.z() - p2.z(), 2));
-            if (dis1 > low_dis_limit) break;
+            if (dis1 + steady_mm() > low_dis_limit) break;
         }
         if (dis1 != 0) {
             WireCell::Point extended_p1(
@@ -3197,7 +3201,7 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
         // pts.size() <= 1 fallback overwrites with ps_vec regardless.
         WireCell::Point p1 = ps_vec.back();
         double dis1 = sqrt(pow(p1.x() - pts.back().x(), 2) + pow(p1.y() - pts.back().y(), 2) + pow(p1.z() - pts.back().z(), 2));
-        if (dis1 >= 0.45*units::cm)
+        if (dis1 + steady_mm() >= 0.45*units::cm)
             pts.push_back(p1);
     }
     
@@ -3205,6 +3209,13 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
         pts = ps_vec;
 }
 
+
+std::tuple<int, int> TrackFitting::tick_and_wire(const WireCell::Point& p_raw, int apa, int face, int plane) const
+{
+    if (!(m_params.steady > 0)) return m_grouping->convert_3Dpoint_time_ch(p_raw, apa, face, plane);
+    return {static_cast<int>(std::round(m_grouping->convert_3Dpoint_time_cont(p_raw, apa, face) + steady_frac())),
+            static_cast<int>(std::round(m_grouping->convert_3Dpoint_wire_cont(p_raw, apa, face, plane) + steady_frac()))};
+}
 
  void TrackFitting::form_point_association(std::shared_ptr<PR::Segment> segment,WireCell::Point &p, PlaneData& temp_2dut, PlaneData& temp_2dvt, PlaneData& temp_2dwt, double dis_cut, int nlevel, double time_tick_cut ){
 
@@ -3228,6 +3239,11 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
     auto closest_result = cluster->get_closest_wcpoint(geo_point_t(p.x(), p.y(), p.z()));
     size_t closest_point_index = closest_result.first;
     geo_point_t closest_point = closest_result.second;
+    if (m_params.steady > 0) {
+        const auto near = cluster->kd_knn(16, geo_point_t(p.x(), p.y(), p.z()));
+        closest_point_index = TrackFittingUtil::steady_nearest(near, steady_mm(), [&](size_t k) { return cluster->point3d(k); });
+        closest_point = cluster->point3d(closest_point_index);
+    }
 
     double temp_dis = sqrt(pow(closest_point.x() - p.x(), 2) + 
                         pow(closest_point.y() - p.y(), 2) + 
@@ -3294,9 +3310,9 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
 
             // Project the fit point p into this face's wire/time coordinates.
             auto p_raw2 = transform->backward(geo_point_t(p.x(), p.y(), p.z()), cluster_t0, face2, apa2);
-            auto ch_u2  = m_grouping->convert_3Dpoint_time_ch(p_raw2, apa2, face2, 0);
-            auto ch_v2  = m_grouping->convert_3Dpoint_time_ch(p_raw2, apa2, face2, 1);
-            auto ch_w2  = m_grouping->convert_3Dpoint_time_ch(p_raw2, apa2, face2, 2);
+            auto ch_u2  = tick_and_wire(p_raw2, apa2, face2, 0);
+            auto ch_v2  = tick_and_wire(p_raw2, apa2, face2, 1);
+            auto ch_w2  = tick_and_wire(p_raw2, apa2, face2, 2);
             int cur_wire_u2      = std::get<1>(ch_u2);
             int cur_wire_v2      = std::get<1>(ch_v2);
             int cur_wire_w2      = std::get<1>(ch_w2);
@@ -3306,9 +3322,9 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
             // when off (int -> float is exact, so the window is the legacy one bit for bit).
             float cen_u2 = cur_wire_u2, cen_v2 = cur_wire_v2, cen_w2 = cur_wire_w2;
             if (m_params.assoc_cont_center != 0) {
-                cen_u2 = m_grouping->convert_3Dpoint_wire_cont(p_raw2, apa2, face2, 0);
-                cen_v2 = m_grouping->convert_3Dpoint_wire_cont(p_raw2, apa2, face2, 1);
-                cen_w2 = m_grouping->convert_3Dpoint_wire_cont(p_raw2, apa2, face2, 2);
+                cen_u2 = m_grouping->convert_3Dpoint_wire_cont(p_raw2, apa2, face2, 0) + steady_frac();
+                cen_v2 = m_grouping->convert_3Dpoint_wire_cont(p_raw2, apa2, face2, 1) + steady_frac();
+                cen_w2 = m_grouping->convert_3Dpoint_wire_cont(p_raw2, apa2, face2, 2) + steady_frac();
             }
 
             // Adaptive distance cuts for this face.
@@ -3407,7 +3423,12 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
         const auto& wpid_array = steiner_pc.get("wpid")->elements<WirePlaneId>();
 
 
-        auto steiner_search_result = cluster->kd_steiner_knn(1, p);
+        auto steiner_search_result = cluster->kd_steiner_knn(m_params.steady > 0 ? 16 : 1, p);
+        if (m_params.steady > 0) {
+            const size_t k = TrackFittingUtil::steady_nearest(steiner_search_result, steady_mm(), [&](size_t j) { return WireCell::Point(x_coords[j], y_coords[j], z_coords[j]); });
+            const auto it = std::find_if(steiner_search_result.begin(), steiner_search_result.end(), [&](const auto& r) { return r.first == k; });
+            steiner_search_result.assign(1, *it);
+        }
         auto steiner_search_point = cluster->kd_steiner_points(steiner_search_result);
 
         size_t closest_point_index = steiner_search_result.front().first;
@@ -3451,9 +3472,9 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
             // Project the closest Steiner point into its own face's wire/time space.
             auto closest_point_raw = transform->backward(closest_point, cluster_t0, st_face, st_apa);
 
-            auto cur_u = m_grouping->convert_3Dpoint_time_ch(closest_point_raw, st_apa, st_face, 0);
-            auto cur_v = m_grouping->convert_3Dpoint_time_ch(closest_point_raw, st_apa, st_face, 1);
-            auto cur_w = m_grouping->convert_3Dpoint_time_ch(closest_point_raw, st_apa, st_face, 2);
+            auto cur_u = tick_and_wire(closest_point_raw, st_apa, st_face, 0);
+            auto cur_v = tick_and_wire(closest_point_raw, st_apa, st_face, 1);
+            auto cur_w = tick_and_wire(closest_point_raw, st_apa, st_face, 2);
 
             int cur_time_slice = std::floor(std::get<0>(cur_u)/cur_ntime_ticks)*cur_ntime_ticks;
             int cur_wire_u = std::get<1>(cur_u);
@@ -3463,9 +3484,9 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
             // doc pdvd/101 assoc_cont_center: window centre (the rounded wire when off; exact).
             float cen_u = cur_wire_u, cen_v = cur_wire_v, cen_w = cur_wire_w;
             if (m_params.assoc_cont_center != 0) {
-                cen_u = m_grouping->convert_3Dpoint_wire_cont(closest_point_raw, st_apa, st_face, 0);
-                cen_v = m_grouping->convert_3Dpoint_wire_cont(closest_point_raw, st_apa, st_face, 1);
-                cen_w = m_grouping->convert_3Dpoint_wire_cont(closest_point_raw, st_apa, st_face, 2);
+                cen_u = m_grouping->convert_3Dpoint_wire_cont(closest_point_raw, st_apa, st_face, 0) + steady_frac();
+                cen_v = m_grouping->convert_3Dpoint_wire_cont(closest_point_raw, st_apa, st_face, 1) + steady_frac();
+                cen_w = m_grouping->convert_3Dpoint_wire_cont(closest_point_raw, st_apa, st_face, 2) + steady_frac();
             }
 
             // Calculate adaptive distance cuts (equivalent to original max_time_slice_u/v/w calculation)
@@ -3491,9 +3512,9 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
                                                 z_coords[vertex_idx]};
 
                     auto vertex_point_raw = transform->backward(vertex_point, cluster_t0, st_face, st_apa);
-                    auto vertex_u = m_grouping->convert_3Dpoint_time_ch(vertex_point_raw, st_apa, st_face, 0);
-                    auto vertex_v = m_grouping->convert_3Dpoint_time_ch(vertex_point_raw, st_apa, st_face, 1);
-                    auto vertex_w = m_grouping->convert_3Dpoint_time_ch(vertex_point_raw, st_apa, st_face, 2);
+                    auto vertex_u = tick_and_wire(vertex_point_raw, st_apa, st_face, 0);
+                    auto vertex_v = tick_and_wire(vertex_point_raw, st_apa, st_face, 1);
+                    auto vertex_w = tick_and_wire(vertex_point_raw, st_apa, st_face, 2);
 
                     int vertex_time_slice = std::floor(std::get<0>(vertex_u)/cur_ntime_ticks)*cur_ntime_ticks;
                     int vertex_wire_u = std::get<1>(vertex_u);
@@ -3526,19 +3547,19 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
                 int wmax = std::get<5>(wire_ranges);
 
                 for (auto vertex_wire_u = umin; vertex_wire_u < umax; ++vertex_wire_u) {
-                    if (abs(vertex_wire_u - cur_wire_u)*st_pitch_u<=dis_cut) {
+                    if (abs(vertex_wire_u - cur_wire_u)*st_pitch_u <= dis_cut + steady_mm()) {
                         if (abs(vertex_time_slice - cur_time_slice) > max_time_slice_u)
                             max_time_slice_u = abs(vertex_time_slice - cur_time_slice);
                     }
                 }
                 for (auto vertex_wire_v = vmin; vertex_wire_v < vmax; ++vertex_wire_v) {
-                    if (abs(vertex_wire_v - cur_wire_v)*st_pitch_v<=dis_cut) {
+                    if (abs(vertex_wire_v - cur_wire_v)*st_pitch_v <= dis_cut + steady_mm()) {
                         if (abs(vertex_time_slice - cur_time_slice) > max_time_slice_v)
                             max_time_slice_v = abs(vertex_time_slice - cur_time_slice);
                     }
                 }
                 for (auto vertex_wire_w = wmin; vertex_wire_w < wmax; ++vertex_wire_w) {
-                    if (abs(vertex_wire_w - cur_wire_w)*st_pitch_w<=dis_cut) {
+                    if (abs(vertex_wire_w - cur_wire_w)*st_pitch_w <= dis_cut + steady_mm()) {
                         if (abs(vertex_time_slice - cur_time_slice) > max_time_slice_w)
                             max_time_slice_w = abs(vertex_time_slice - cur_time_slice);
                     }
@@ -3636,9 +3657,9 @@ void TrackFitting::organize_ps_path(std::shared_ptr<PR::Segment> segment, std::v
         int fb_face = fb_wpid.face();
         if (fb_apa != -1 && fb_face != -1) {
             auto fb_p_raw = transform->backward(geo_point_t(p.x(), p.y(), p.z()), cluster_t0, fb_face, fb_apa);
-            auto fb_ch_u = m_grouping->convert_3Dpoint_time_ch(fb_p_raw, fb_apa, fb_face, 0);
-            auto fb_ch_v = m_grouping->convert_3Dpoint_time_ch(fb_p_raw, fb_apa, fb_face, 1);
-            auto fb_ch_w = m_grouping->convert_3Dpoint_time_ch(fb_p_raw, fb_apa, fb_face, 2);
+            auto fb_ch_u = tick_and_wire(fb_p_raw, fb_apa, fb_face, 0);
+            auto fb_ch_v = tick_and_wire(fb_p_raw, fb_apa, fb_face, 1);
+            auto fb_ch_w = tick_and_wire(fb_p_raw, fb_apa, fb_face, 2);
             int fb_time_slice = std::floor(std::get<0>(fb_ch_u) / cur_ntime_ticks) * cur_ntime_ticks;
             int fb_wire_u = std::get<1>(fb_ch_u);
             int fb_wire_v = std::get<1>(fb_ch_v);
@@ -4382,9 +4403,9 @@ void TrackFitting::rebuild_cov_fit_scope(const std::shared_ptr<PR::Segment>& seg
 
     // // Convert 3D point to wire/time coordinates for each plane
     geo_point_t p_raw = transform->backward(p, cluster_t0, face, apa);
-    auto [time_u, wire_u] = m_grouping->convert_3Dpoint_time_ch(p_raw, apa, face, 0);
-    auto [time_v, wire_v] = m_grouping->convert_3Dpoint_time_ch(p_raw, apa, face, 1);
-    auto [time_w, wire_w] = m_grouping->convert_3Dpoint_time_ch(p_raw, apa, face, 2);
+    auto [time_u, wire_u] = tick_and_wire(p_raw, apa, face, 0);
+    auto [time_v, wire_v] = tick_and_wire(p_raw, apa, face, 1);
+    auto [time_w, wire_w] = tick_and_wire(p_raw, apa, face, 2);
 
     std::set<int> temp_types_u;
     std::set<int> temp_types_v;
@@ -7427,10 +7448,10 @@ bool TrackFitting::skip_trajectory_point(WireCell::Point& p, std::pair<int, int>
     // Initialization with its raw position
     auto p_raw = transform->backward(p, cluster_t0, face, apa);
     // Calculate 2D projections for current point p
-    int t1 = std::round((offset_t + slope_x * p_raw.x())/cur_ntime_ticks) * cur_ntime_ticks;  // this needs some fix ... 
-    int u1 = std::round(offset_u + (slope_yu * p_raw.y() + slope_zu * p_raw.z()));
-    int v1 = std::round(offset_v + (slope_yv * p_raw.y() + slope_zv * p_raw.z()));
-    int w1 = std::round(offset_w + (slope_yw * p_raw.y() + slope_zw * p_raw.z()));
+    int t1 = std::round((offset_t + slope_x * p_raw.x())/cur_ntime_ticks + steady_frac()) * cur_ntime_ticks;  // this needs some fix ... 
+    int u1 = std::round(offset_u + (slope_yu * p_raw.y() + slope_zu * p_raw.z()) + steady_frac());
+    int v1 = std::round(offset_v + (slope_yv * p_raw.y() + slope_zv * p_raw.z()) + steady_frac());
+    int w1 = std::round(offset_w + (slope_yw * p_raw.y() + slope_zw * p_raw.z()) + steady_frac());
 
     // // test ...
     // auto cur_u = m_grouping->convert_3Dpoint_time_ch(p_raw, 0, 0, 0);
@@ -7443,10 +7464,10 @@ bool TrackFitting::skip_trajectory_point(WireCell::Point& p, std::pair<int, int>
     // Calculate 2D projections for comparison point pss_vec[i]
     WireCell::Point ps_point = pss_vec.at(i).first;
     auto ps_point_raw = transform->backward(ps_point, cluster_t0, face, apa);
-    int t2 = std::round((offset_t + slope_x * ps_point_raw.x())/cur_ntime_ticks)*cur_ntime_ticks; // this needs some fix ...
-    int u2 = std::round(offset_u + (slope_yu * ps_point_raw.y() + slope_zu * ps_point_raw.z()));
-    int v2 = std::round(offset_v + (slope_yv * ps_point_raw.y() + slope_zv * ps_point_raw.z()));
-    int w2 = std::round(offset_w + (slope_yw * ps_point_raw.y() + slope_zw * ps_point_raw.z()));
+    int t2 = std::round((offset_t + slope_x * ps_point_raw.x())/cur_ntime_ticks + steady_frac())*cur_ntime_ticks; // this needs some fix ...
+    int u2 = std::round(offset_u + (slope_yu * ps_point_raw.y() + slope_zu * ps_point_raw.z()) + steady_frac());
+    int v2 = std::round(offset_v + (slope_yv * ps_point_raw.y() + slope_zv * ps_point_raw.z()) + steady_frac());
+    int w2 = std::round(offset_w + (slope_yw * ps_point_raw.y() + slope_zw * ps_point_raw.z()) + steady_frac());
 
     // Helper lambda to get charge from nearby coordinates
     auto get_charge_sum = [&](int wire, int time, WirePlaneLayer_t plane) -> double {
