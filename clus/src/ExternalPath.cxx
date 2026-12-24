@@ -91,7 +91,7 @@ namespace {
         double back = 0;
         while (n > 1) {
             if (n < p.size()) back += (p[n] - p[n - 1]).magnitude();
-            if (!(back <= step + 3.0 * units::mm && (p[n - 1] - end).dot(out) > -NEAR)) break;
+            if (!(back <= std::max(step, 0.0) + 3.0 * units::mm && (p[n - 1] - end).dot(out) > -NEAR)) break;
             --n;
         }
         Line q(p.begin(), p.begin() + n);
@@ -131,6 +131,31 @@ namespace {
 
 PR::ExternalGraph PR::place_held_ends(const ExternalGraph& eg, double step, const FittedPoints& fitted, ExternalPathStats& stats)
 {
+    return place_held_ends(eg, EndStep{step}, fitted, stats);
+}
+
+std::optional<double> PR::end_charge(const std::vector<Fit>& fits, const Point& p, double length)
+{
+    if (fits.size() < 2) return std::nullopt;
+    const bool last = (fits.back().point - p).magnitude() <= (fits.front().point - p).magnitude();
+    const size_t n = fits.size();
+    auto at = [&](size_t i) -> const Fit& { return fits[last ? n - 1 - i : i]; };
+    double s = 0, q = 0, x = 0;
+    int m = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (i > 0) s += (at(i).point - at(i - 1).point).magnitude();
+        if (s >= length) break;
+        if (!(at(i).dx > 0)) continue;
+        q += at(i).dQ;
+        x += at(i).dx;
+        ++m;
+    }
+    if (m < 2) return std::nullopt;
+    return q / x;
+}
+
+PR::ExternalGraph PR::place_held_ends(const ExternalGraph& eg, const EndStep& step, const FittedPoints& fitted, ExternalPathStats& stats)
+{
     ExternalGraph out = eg;
     std::map<int, size_t> index;
     std::map<int, int> uses;
@@ -149,15 +174,23 @@ PR::ExternalGraph PR::place_held_ends(const ExternalGraph& eg, double step, cons
         };
 
         // 1. along
-        if (step > 0) {
+        double back[2] = {held[0] ? step.step : 0.0, held[1] ? step.step : 0.0};
+        for (int k : {0, 1}) {
+            if (!held[k] || !(step.low_charge > 0) || !step.charge) continue;
+            const auto c = step.charge(s.id, k ? s.pts.back() : s.pts.front());
+            if (!c || !(*c < step.low_charge)) continue;
+            back[k] = step.low_step;
+            ++stats.low;
+        }
+        if (back[0] != 0 || back[1] != 0) {
             std::optional<Frame> f[2];
-            if (held[0]) f[0] = frame(turned(s.pts));
-            if (held[1]) f[1] = frame(s.pts);
-            const Point a = f[0] ? s.pts.front() - f[0]->out * step : s.pts.front(), b = f[1] ? s.pts.back() - f[1]->out * step : s.pts.back();
+            if (back[0] != 0) f[0] = frame(turned(s.pts));
+            if (back[1] != 0) f[1] = frame(s.pts);
+            const Point a = f[0] ? s.pts.front() - f[0]->out * back[0] : s.pts.front(), b = f[1] ? s.pts.back() - f[1]->out * back[1] : s.pts.back();
             if ((a - b).magnitude() >= SHORTEST) {
                 Line p = s.pts;
-                if (f[1]) p = cut(p, b, f[1]->out, step);
-                if (f[0]) p = turned(cut(turned(p), a, f[0]->out, step));
+                if (f[1]) p = cut(p, b, f[1]->out, back[1]);
+                if (f[0]) p = turned(cut(turned(p), a, f[0]->out, back[0]));
                 keep(p);
                 if (f[0]) v[0]->p = s.pts.front();
                 if (f[1]) v[1]->p = s.pts.back();

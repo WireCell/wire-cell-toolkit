@@ -123,7 +123,7 @@ namespace {
             size_t i = 0, j = 0;
             for (size_t a = 0; a < P.size(); ++a) {
                 for (size_t b = 0; b < P.size(); ++b) {
-                    if (dist(P[a], P[b]) > far) {
+                    if (above(dist(P[a], P[b]), far)) {
                         far = dist(P[a], P[b]);
                         i = a;
                         j = b;
@@ -158,7 +158,7 @@ Eg::File Eg::write(const Graph& g, const Event& ev)
         size_t t = 0;
         for (size_t k = 0; k < trk.size(); ++k) {
             const Foot h = foot(trk[k], P[0]);
-            if (h.d < f.d) {
+            if (below(h.d, f.d)) {
                 f = h;
                 t = k;
             }
@@ -265,10 +265,10 @@ Eg::File Eg::write(const Graph& g, const Event& ev)
     Line all;
     for (const auto& s : out) append(all, resample(s.pts, 1.0));
     const Tree ta(all);
-    auto cell = [](const Vec3& p) { return std::array<long, 3>{std::lround(std::floor(p.x / GRID)), std::lround(std::floor(p.y / GRID)), std::lround(std::floor(p.z / GRID))}; };
+    auto cell = [](const Vec3& p) { return std::array<long, 3>{cell_number(p.x, GRID), cell_number(p.y, GRID), cell_number(p.z, GRID)}; };
     std::map<std::array<long, 3>, std::vector<int>> grid;
     for (size_t i = 0; i < ev.X.size(); ++i) {
-        if (ev.in[i] && (ta.empty() || ta.nearest(ev.X[i]).first > OWN)) grid[cell(ev.X[i])].push_back(static_cast<int>(i));
+        if (ev.in[i] && (ta.empty() || above(ta.nearest(ev.X[i]).first, OWN))) grid[cell(ev.X[i])].push_back(static_cast<int>(i));
     }
     std::set<std::array<long, 3>> seen_c;
     for (const auto& c : g.clumps) {

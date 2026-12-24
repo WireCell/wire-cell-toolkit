@@ -26,6 +26,24 @@ namespace WireCell::Clus::Eg {
     inline double norm(const Vec3& a) { return std::sqrt(dot(a, a)); }
     inline double dist(const Vec3& a, const Vec3& b) { return norm(a - b); }
 
+    /// How near two lengths have to be to count as equal, in mm (pr_ml doc 117, O803).  0 = the reference's rules: the last digit decides.
+    /// The points of an image lie on a lattice, so equal lengths are common, and which of them comes out larger is an accident.  With a
+    /// value above 0 such a tie goes to the lower number, and a length within it of a limit counts as inside the limit.
+    /// Set for the time of one build, for the thread that does it.
+    double tie();
+    class Tie {
+      public:
+        explicit Tie(double mm);
+        ~Tie();
+        Tie(const Tie&) = delete;
+        Tie& operator=(const Tie&) = delete;
+
+      private:
+        double m_before;
+    };
+    inline bool below(double a, double b) { return a < b - tie(); }
+    inline bool above(double a, double b) { return a > b + tie(); }
+
     using Line = std::vector<Vec3>;
     constexpr double INF = std::numeric_limits<double>::infinity();
 
@@ -69,6 +87,7 @@ namespace WireCell::Clus::Eg {
         std::vector<std::pair<int, int>> pairs(double r) const;
 
       private:
+        std::vector<int> within(const Vec3& x, double r) const;   // any order
         struct Node {
             int lo{0}, hi{0}, left{-1}, right{-1}, axis{0};
             double cut{0};

@@ -166,6 +166,12 @@ namespace WireCell::Clus {
             // is full, above twice this it is off, so that a real scatter keeps its corner.
             double traj_tie_bend = 10;
 
+            // pr_ml doc 117 (O803) -- STEADY CHOICES.  Many of the fit's choices fall on points that stand exactly between two: two image
+            // points equally near, a place on the border of two wires, a length equal to a limit.  The last digit of the input then decides,
+            // and the fitted path jumps by millimetres.  > 0: lengths within 0.01 mm are equal and wires, ticks and steps within 0.003 of a
+            // half are rounded up, so that such a point always goes the same way.  0 (default) = off => byte-identical.
+            double steady = 0;
+
             // doc pdvd/111 -- SEED RE-CENTRING before the first trajectory_fit
             // pass.  The fit only refines a point inside its association window
             // (~1.1 cm on pass 1, ~0.5 cm on pass 2) and the area smoothing
@@ -942,6 +948,12 @@ namespace WireCell::Clus {
         void merge_fitted_charge_2d(const std::map<APAFacePlane, std::map<WireTime, FittedCharge2D>>& other);
 
         // point associations
+        // Parameters::steady: how near counts as equal; 0 when it is off
+        double steady_mm() const { return m_params.steady > 0 ? 0.01 * units::mm : 0.0; }
+        double steady_frac() const { return m_params.steady > 0 ? 0.003 : 0.0; }
+        /// tick and wire of a raw point: Grouping::convert_3Dpoint_time_ch, with Parameters::steady on its rounding
+        std::tuple<int, int> tick_and_wire(const WireCell::Point& p_raw, int apa, int face, int plane) const;
+
         void form_point_association(std::shared_ptr<PR::Segment> segment, WireCell::Point &p, PlaneData& temp_2dut, PlaneData& temp_2dvt, PlaneData& temp_2dwt, double dis_cut, int nlevel, double time_tick_cut );
 
         void examine_point_association(std::shared_ptr<PR::Segment> segment, WireCell::Point &p, PlaneData& temp_2dut, PlaneData& temp_2dvt, PlaneData& temp_2dwt, bool flag_end_point = false, double charge_cut = 2000);

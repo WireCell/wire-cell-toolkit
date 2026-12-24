@@ -7,7 +7,7 @@ Status: **off by default; output equal to the toolkit before (8b3a1a83) when off
 ## Repro
 
 ```bash
-for t in "steiner reuse*" "clustering truth t0*" "o299 *" "o309 *" "o310 *" "o346 *" "o349 *" "o350 *" "o352 *" "o353 *"; do ./build/clus/wcdoctest-clus -tc="$t"; done
+for t in "steiner reuse*" "clustering truth t0*" "o299 *" "o309 *" "o310 *" "o346 *" "o349 *" "o350 *" "o352 *" "o353 *" "track fit, steady*"; do ./build/clus/wcdoctest-clus -tc="$t"; done
 ./build/root/wcdoctest-root -tc="o352 *"
 # the gates: wcp-porting-validation, pr_ml/docs/110_results: records tkprep_r1/{build,check2,check3,check4}; launchers in scripts/, as of commit
 # 652cb2378 (build), 93c021d35 (check2: the 303 jobs), 380ec81c6 (check3: comparison and fits), 16b3c63cc (check4: run_d110_tkver_r1.sh)
@@ -22,6 +22,7 @@ for t in "steiner reuse*" "clustering truth t0*" "o299 *" "o309 *" "o310 *" "o34
 | `primary_time` (TruthPointLabeler) | false | writes the true particle and its time per point; ClusteringTruthT0 needs it |
 | `dqdx_vertex_link_half_cell` (TrackFitting parameter) | 0 | a vertex whose neighbour lies on another detector face gets half a cell of length there, not none |
 | `dqdx_face_rule` (TrackFitting parameter) | 0 | the charge fit takes the face from the path fit, not from the position |
+| `steady` (TrackFitting parameter; pr_ml doc 117) | 0 | > 0: choices that fall exactly between two cases always go the same way, whatever the last digit: of two image or Steiner points equally near (0.01 mm) the one with the lowest x, y, z; wires, ticks and steps within 0.003 of a half are rounded up; a length within 0.01 mm of a limit counts as on it. Fitted length that jumps by more than 1 mm when the graph is moved by 0.0003 mm: 2.06 % to 0.17 % (750 events). **On changes the fits:** 4.9 % of the length once; nine measures against the truth without harm (117_results/d117_steadyfit_RESULT_r1.md) |
 | `pr_external_close_merge` (TaggerCheckNeutrino) | false | vertices of the external graph that lie very close are merged, and the cluster is fitted again |
 | `pr_external_close_merge_mode`, `_pass_cap` | "sequential", 20 | "passes": all separate pairs at once, one fit per pass |
 | `keep_existing_t0` (ClusteringBundleNoLight) | false | a cluster that has a time keeps it |

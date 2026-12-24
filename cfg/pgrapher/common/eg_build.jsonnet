@@ -7,21 +7,33 @@
 //   path         where a free track end stands: 'two_passes' (default) or 'extra_round' (ExternalPath.h); '' = at the network's key point
 //   select       which clusters are fitted.  'event' (default): all, in one fit.  'flash': those whose matched flash lies in the job's beam
 //                window (TaggerCheckNeutrino's own selection), for SBND on data (Xin's O780).  Not tested with two bundles in the window
+//   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm; far detectors);
+//                default '' = every end takes the detector's step
+//   steady       true: of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
+//                places a key point only where its points can fix it (EgBuild.h, Steady).  Changes the graphs; default false
 // A key that is not known stops the compilation.
+local wc = import 'wirecell.jsonnet';
 {
     // mm back along the track from the network's key point, one number per detector (Xin's O763; pr_ml doc 119)
     step_mm: { sbnd: 0, pdhd: 3.2, pdvd: 0.5, fdhd: 2.7, fdvd: 0.7 },
+    // ends='charge' (pr_ml doc 119, O804; far detectors only): a free end where the first fit gives less than low_charge electrons per mm over
+    // the last 20 mm is not a stopping proton's; it takes this step instead (negative = outward).  C++ default 0 = off; the keys are left out
+    // when off, and the configuration is then that of before.
+    low_charge: 8000,
+    low_step_mm: { fdhd: -1, fdvd: -1 },
 
     checked(set)::
         assert std.isObject(set) && std.objectHas(set, 'graph') : "the step 'eg_build' needs eg_build={graph:}";
-        assert std.length(std.setDiff(std.objectFields(set), ['graph', 'path', 'select'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
+        assert std.length(std.setDiff(std.objectFields(set), ['ends', 'graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
         assert std.member(['event', 'flash'], std.get(set, 'select', 'event')) : "eg_build: select is 'event' or 'flash'";
+        assert std.member(['', 'charge'], std.get(set, 'ends', '')) : "eg_build: ends is '' or 'charge'";
+        assert std.get(set, 'ends', '') == '' || std.get(set, 'path', 'two_passes') == 'two_passes' : "eg_build: ends='charge' needs path='two_passes'";
         set,
 
     step(set, name='pr'):: {
         type: 'ClusteringEgBuild',
         name: name,
-        data: { output: $.checked(set).graph, hold_ends: true },
+        data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', false) then { tie: 0.001 * wc.mm, spread_places: true } else {}),
     },
 
     // added to the data of TaggerCheckNeutrino: the settings of the reference fits (d119_reffit_r3_page.md).  The parameters of the track fit
@@ -39,6 +51,8 @@
         pr_external_vertex_hold: true,
         [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path']: std.get(set, 'path', 'two_passes'),
         [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path_step']: $.step_mm[det],
+        [if std.get(set, 'ends', '') == 'charge' then 'pr_external_path_low_charge']: $.low_charge,
+        [if std.get(set, 'ends', '') == 'charge' then 'pr_external_path_low_step']: $.low_step_mm[det],
         [if std.get(set, 'select', 'event') == 'event' then 'pr_external_whole_event' else 'pr_external_selected_only']: true,
         fit_exclusion: false,
         mvfit_robust: false,

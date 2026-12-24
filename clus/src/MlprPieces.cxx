@@ -192,9 +192,33 @@ namespace {
         std::vector<double> d2;
         std::vector<size_t> found;
     };
-    Neighbours search(const Cloud& cloud, size_t q, double r)
+    // steady: distances that differ by less than 0.003 mm count as equal, and the points of one distance come in the order of their rows; the
+    // point itself is always the first.
+    Neighbours search(const Cloud& cloud, size_t q, double r, bool steady = false)
     {
         const size_t n = cloud.kdtree_get_point_count();
+        if (steady) {
+            const size_t more = std::min(q + 12, n);    // enough for the ties of a lattice
+            q = std::min(q, n);
+            const auto all = search(cloud, more, r);
+            Neighbours out{q, std::vector<uint32_t>(n * q), std::vector<double>(n * q), std::vector<size_t>(n)};
+            std::vector<std::pair<uint32_t, double>> row;
+            for (size_t i = 0; i < n; ++i) {
+                row.clear();
+                for (size_t c = 0; c < all.found[i]; ++c) row.emplace_back(all.index[i * more + c], all.d2[i * more + c]);
+                for (size_t a = 0; a < row.size();) {
+                    size_t b = a + 1;
+                    while (b < row.size() && std::sqrt(row[b].second) - std::sqrt(row[b - 1].second) < 0.003) ++b;
+                    std::sort(row.begin() + a, row.begin() + b, [i](const auto& u, const auto& v) {
+                        return (u.first == i) != (v.first == i) ? u.first == i : u.first < v.first;
+                    });
+                    a = b;
+                }
+                out.found[i] = std::min(q, row.size());
+                for (size_t c = 0; c < out.found[i]; ++c) std::tie(out.index[i * q + c], out.d2[i * q + c]) = row[c];
+            }
+            return out;
+        }
         q = std::min(q, n);
         Index tree(3, cloud, nanoflann::KDTreeSingleIndexAdaptorParams(10));
         tree.buildIndex();
@@ -233,11 +257,11 @@ namespace {
     }
 }  // namespace
 
-Mlpr::Links Mlpr::near_links(const std::vector<Point3>& x, int k, double r)
+Mlpr::Links Mlpr::near_links(const std::vector<Point3>& x, int k, double r, bool steady)
 {
     Links out;
     if (x.size() < 2) return out;
-    const auto nb = search(Cloud{x, nullptr}, k + 1, r);
+    const auto nb = search(Cloud{x, nullptr}, k + 1, r, steady);
     // the first answer is dropped as "the point itself", also when another point stands at the same place (as Python does)
     for (size_t c = 1; c < nb.q; ++c) {
         for (size_t i = 0; i < x.size(); ++i) {
@@ -291,8 +315,91 @@ Mlpr::Links Mlpr::far_links(const std::vector<Point3>& x, const std::vector<int6
     return pairs_once(drawn);
 }
 
+// where a point is, in steps of 0.1 mm; the shift keeps round numbers away from the edges of the steps
+static std::array<int64_t, 3> place_of(const Mlpr::Point3& p)
+{
+    std::array<int64_t, 3> k;
+    for (int a = 0; a < 3; ++a) k[a] = static_cast<int64_t>(std::floor((p[a] + 0.037) / 0.1));
+    return k;
+}
+
+std::vector<int> Mlpr::order_of_places(const std::vector<Point3>& x)
+{
+    std::vector<std::pair<std::array<int64_t, 3>, int>> k(x.size());
+    for (size_t i = 0; i < x.size(); ++i) k[i] = {place_of(x[i]), static_cast<int>(i)};
+    std::sort(k.begin(), k.end(), [&x](const auto& a, const auto& b) {
+        if (a.first != b.first) return a.first < b.first;
+        return x[a.second] != x[b.second] ? x[a.second] < x[b.second] : a.second < b.second;
+    });
+    std::vector<int> out(x.size());
+    for (size_t i = 0; i < x.size(); ++i) out[i] = k[i].second;
+    return out;
+}
+
+Mlpr::Links Mlpr::steady_far_links(const std::vector<Point3>& x, const std::vector<int64_t>& group, uint32_t seed, int n_far, double lo, double hi,
+                                   double box)
+{
+    const size_t n = x.size();
+    if (group.size() != n) raise<ValueError>("Mlpr::steady_far_links: %d points but %d groups", n, group.size());
+    // numbers that look random, from the seed, a number and a place (the mixing steps of splitmix64)
+    const auto mix = [](uint64_t h) {
+        h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;
+        h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+        return h ^ (h >> 31);
+    };
+    const auto number = [seed, mix](uint64_t what, const std::array<int64_t, 3>& place) {
+        uint64_t h = (uint64_t(seed) << 8) + what;
+        for (const int64_t v : {int64_t(0), place[0], place[1], place[2]}) h = mix(h + static_cast<uint64_t>(v) + 0x9E3779B97F4A7C15ull);
+        return h;
+    };
+    Draws rng(seed);
+    Point3 off;
+    for (auto& o : off) o = box * rng.unit();
+    std::vector<std::array<int64_t, 3>> place(n);
+    std::vector<std::pair<std::array<int64_t, 4>, int>> key(n);
+    for (size_t i = 0; i < n; ++i) {
+        place[i] = place_of(x[i]);
+        key[i].second = static_cast<int>(i);
+        key[i].first[0] = group[i];
+        for (int a = 0; a < 3; ++a) key[i].first[a + 1] = static_cast<int64_t>(std::floor((x[i][a] + off[a]) / box));
+    }
+    std::sort(key.begin(), key.end());
+    // In each box every point has a slot of a table with at least twice as many slots, by its place.  A draw names slots, one after the other,
+    // until it finds one that is taken: each point of the box is equally likely, no draw depends on another one, and a point more or less
+    // changes only the draws that come to its slot.
+    Links drawn;
+    std::vector<std::vector<int>> table;
+    for (size_t a = 0; a < n;) {
+        size_t b = a;
+        while (b < n && key[b].first == key[a].first) ++b;
+        size_t slots = 2;
+        while (slots < 2 * (b - a)) slots *= 2;
+        table.assign(slots, {});
+        for (size_t c = a; c < b; ++c) table[number(0, place[key[c].second]) & (slots - 1)].push_back(key[c].second);
+        for (size_t c = a; b - a > 1 && c < b; ++c) {
+            const int i = key[c].second;
+            uint64_t h = number(1, place[i]);
+            for (int f = 0; f < n_far; ++f) {
+                // several points in one slot: the slot stands for as many places as it has points, up to eight
+                const std::vector<int>* t = nullptr;
+                size_t k = 0;
+                do {
+                    h = mix(h + 0x9E3779B97F4A7C15ull);
+                    t = &table[h & (slots - 1)];
+                    k = (h >> 61);
+                } while (k >= t->size());
+                const int j = (*t)[k];
+                const double d = distance(x[i], x[j]);
+                if (d >= lo && d <= hi) drawn.add(std::min(i, j), std::max(i, j), d);
+            }
+        }
+        a = b;
+    }
+    return pairs_once(drawn);
+}
+
 Mlpr::Links Mlpr::long_links(const std::vector<Point3>& x, const std::vector<int64_t>& group, const std::vector<char>& takes,
-                             double rmax, int k, int q, double rmin)
+                             double rmax, int k, int q, double rmin, bool steady)
 {
     if (group.size() != x.size() || takes.size() != x.size()) {
         raise<ValueError>("Mlpr::long_links: %d points but %d groups, %d flags", x.size(), group.size(), takes.size());
@@ -304,7 +411,7 @@ Mlpr::Links Mlpr::long_links(const std::vector<Point3>& x, const std::vector<int
     Links all;
     for (const auto& [_, rows] : members) {
         if (rows.size() < 2) continue;
-        const auto nb = search(Cloud{x, &rows}, q + 1, rmax);
+        const auto nb = search(Cloud{x, &rows}, q + 1, rmax, steady);
         for (size_t i = 0; i < rows.size(); ++i) {
             int taken = 0;
             for (size_t c = 0; c < nb.found[i] && taken < k; ++c) {
@@ -597,9 +704,25 @@ std::vector<int> Mlpr::watershed(int n, const std::vector<Bond>& sorted)
 
 // ---------------------------------------------------------------------- all of it
 
-std::vector<int> Mlpr::cut_pieces(const PieceInput& in, const PairNet& net, PieceCounts* counts)
+std::vector<int> Mlpr::cut_pieces(const PieceInput& given, const PairNet& net, PieceCounts* counts)
 {
-    const size_t n = in.xraw.size();
+    const size_t n = given.xraw.size();
+    PieceInput sorted;
+    std::vector<int> order;
+    if (given.steady && given.xnet.size() == n && given.cls.size() == n && given.cluster.size() == n && given.pp.size() == n * net.dim()) {
+        order = order_of_places(given.xraw);
+        sorted.seed = given.seed;
+        sorted.steady = true;
+        sorted.pp.reserve(given.pp.size());
+        for (int i : order) {
+            sorted.xraw.push_back(given.xraw[i]);
+            sorted.xnet.push_back(given.xnet[i]);
+            sorted.pp.insert(sorted.pp.end(), given.pp.begin() + size_t(i) * net.dim(), given.pp.begin() + size_t(i + 1) * net.dim());
+            sorted.cls.push_back(given.cls[i]);
+            sorted.cluster.push_back(given.cluster[i]);
+        }
+    }
+    const PieceInput& in = order.empty() ? given : sorted;
     if (in.xnet.size() != n || in.cls.size() != n || in.cluster.size() != n || in.pp.size() != n * net.dim()) {
         raise<ValueError>("Mlpr::cut_pieces: the arrays of the points differ in length");
     }
@@ -611,15 +734,25 @@ std::vector<int> Mlpr::cut_pieces(const PieceInput& in, const PairNet& net, Piec
         group[i] = (in.cluster[i] - low) * 8 + class_group(in.cls[i]);
         takes[i] = takes_long_links(in.cls[i]);
     }
-    const Links all = near_links(in.xraw, 8, 20.0);
+    const Links all = near_links(in.xraw, 8, 20.0, in.steady);
     Links near;
     for (size_t e = 0; e < all.size(); ++e) {
         if (group[all.i[e]] == group[all.j[e]]) near.add(all.i[e], all.j[e], all.d[e]);
     }
-    const Links far = far_links(in.xraw, group, in.seed);
-    const Links lng = long_links(in.xraw, group, takes);
+    const Links far = in.steady ? steady_far_links(in.xraw, group, in.seed) : far_links(in.xraw, group, in.seed);
+    const Links lng = long_links(in.xraw, group, takes, 100.0, 8, 32, 10.0, in.steady);
     const auto list = bonds(near, net.p_cut(in.pp, in.xnet, near), lng, net.p_cut(in.pp, in.xnet, lng), far,
                             net.p_cut(in.pp, in.xnet, far));
     if (counts) *counts = {near.size(), far.size(), lng.size(), list.size()};
-    return watershed(static_cast<int>(n), list);
+    const auto piece = watershed(static_cast<int>(n), list);
+    if (order.empty()) return piece;
+    // back to the order of the input, numbered by the first point as without the option
+    std::vector<int> out(n), number(n, -1);
+    for (size_t a = 0; a < n; ++a) out[order[a]] = piece[a];
+    int next = 0;
+    for (auto& p : out) {
+        if (number[p] < 0) number[p] = next++;
+        p = number[p];
+    }
+    return out;
 }

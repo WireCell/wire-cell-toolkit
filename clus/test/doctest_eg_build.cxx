@@ -198,6 +198,68 @@ TEST_CASE("eg build: free track ends are marked, short tracks, objects, shared a
     CHECK(Eg::to_json(f).find("{\"id\": 1, \"p\": [100.0, 0.0, 0.0], \"hold\": true}") != std::string::npos);
 }
 
+TEST_CASE("eg build: with a tie width the graph depends neither on the order of the points nor on their last digits")
+{
+    // a strip of points on a lattice: many ends and ways of equal length
+    std::vector<std::pair<Eg::Vec3, Eg::Vec3>> lines;
+    for (int k = 0; k < 6; ++k) lines.push_back({{0, 5.0 * k, 0}, {300, 5.0 * k, 0}});
+    auto e = event(lines, std::vector<int>(lines.size(), 1));
+    std::fill(e.piece.begin(), e.piece.end(), 0);
+    key(e, {150, 12, 0});
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> u(-1e-5, 1e-5);
+    std::vector<int> o(e.X.size());
+    for (size_t i = 0; i < o.size(); ++i) o[i] = static_cast<int>(i);
+    auto farthest = [](const Eg::File& a, const Eg::File& b) {    // of a's points from b's lines
+        Eg::Line l;
+        for (const auto& s : b.segments) {
+            for (const auto& x : Eg::resample(s.pts, 0.1)) l.push_back(x);
+        }
+        const Eg::Tree t(l);
+        double d = 0;
+        for (const auto& s : a.segments) {
+            for (const auto& x : s.pts) d = std::max(d, t.nearest(x).first);
+        }
+        return d;
+    };
+    const Eg::Steady steady{1e-3, true};
+    const auto base = Eg::build(e, steady);
+    REQUIRE(!base.segments.empty());
+    double today = 0;
+    for (int round = 0; round < 5; ++round) {
+        std::shuffle(o.begin(), o.end(), rng);
+        std::vector<int> to(o.size());
+        for (size_t i = 0; i < o.size(); ++i) to[o[i]] = static_cast<int>(i);
+        Eg::Event r;
+        for (int i : o) {
+            r.X.push_back(e.X[i] + Eg::Vec3{u(rng), u(rng), u(rng)});
+            r.in.push_back(e.in[i]);
+            r.cluster.push_back(e.cluster[i]);
+            r.cls.push_back(e.cls[i]);
+            r.piece.push_back(e.piece[i]);
+            r.score.push_back(e.score[i]);
+            r.away.push_back(e.away[i]);
+            r.q.push_back(e.q[i]);
+            r.wpid.push_back(e.wpid[i]);
+            for (int k = 0; k < 3; ++k) r.wire[k].push_back(e.wire[k][i]);
+        }
+        for (size_t k = 0; k < e.a.size(); ++k) {
+            r.a.push_back(to[e.b[k]]);
+            r.b.push_back(to[e.a[k]]);
+        }
+        const auto f = Eg::build(r, steady);
+        CHECK(f.segments.size() == base.segments.size());
+        CHECK(f.vertices.size() == base.vertices.size());
+        CHECK(farthest(f, base) < 0.11);    // the lines are sampled every 0.1 mm
+        CHECK(farthest(base, f) < 0.11);
+        today = std::max(today, farthest(Eg::build(r), Eg::build(e)));
+    }
+    CHECK(today > 1);    // what the switch is for
+    CHECK(Eg::tie() == 0);
+    CHECK(Eg::to_json(Eg::build(e, Eg::Steady{})) == Eg::to_json(Eg::build(e)));
+    CHECK_THROWS_AS(Eg::build(e, Eg::Steady{-1, false}), ValueError);
+}
+
 TEST_CASE("eg build: points outside the graph take no part, an empty event gives an empty graph")
 {
     auto e = event({{{0, 0, 0}, {300, 0, 0}}}, {1});

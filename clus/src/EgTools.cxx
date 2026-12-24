@@ -10,6 +10,17 @@
 
 using namespace WireCell::Clus;
 
+namespace {
+    thread_local double g_tie = 0;
+}
+double Eg::tie() { return g_tie; }
+Eg::Tie::Tie(double mm)
+  : m_before(g_tie)
+{
+    g_tie = mm;
+}
+Eg::Tie::~Tie() { g_tie = m_before; }
+
 // bd_arc, gk_arc, fx_arc
 std::vector<double> Eg::arc(const Line& p)
 {
@@ -57,8 +68,8 @@ Eg::Line Eg::smooth(const Line& p, double win)
     Line c(p.size() + 1), out(p);
     for (size_t i = 0; i < p.size(); ++i) c[i + 1] = c[i] + p[i];
     for (size_t i = 1; i + 1 < p.size(); ++i) {
-        const size_t lo = std::lower_bound(s.begin(), s.end(), s[i] - 0.5 * win) - s.begin();
-        const size_t hi = std::upper_bound(s.begin(), s.end(), s[i] + 0.5 * win) - s.begin();
+        const size_t lo = std::lower_bound(s.begin(), s.end(), s[i] - 0.5 * win - tie()) - s.begin();
+        const size_t hi = std::upper_bound(s.begin(), s.end(), s[i] + 0.5 * win + tie()) - s.begin();
         out[i] = (c[hi] - c[lo]) / static_cast<double>(hi - lo);
     }
     return out;
@@ -92,7 +103,7 @@ Eg::Foot Eg::foot(const Line& p, const Vec3& x)
         const double t = L2 > 0 ? std::clamp(dot(x - p[k], ab) / L2, 0.0, 1.0) : 0.0;
         const Vec3 q = p[k] + t * ab;
         const double d = dist(q, x);
-        if (d < f.d) f = Foot{d, q, s[k] + t * std::sqrt(L2), k, t};
+        if (below(d, f.d)) f = Foot{d, q, s[k] + t * std::sqrt(L2), k, t};
     }
     return f;
 }
@@ -166,6 +177,10 @@ std::pair<double, size_t> Eg::Tree::nearest(const Vec3& x) const
         todo.emplace_back(other, std::max(far, u * u));
         todo.emplace_back(near_, far);
     }
+    if (tie() > 0) {   // of all that are as near, the lowest number
+        for (int k : within(x, std::sqrt(best) + tie())) num = std::min(num, k);
+        return {dist(m_p[num], x), static_cast<size_t>(num)};
+    }
     return {std::sqrt(best), static_cast<size_t>(num)};
 }
 
@@ -203,6 +218,13 @@ double Eg::Tree::nearest_within(const Vec3& x, double bound) const
 
 std::vector<int> Eg::Tree::ball(const Vec3& x, double r) const
 {
+    auto out = within(x, r + tie());
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::vector<int> Eg::Tree::within(const Vec3& x, double r) const
+{
     std::vector<int> out;
     if (m_p.empty()) return out;
     const double r2 = r * r;
@@ -221,7 +243,6 @@ std::vector<int> Eg::Tree::ball(const Vec3& x, double r) const
         if (u <= r) todo.push_back(n.left);
         if (u >= -r) todo.push_back(n.right);
     }
-    std::sort(out.begin(), out.end());
     return out;
 }
 
@@ -350,6 +371,12 @@ Eg::Routes Eg::shortest(const Links& g, const std::vector<int>& sources)
         const auto [d, u] = h.top();
         h.pop();
         if (done[u]) continue;
+        if (tie() > 0 && r.from[u] >= 0) {   // of all ways that are as short, the one over the lowest number
+            for (size_t k = g.ptr()[u]; k < g.ptr()[u + 1]; ++k) {
+                const int v = g.to()[k];
+                if (done[v] && v < r.from[u] && r.d[v] + g.w()[k] <= d + tie()) r.from[u] = v;
+            }
+        }
         done[u] = 1;
         for (size_t k = g.ptr()[u]; k < g.ptr()[u + 1]; ++k) {
             const int v = g.to()[k];
@@ -402,7 +429,10 @@ std::vector<int> Eg::Reach::walk(int v) const
         int from = -1;
         for (size_t k = m_g.ptr()[v]; k < m_g.ptr()[v + 1]; ++k) {
             const int u = m_g.to()[k];
-            if (d[u] + m_g.w()[k] == d[v] && (from < 0 || d[u] < d[from] || (d[u] == d[from] && u < from))) from = u;
+            if (tie() > 0) {
+                if (d[u] < d[v] && d[u] + m_g.w()[k] <= d[v] + tie() && (from < 0 || u < from)) from = u;
+            }
+            else if (d[u] + m_g.w()[k] == d[v] && (from < 0 || d[u] < d[from] || (d[u] == d[from] && u < from))) from = u;
         }
         if (from < 0) raise<ValueError>("Eg::Reach: no way back from node %d", v);
         out.push_back(v = from);

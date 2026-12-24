@@ -4,7 +4,9 @@
 #include "WireCellUtil/doctest.h"
 #include "WireCellClus/MlprInput.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 using namespace WireCell::Clus;
 
@@ -157,4 +159,45 @@ TEST_CASE("mlpr frames: each point is rounded and corrected with the offset and 
     CHECK_THROWS(Mlpr::network_input(p, cfg));
     cfg.frames.clear();
     CHECK_THROWS(Mlpr::network_input(points({1}), cfg));
+}
+
+TEST_CASE("mlpr fixed grid: a point more or less at the edge moves no cell")
+{
+    auto cfg = settings();
+    cfg.volumes = {{+1, 0.0, -10.0, 20000.0}};
+    const std::vector<double> x{1003.3, 1007.7, 1300.0, 1499.0, 2811.0, 2817.0};
+    const auto off = Mlpr::network_input(points(x), cfg);
+    CHECK(off.extra == 0);
+    cfg.grid = {5.0, 160.0, 4.1};
+    const auto all = Mlpr::network_input(points(x), cfg);
+    REQUIRE(all.size() == x.size());
+    REQUIRE(all.extra == 1);
+    REQUIRE(all.x.size() == 3 * (x.size() + 1));
+    REQUIRE(all.f.size() == Mlpr::n_columns * (x.size() + 1));
+    // the columns of the points are those without the option, those of the row more are 0
+    for (size_t k = 0; k < off.f.size(); ++k) CHECK(all.f[k] == off.f[k]);
+    for (int k = 0; k < Mlpr::n_columns; ++k) CHECK(row(all, x.size())[k] == 0.0f);
+
+    // the network's own rule: cells of 5 mm counted from the lowest one
+    const auto cells = [](const Mlpr::NetworkInput& in, int a) {
+        std::vector<int64_t> c;
+        for (size_t i = 0; i < in.x.size() / 3; ++i) c.push_back(std::floor(double(in.x[3 * i + a]) / 0.005));
+        const int64_t low = *std::min_element(c.begin(), c.end());
+        for (auto& v : c) v -= low;
+        return c;
+    };
+    const auto whole = cells(all, 0);
+    CHECK(whole.back() == 0);             // the row more is the lowest
+    CHECK(whole[0] >= 15 * 32);           // and far from the points
+    for (size_t i = 0; i < x.size(); ++i) {    // a cell is a fixed piece of the detector: up to whole steps of the coarsest one
+        CHECK(((whole[i] - int64_t(std::floor((x[i] - 4.1) / 5.0))) % 32 + 32) % 32 == 0);
+    }
+    // the same points without the lowest two or without the highest two: the same cells, up to whole steps of the coarsest one
+    for (const size_t first : {size_t(2), size_t(0)}) {
+        const auto part = cells(Mlpr::network_input(points({x.begin() + first, x.begin() + first + 4}), cfg), 0);
+        for (size_t i = 0; i < 4; ++i) CHECK((part[i] - whole[first + i]) % 32 == 0);
+    }
+    cfg.grid.cell = 0;
+    CHECK_THROWS(Mlpr::network_input(points(x), cfg));
+    CHECK(Mlpr::network_input(points({}), settings()).extra == 0);
 }

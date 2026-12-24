@@ -858,6 +858,11 @@ std::tuple<int, int> Grouping::convert_3Dpoint_time_ch(const geo_point_t& point,
     return {tind, wind};
 }
 
+double Grouping::convert_3Dpoint_time_cont(const geo_point_t& point, const int apa, const int face) const {
+    const auto& fg = fastgeom(apa, face);
+    return drift2time(fg.xsign, fg.xorig, fg.time_offset, fg.drift_speed, point[0]) / fg.tick;
+}
+
 double Grouping::convert_3Dpoint_wire_cont(const geo_point_t& point, const int apa, const int face, const int pind) const {
     const auto& fg = fastgeom(apa, face);
     return point2wind_cont_cs(point, fg.cos_angle[pind], fg.sin_angle[pind], fg.pitch[pind], fg.center[pind]);

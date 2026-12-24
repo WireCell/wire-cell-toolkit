@@ -15,6 +15,9 @@ namespace WireCell::Clus::Eg {
     constexpr double R_NODE = 1, R_PASS = 2.5, BS_GUARD = 50, SMOOTH = 25;
     constexpr int BS_MINPTS = 20;
 
+    /// The number of a cell of the grid along one axis; a point on the border belongs to the cell above it
+    inline long cell_number(double x, double size) { return std::lround(std::floor((x + tie()) / size)); }
+
     /// per point: which face, and its place across the wires of each plane
     struct View {
         std::vector<int> af;
@@ -67,7 +70,7 @@ namespace WireCell::Clus::Eg {
     {
         size_t k = 0;
         for (size_t i = 1; i < v.size(); ++i) {
-            if (v[i] > v[k]) k = i;
+            if (above(v[i], v[k])) k = i;
         }
         return k;
     }

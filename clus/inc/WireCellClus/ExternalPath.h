@@ -15,6 +15,7 @@
 #include "WireCellClus/ExternalVertex.h"
 
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace WireCell::Clus::PR {
@@ -28,6 +29,7 @@ namespace WireCell::Clus::PR {
         int far{0};            // the shift would be above 10 mm
         int short_{0};         // the segment would be shorter than 30 mm
         int stepped{0};        // moved along the track before that
+        int low{0};            // ends with little charge that took the other step (EndStep), whatever it is
         std::vector<int> not_across;    // the segments with a held end that was not moved across, once per such end
     };
 
@@ -36,6 +38,19 @@ namespace WireCell::Clus::PR {
 
     /// A copy of the graph with its held ends in their places; vertices and segment points move together.
     ExternalGraph place_held_ends(const ExternalGraph& eg, double step, const FittedPoints& fitted, ExternalPathStats& stats);
+
+    /// The charge per length (electrons per length unit) that a fit gave the last `length` of a line at its end nearest to p.
+    /// Nothing if fewer than two points or no length stand there.
+    std::optional<double> end_charge(const std::vector<Fit>& fits, const WireCell::Point& p, double length);
+
+    /// The step of one end: `step`, or `low_step` where the free fit's charge per length at the end is known and below `low_charge`.
+    /// The step was read from stopping protons, whose ends carry much charge.  low_charge = 0: every end takes `step`.  A negative
+    /// step goes outward.
+    struct EndStep {
+        double step{0}, low_charge{0}, low_step{0};
+        std::function<std::optional<double>(int id, const WireCell::Point& end)> charge{};
+    };
+    ExternalGraph place_held_ends(const ExternalGraph& eg, const EndStep& step, const FittedPoints& fitted, ExternalPathStats& stats);
 
     /// The line made to end at p: what lies beyond its point nearest to p is dropped, then p.  front: its first point is that end.
     std::vector<WireCell::Point> end_line_at(std::vector<WireCell::Point> line, bool front, const WireCell::Point& p);

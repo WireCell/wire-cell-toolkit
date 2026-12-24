@@ -4,7 +4,12 @@
 #include "WireCellUtil/doctest.h"
 #include "WireCellClus/MlprPieces.h"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <map>
+#include <numeric>
+#include <set>
 #include <limits>
 
 using namespace WireCell::Clus;
@@ -247,4 +252,115 @@ TEST_CASE("mlpr pair network: equal to the plain formula, also far out; both dir
     CHECK(worst < 1e-14);
     CHECK(lowest < -9);
     CHECK(highest > 9);
+}
+
+namespace {
+    // a lattice (many equal distances), 5 x 4.8 x 3 mm, with a wavy class border and pair vectors from the place; the same for a place always
+    struct Lattice {
+        Mlpr::PieceInput in;
+        explicit Lattice(int nx)
+        {
+            in.seed = 12345;
+            in.steady = true;
+            for (int i = 0; i < nx; ++i) {
+                for (int j = 0; j < 6; ++j) {
+                    for (int k = 0; k < 6; ++k) {
+                        const Mlpr::Point3 p{Mlpr::as_recorded(5.0 * i + 1.3), Mlpr::as_recorded(4.8 * j), Mlpr::as_recorded(3.0 * k)};
+                        in.xraw.push_back(p);
+                        in.xnet.push_back(p);
+                        in.cls.push_back(j > 3 && i % 9 == 0 ? 3 : 1);
+                        in.cluster.push_back(7);
+                        in.pp.push_back(std::sin(0.11 * p[0]) + 0.3 * std::sin(0.9 * p[1]));
+                    }
+                }
+            }
+        }
+        Mlpr::PieceInput rows(const std::vector<int>& r) const
+        {
+            Mlpr::PieceInput o;
+            o.seed = in.seed;
+            o.steady = in.steady;
+            for (int i : r) {
+                o.xraw.push_back(in.xraw[i]);
+                o.xnet.push_back(in.xnet[i]);
+                o.cls.push_back(in.cls[i]);
+                o.cluster.push_back(in.cluster[i]);
+                o.pp.push_back(in.pp[i]);
+            }
+            return o;
+        }
+    };
+    // another order of n rows
+    std::vector<int> other_order(size_t n)
+    {
+        std::vector<int> r(n);
+        std::iota(r.begin(), r.end(), 0);
+        Mlpr::Draws rng(99);
+        for (size_t i = n - 1; i > 0; --i) std::swap(r[i], r[size_t(rng.unit() * double(i + 1))]);
+        return r;
+    }
+    // the same division of the points?
+    bool same_pieces(const std::vector<int>& a, const std::vector<int>& b)
+    {
+        std::map<int, int> ab, ba;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (ab.emplace(a[i], b[i]).first->second != b[i] || ba.emplace(b[i], a[i]).first->second != a[i]) return false;
+        }
+        return a.size() == b.size();
+    }
+}  // namespace
+
+TEST_CASE("mlpr steady pieces: another order of the points and other last digits give the same pieces")
+{
+    const Lattice all(80);
+    const size_t n = all.in.xraw.size();
+    // a pair is cut when the vectors differ: |p_i - p_j| through two units
+    const Mlpr::PairNet net({Mlpr::PairNet::Layer{2, 7, {0, 0, 9, 0, 0, 0, 0, 0, 0, -9, 0, 0, 0, 0}, {0, 0}}, Mlpr::PairNet::Layer{1, 2, {1, 1}, {0}},
+                             Mlpr::PairNet::Layer{1, 1, {1}, {-1.5}}},
+                            1);
+    const auto ref = Mlpr::cut_pieces(all.in, net);
+    REQUIRE(ref.size() == n);
+    CHECK(ref[0] == 0);    // numbered by the first point
+    CHECK(*std::max_element(ref.begin(), ref.end()) > 2);
+    const auto r = other_order(n);
+    std::vector<int> want;
+    for (int i : r) want.push_back(ref[i]);
+    CHECK(same_pieces(Mlpr::cut_pieces(all.rows(r), net), want));
+    auto digits = all.in;
+    Mlpr::Draws rng(5);
+    for (auto& p : digits.xraw) {
+        for (auto& v : p) v += 1e-4 * (rng.unit() - 0.5);
+    }
+    CHECK(same_pieces(Mlpr::cut_pieces(digits, net), ref));
+}
+
+TEST_CASE("mlpr steady far links: 20 to 50 mm, as many as with the draw, and a point less changes only its neighbourhood")
+{
+    const Lattice all(80);
+    const size_t n = all.in.xraw.size();
+    const std::vector<int64_t> group(n, 0);
+    const auto a = Mlpr::steady_far_links(all.in.xraw, group, 1), b = Mlpr::steady_far_links(all.in.xraw, group, 2);
+    const auto today = Mlpr::far_links(all.in.xraw, group, 1);
+    CHECK(double(a.size()) / double(today.size()) == doctest::Approx(1.0).epsilon(0.05));
+    CHECK(a.i != b.i);    // the seed counts
+    for (size_t e = 0; e < a.size(); ++e) CHECK((a.i[e] < a.j[e] && a.d[e] >= 20.0 && a.d[e] <= 50.0));
+
+    // without the first point, the lowest one: links between places
+    using Pair = std::pair<Mlpr::Point3, Mlpr::Point3>;
+    const auto places = [](const Mlpr::Links& l, const std::vector<Mlpr::Point3>& x) {
+        std::set<Pair> s;
+        for (size_t e = 0; e < l.size(); ++e) s.insert({std::min(x[l.i[e]], x[l.j[e]]), std::max(x[l.i[e]], x[l.j[e]])});
+        return s;
+    };
+    const std::vector<Mlpr::Point3> less(all.in.xraw.begin() + 1, all.in.xraw.end());
+    const std::vector<int64_t> g(n - 1, 0);
+    const auto differ = [&](const Mlpr::Links& u, const Mlpr::Links& v) {
+        const auto p = places(u, all.in.xraw), q = places(v, less);
+        std::vector<Pair> d;
+        std::set_symmetric_difference(p.begin(), p.end(), q.begin(), q.end(), std::back_inserter(d));
+        return d.size();
+    };
+    CHECK(differ(a, Mlpr::steady_far_links(less, g, 1)) < a.size() / 50);
+    CHECK(differ(today, Mlpr::far_links(less, g, 1)) > a.size());    // today: nearly all of them
+    CHECK_THROWS(Mlpr::steady_far_links(less, group, 1));
 }

@@ -62,6 +62,8 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
         cfg["cloud"] = m_cloud;
         cfg["output"] = m_output;
         cfg["hold_ends"] = m_hold_ends;
+        cfg["tie"] = m_steady.tie * units::mm;
+        cfg["spread_places"] = m_steady.places;
         return cfg;
     }
 
@@ -69,12 +71,17 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
     // cloud      name of ClusteringMlpr's cloud
     // output     the graph file (.json); needed
     // hold_ends  mark the free track ends "hold", for TaggerCheckNeutrino's pr_external_vertex_hold and pr_external_path; default false
+    // tie        length; lengths this near count as equal, and the points are put in an order of their own first (Eg::Steady); default 0, off
+    // spread_places  a key point is placed only along the directions in which its points spread (Eg::Steady); default false
     virtual void configure(const Configuration& cfg)
     {
         m_grouping = get(cfg, "grouping", m_grouping);
         m_cloud = get(cfg, "cloud", m_cloud);
         m_output = get(cfg, "output", m_output);
         m_hold_ends = get(cfg, "hold_ends", m_hold_ends);
+        m_steady.tie = get(cfg, "tie", m_steady.tie * units::mm) / units::mm;
+        m_steady.places = get(cfg, "spread_places", m_steady.places);
+        if (!(m_steady.tie >= 0)) raise<ValueError>("ClusteringEgBuild: tie below 0");
         if (m_output.empty()) raise<ValueError>("ClusteringEgBuild: no output file");
     }
 
@@ -91,7 +98,7 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
         for (size_t c = 0; c < clusters.size(); ++c) nc += add(ev, *clusters[c], c);
 
         const auto t0 = std::chrono::steady_clock::now();
-        auto g = Eg::build(ev);
+        auto g = Eg::build(ev, m_steady);
         if (m_hold_ends) Eg::mark_hold(g);
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::ofstream out(m_output);
@@ -144,4 +151,5 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
     std::string m_cloud{"mlpr"};
     std::string m_output;
     bool m_hold_ends{false};
+    Eg::Steady m_steady;    // tie in mm
 };

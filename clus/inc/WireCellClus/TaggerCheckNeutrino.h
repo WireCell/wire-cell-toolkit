@@ -321,6 +321,11 @@ public:
         // pr_external_vertex_hold.  One line "EXTPATH ..." ("extra_round": one per cluster with held ends).
         std::string m_pr_external_path{};
         double m_pr_external_path_step{0.0};             // mm; one number per detector
+        // pr_ml doc 119 (Xin's O804): the step was read from stopping protons.  An end where the free fit's charge over the last 20 mm
+        // is below pr_external_path_low_charge goes pr_external_path_low_step instead (negative = outward).  0 (default) = off, every
+        // end takes pr_external_path_step.  Needs "two_passes": "extra_round" has no charge when it places the ends.
+        double m_pr_external_path_low_charge{0.0};       // electrons per mm
+        double m_pr_external_path_low_step{0.0};         // mm
         // pr_ml doc 117: true = the external graph is fitted once, for all clusters of the event: one candidate, its main the longest
         // cluster, whatever the flashes say.  false (default) = one fit per selected candidate.  Acts only with pr_fit_only = "external".
         bool m_pr_external_whole_event{false};
@@ -1253,11 +1258,11 @@ public:
         // pr_ml doc 119 -- the free fit of pr_external_path = "two_passes": the external graph fitted with every end free, as without
         // pr_external_vertex_hold.  Own graph, own fitter; publishes nothing.  Gives the fitted points of every segment of the file
         // that is in the graph at the end.
-        std::map<int, std::vector<WireCell::Point>> external_free_fit(PR::PatternAlgorithms& pattern_algos,
-                                                                      const TrackFitting& prod_fitter,
-                                                                      Facade::Grouping& grouping,
-                                                                      Facade::Cluster* main_cluster,
-                                                                      const std::vector<Facade::Cluster*>& other_clusters,
-                                                                      const PR::ExternalGraph& eg) const;
+        std::map<int, std::vector<PR::Fit>> external_free_fit(PR::PatternAlgorithms& pattern_algos,
+                                                              const TrackFitting& prod_fitter,
+                                                              Facade::Grouping& grouping,
+                                                              Facade::Cluster* main_cluster,
+                                                              const std::vector<Facade::Cluster*>& other_clusters,
+                                                              const PR::ExternalGraph& eg) const;
 
 };
