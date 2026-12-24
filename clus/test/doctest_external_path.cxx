@@ -149,3 +149,73 @@ TEST_CASE("external path: the segments with an end that was not moved across are
     PR::place_held_ends(track(), 0.0, gives(line(Point(20, 1, 0), Point(180, 1, 0))), ok);
     CHECK(ok.not_across.empty());
 }
+
+namespace {
+    // a fitted line with the charge per mm `q` near its first point and `r` near its last
+    std::vector<PR::Fit> charged(const Line& l, double q, double r)
+    {
+        std::vector<PR::Fit> f(l.size());
+        for (size_t i = 0; i < l.size(); ++i) {
+            f[i].point = l[i];
+            f[i].dx = 5 * units::mm;
+            f[i].dQ = (2 * i < l.size() ? q : r) / units::mm * f[i].dx;
+        }
+        return f;
+    }
+}  // namespace
+
+TEST_CASE("external path: the charge of a fitted line at an end")
+{
+    auto f = charged(line(Point(0, 0, 0), Point(200, 0, 0)), 5000, 20000);
+    CHECK(*PR::end_charge(f, Point(-3, 1, 0), 20 * units::mm) * units::mm == doctest::Approx(5000));
+    CHECK(*PR::end_charge(f, Point(203, 1, 0), 20 * units::mm) * units::mm == doctest::Approx(20000));
+    // the points at 0, 5, 10 and 15 mm count, that at 20 mm does not
+    f[3].dQ *= 5;
+    CHECK(*PR::end_charge(f, Point(0, 0, 0), 20 * units::mm) * units::mm == doctest::Approx(10000));
+    f[4].dQ *= 5;
+    CHECK(*PR::end_charge(f, Point(0, 0, 0), 20 * units::mm) * units::mm == doctest::Approx(10000));
+    // nothing to say: one point, no line, no length
+    CHECK(!PR::end_charge(f, Point(0, 0, 0), 5 * units::mm));
+    CHECK(!PR::end_charge({}, Point(0, 0, 0), 20 * units::mm));
+    for (auto& x : f) x.dx = 0;
+    CHECK(!PR::end_charge(f, Point(0, 0, 0), 20 * units::mm));
+}
+
+TEST_CASE("external path: an end with little charge takes the other step")
+{
+    const auto f = charged(line(Point(0, 0, 0), Point(200, 0, 0)), 5000, 20000);
+    auto place = [&](double cut, double low, PR::ExternalPathStats& st) {
+        PR::EndStep s{3.0 * units::mm, cut / units::mm, low * units::mm};
+        s.charge = [&](int id, const Point& p) { return id == 7 ? PR::end_charge(f, p, 20 * units::mm) : std::optional<double>(); };
+        return PR::place_held_ends(track(), s, gives({}), st);
+    };
+    PR::ExternalPathStats a, b, c, d, e;
+    auto g = place(8000, 0.0, a);    // no step at the first end
+    near(g.vertices[0].p, 0, 0, 0);
+    near(g.vertices[1].p, 197, 0, 0);
+    CHECK(a.low == 1);
+    CHECK(a.stepped == 1);
+    g = place(8000, -1.5, b);        // outward
+    near(g.vertices[0].p, -1.5, 0, 0);
+    CHECK(g.segments[0].pts.front() == g.vertices[0].p);
+    near(g.segments[0].pts[1], 0, 0, 0);
+    near(g.vertices[1].p, 197, 0, 0);
+    CHECK(b.stepped == 2);
+    g = place(30000, 1.0, c);        // both are low
+    near(g.vertices[0].p, 1, 0, 0);
+    near(g.vertices[1].p, 199, 0, 0);
+    CHECK(c.low == 2);
+    // off: as with one step
+    g = place(0, 0.0, d);
+    const auto h = PR::place_held_ends(track(), 3.0, gives({}), e);
+    CHECK(d.low == 0);
+    CHECK(g.segments[0].pts == h.segments[0].pts);
+    CHECK(g.vertices[0].p == h.vertices[0].p);
+    near(g.vertices[0].p, 3, 0, 0);
+    // a charge that is not known: the usual step
+    PR::EndStep s{3.0 * units::mm, 8000 / units::mm, 0.0};
+    s.charge = [](int, const Point&) { return std::optional<double>(); };
+    PR::ExternalPathStats n;
+    near(PR::place_held_ends(track(), s, gives({}), n).vertices[0].p, 3, 0, 0);
+    CHECK(n.low == 0);
+}

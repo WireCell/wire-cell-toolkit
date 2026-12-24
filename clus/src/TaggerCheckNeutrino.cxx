@@ -315,6 +315,8 @@ void TaggerCheckNeutrino::configure(const WireCell::Configuration& config)
     // pr_ml doc 119: "" = legacy; acts only with pr_fit_only = "external"
     m_pr_external_path      = get(config, "pr_external_path",      m_pr_external_path);
     m_pr_external_path_step = get(config, "pr_external_path_step", m_pr_external_path_step);   // mm
+    m_pr_external_path_low_charge = get(config, "pr_external_path_low_charge", m_pr_external_path_low_charge);   // electrons per mm
+    m_pr_external_path_low_step   = get(config, "pr_external_path_low_step",   m_pr_external_path_low_step);     // mm
     m_pr_external_whole_event = get(config, "pr_external_whole_event", m_pr_external_whole_event);
     m_pr_external_selected_only = get(config, "pr_external_selected_only", m_pr_external_selected_only);
     if (m_pr_external_whole_event && m_pr_external_selected_only) {
@@ -328,6 +330,13 @@ void TaggerCheckNeutrino::configure(const WireCell::Configuration& config)
     }
     if (!(m_pr_external_path_step >= 0 && m_pr_external_path_step <= 10)) {
         raise<ValueError>("TaggerCheckNeutrino: pr_external_path_step must be 0 to 10 mm, not %f", m_pr_external_path_step);
+    }
+    if (!(m_pr_external_path_low_charge >= 0 && std::abs(m_pr_external_path_low_step) <= 10)) {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_path_low_charge must be 0 or more and pr_external_path_low_step -10 to 10 mm, not %f and %f",
+                          m_pr_external_path_low_charge, m_pr_external_path_low_step);
+    }
+    if (m_pr_external_path_low_charge > 0 && m_pr_external_path != "two_passes") {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_path_low_charge needs pr_external_path = \"two_passes\"");
     }
     if (m_pr_external_close_merge_mode != "sequential" && m_pr_external_close_merge_mode != "passes") {
         raise<ValueError>("TaggerCheckNeutrino: pr_external_close_merge_mode must be \"sequential\" or \"passes\", not \"%s\"",
@@ -1043,6 +1052,8 @@ Configuration TaggerCheckNeutrino::default_configuration() const
     cfg["pr_external_close_merge_pass_cap"] = m_pr_external_close_merge_pass_cap;   // pr_ml doc 92 O349 (B): passes per cluster
     cfg["pr_external_path"]         = m_pr_external_path;          // pr_ml doc 119: "" = legacy ("hold" ends stand where the file puts them)
     cfg["pr_external_path_step"]    = m_pr_external_path_step;     // mm
+    cfg["pr_external_path_low_charge"] = m_pr_external_path_low_charge;   // pr_ml doc 119: electrons per mm; 0 = every end takes the step
+    cfg["pr_external_path_low_step"]   = m_pr_external_path_low_step;     // mm
     cfg["pr_external_whole_event"]  = m_pr_external_whole_event;   // pr_ml doc 117: false = the candidates selected by flash, as before
     cfg["pr_external_selected_only"] = m_pr_external_selected_only;   // pr_ml doc 117 (O780): false = every cluster, as before
     cfg["pr_external_vertex_hold"]  = m_pr_external_vertex_hold;   // pr_ml doc 110: false = legacy ("hold" marks in the file have no effect)
@@ -3781,10 +3792,23 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                     const auto tp0 = Clock::now();
                     const auto lines = external_free_fit(pattern_algos, *track_fitter, grouping, main_cluster, other_clusters, eg);
                     PR::ExternalPathStats ps;
-                    eg = PR::place_held_ends(eg, m_pr_external_path_step * units::mm, [&](int id) {
+                    PR::EndStep es{m_pr_external_path_step * units::mm, m_pr_external_path_low_charge / units::mm, m_pr_external_path_low_step * units::mm};
+                    es.charge = [&](int id, const WireCell::Point& end) -> std::optional<double> {
                         const auto it = lines.find(id);
-                        return it == lines.end() ? std::vector<WireCell::Point>() : it->second;
+                        const auto c = it == lines.end() ? std::nullopt : PR::end_charge(it->second, end, 20 * units::mm);
+                        SPDLOG_LOGGER_DEBUG(log, "EXTPATHCHARGE segment {} end_mm {:.4f} {:.4f} {:.4f} per_mm {:.1f}", id, end.x() / units::mm,
+                                            end.y() / units::mm, end.z() / units::mm, c ? *c * units::mm : -1.0);
+                        return c;
+                    };
+                    eg = PR::place_held_ends(eg, es, [&](int id) {
+                        std::vector<WireCell::Point> p;
+                        const auto it = lines.find(id);
+                        if (it != lines.end()) for (const auto& f : it->second) p.push_back(f.point);
+                        return p;
                     }, ps);
+                    if (m_pr_external_path_low_charge > 0) {
+                        SPDLOG_LOGGER_INFO(log, "EXTPATHLOW below_per_mm {} step_mm {} ends {}", m_pr_external_path_low_charge, m_pr_external_path_low_step, ps.low);
+                    }
                     SPDLOG_LOGGER_INFO(log, "EXTPATH mode {} step_mm {} stepped {} across {} no_fit {} no_line {} turned {} far {} short {} wall_ms {:.0f}",
                                        m_pr_external_path, m_pr_external_path_step, ps.stepped, ps.across, ps.no_fit, ps.no_line, ps.turned,
                                        ps.far, ps.short_, MS(Clock::now() - tp0).count());
@@ -5310,12 +5334,12 @@ void TaggerCheckNeutrino::load_trackfitting_config(const std::string& config_fil
 
 // pr_ml doc 119: see the header.  The calls are those of the external branch of visit() (fork by duplication) without the holds, the log
 // lines and what only the published graph needs.  What is in the graph at the end is what the file of such a fit holds.
-std::map<int, std::vector<WireCell::Point>> TaggerCheckNeutrino::external_free_fit(PR::PatternAlgorithms& pattern_algos,
-                                                                                    const TrackFitting& prod_fitter,
-                                                                                    Grouping& grouping,
-                                                                                    Cluster* main_cluster,
-                                                                                    const std::vector<Cluster*>& other_clusters,
-                                                                                    const PR::ExternalGraph& eg) const
+std::map<int, std::vector<PR::Fit>> TaggerCheckNeutrino::external_free_fit(PR::PatternAlgorithms& pattern_algos,
+                                                                            const TrackFitting& prod_fitter,
+                                                                            Grouping& grouping,
+                                                                            Cluster* main_cluster,
+                                                                            const std::vector<Cluster*>& other_clusters,
+                                                                            const PR::ExternalGraph& eg) const
 {
     // Own fitter, the recipe of visit() for a later candidate
     auto fitter = std::make_shared<TrackFitting>(TrackFittingPresets::create_with_current_values());
@@ -5370,9 +5394,9 @@ std::map<int, std::vector<WireCell::Point>> TaggerCheckNeutrino::external_free_f
             run(*all[k], sto);
         }
     }
-    std::map<int, std::vector<WireCell::Point>> out;
+    std::map<int, std::vector<PR::Fit>> out;
     for (const auto& [id, seg] : made) {
-        for (const auto& f : seg->fits()) out[id].push_back(f.point);
+        if (!seg->fits().empty()) out[id] = seg->fits();
     }
     return out;
 }
