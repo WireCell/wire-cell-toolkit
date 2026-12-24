@@ -68,7 +68,7 @@ segment. Branches:
 Other trees cloned from the input:
 - `T_bad_ch`: dead channel list (copied as-is to the output)
 - `T_proj`, `T_proj_data`: 2D wire projection data
-- `Trun`: run-level calibration constants including `dQdx_scale`, `dQdx_offset`
+- `Trun`: run-level calibration constants including `dQdx_scale`, `dQdx_offset`; in the files of the Pdvd writers also `wct_version`, the version text of the toolkit that wrote the file
 
 ---
 

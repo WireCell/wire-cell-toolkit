@@ -69,4 +69,4 @@ A held end goes a fixed step back along its track (`pr_external_path_step`, one 
 - Charge is lost where the path puts an end farther out (about 0.04 of the measured charge on 519 protons); the cause was not found.
 - The places of key points move by up to about 1 mm in rare events when the last digits of the input change.
 - `flag_shower` is 0 in every row of the fit file: the external path stops before any particle typing. The type of a segment stands in the graph file.
-- The log line `EXTGRAPH` counts the segments of the main cluster only, although all clusters are fitted. Count the lines `EXTSEG` instead.
+- The log line `EXTGRAPH` counts the segments of the main cluster only, although all clusters are fitted. Count the lines `EXTSEG` instead, or add `used` of `EXTGRAPH` (main cluster) and `segments_used` of `EXTALL` (all other clusters): the sum is the whole event.

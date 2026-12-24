@@ -64,6 +64,7 @@ The merge also moves charge: the merged clusters hold 0.6 to 1.8 % less per dete
 - **uBooNE, table T_rec_charge:** the order of its rows changes from run to run of one and the same program. The writer (root/src/UbooneMagnifyTrackingVisitor.cxx) walks through clusters and vertices in the order of memory addresses. Compare the rows without their order; the values are equal. The archive and tagger check (ab_check.sh) does not see it.
 - **uBooNE, event 5384-136-6805** has more than one result with one and the same program (pr_ml doc 79).
 - **SBND fit files** carry the version text of the toolkit (tree Trun, branch wct_version) when the job hands over a provenance map. Files of two builds are never equal in that branch.
+- **Fit files of ProtoDUNE-HD, ProtoDUNE-VD, FD-HD and FD-VD** (the two Pdvd writers) carry the same branch always, without a switch (pr_ml doc 92, O796). Files written before that have no such branch.
 - **PD-HD:** 16 of the 114 archives of the standard ProtoDUNE events are always empty, the anode sides that face the wall.
 
 ## Verification, options off
