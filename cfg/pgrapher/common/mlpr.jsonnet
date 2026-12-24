@@ -17,6 +17,20 @@ local wc = import 'wirecell.jsonnet';
         fdhd: { unit: 3333.17529296875, lifetime: 10.4 * wc.ms, drift_volumes: [{ dirx: 1, x_response: 130.0155 * wc.mm, x_anode: 39.5355 * wc.mm, x_cathode: 3629.1625 * wc.mm }, { dirx: -1, x_response: -130.0155 * wc.mm, x_anode: -39.5355 * wc.mm, x_cathode: -3629.1625 * wc.mm }], extra_time: 1.819 * wc.us },
         fdvd: { unit: 6973.53076171875, lifetime: 10.4 * wc.ms, drift_volumes: [{ dirx: -1, x_response: 3069.7 * wc.mm, x_anode: 3234.3 * wc.mm, x_cathode: -3250 * wc.mm }] },
     },
+    // Real data: no correction of the charge for the electron lifetime for now (Xin's O783).  Endless => the factor is exactly 1.
+    // Give it as lifetime in extra; simulated events keep the detector's value above.
+    no_lifetime_correction: 1e18 * wc.ms,
+
+    // The images the network was trained on (ProtoDUNE and SBND): made a second time with the learned ghost removal and put in place of
+    // the first ones after the light matching (ClusteringImageDeghost), with gaps filled at the Steiner step.  The far detectors have only
+    // the one image.  keep and cut_max_depth: pr_ml doc 53 sec 5.9, STRICTER than the model folders' levels.json.  The imaging job takes
+    // them as   deghost_w9ft=true deghost_w9ft_keep=<keep> ml_cut_max_depth=<cut_max_depth>
+    // retile_levels: the gap filling keeps the stored values, as in the training.
+    images: {
+        pdhd: { keep: 3.300338, cut_max_depth: 14, model_dir: 'fm/protodunehd/deghost_w9ft', retile_levels: import 'fm/protodunehd/deghost_w9ft/levels.json' },
+        pdvd: { keep: 2.712231, cut_max_depth: 14, model_dir: 'fm/protodunevd/deghost_w9ft', retile_levels: import 'fm/protodunevd/deghost_w9ft/levels.json' },
+        sbnd: { keep: 0.806388, cut_max_depth: 14, model_dir: 'fm/sbnd/deghost_w9ft', retile_levels: import 'fm/sbnd/deghost_w9ft/levels.json' },
+    },
     class_weights: [1.0, 0.6392187476158142, 50.60921859741211, 1.177954912185669, 3.3925018310546875, 7.972521781921387, 2.6894941329956055],
 
     // A cluster without a matched flash gets the time 0 and the mark "no_flash".  First in the pipeline, before switch_scope.

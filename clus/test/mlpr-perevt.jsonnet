@@ -4,6 +4,9 @@
 // wcsonnet -A det=pdhd -A input=<tree> -A trigger_offset_us=249.562 -A dump=<npz> [-A model=<e1.ts> -A pairs=<json> -A seed_text=<text>] ...
 // chain=true: the input is a tree after the light matching (pctree-evt*.tar.gz of run_clus_evt.sh -q -save-pctree); the job then marks the
 // clusters without a flash, corrects the positions and builds the graph's clouds before the visitor runs.
+// image=<folder>, with chain: the network's own image (cluster files of the second imaging, see images in mlpr.jsonnet) takes the place of the
+// first one after the light matching.  Without it the network reads images it was not trained on.
+// lifetime_correction=false: real data (Xin's O783).
 // (numbers with --tla-code)
 local mlpr = import 'pgrapher/common/mlpr.jsonnet';
 local wc = import 'wirecell.jsonnet';
@@ -31,24 +34,51 @@ local fdvd_job(input, output_dir, run, subrun, event, anode_indices) =
     ]);
     [{ type: 'wire-cell', data: { plugins: ['WireCellGen', 'WireCellPgraph', 'WireCellAux', 'WireCellSio', 'WireCellClus'], apps: ['Pgrapher'] } }]
     + g.uses(graph) + [{ type: 'Pgrapher', data: { edges: g.edges(graph) } }];
-function(det, input, dump='', model='', pairs='', seed_text='', device='cpu', output_dir='.', run=1, subrun=1, event=1, trigger_offset_us=0, trigger_offset_top_us=null, drift_speed_mmus=null, chain=false, no_flash=true, anode_indices=null)
+function(det, input, dump='', model='', pairs='', seed_text='', device='cpu', output_dir='.', run=1, subrun=1, event=1, trigger_offset_us=0, trigger_offset_top_us=null, drift_speed_mmus=null, chain=false, no_flash=true, anode_indices=null,
+         image='', lifetime_correction=true, reality='sim')
     // The jobs' own default speeds are 1.568 (PD-VD) and 1.6 (FD-HD); our simulation needs 1.48073 and 1.60563, or the network's x and
     // lifetime correction are off, without any error
     assert (det != 'pdvd' && det != 'fdhd') || drift_speed_mmus != null : 'give drift_speed_mmus (our simulation: PD-VD 1.48073, FD-HD 1.60563)';
     assert !(chain && (det == 'fdhd' || det == 'fdvd')) : 'chain is for ProtoDUNE and SBND data';
-    local steps = if chain then ['switch_scope', 'steiner'] else [];
-    local parts = if det == 'pdvd'
+    assert image == '' || chain : 'image goes with chain';
+    local steps = if !chain then [] else if image == '' then ['switch_scope', 'steiner']
+        else (if det == 'sbnd' then ['switch_scope', 'unmerge_bundle'] else ['switch_scope', 'flag_mains']) + ['unmerge_assoc', 'image_deghost', 'steiner'];
+    local own = if image == '' then null else mlpr.images[det];    // the training's values for the second image and the gap filling
+    local parts = if own != null && det == 'pdhd'
+        then jobs.pdhd(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=steps, trigger_offset_us=trigger_offset_us,
+                       image_deghost_dir=image, image_deghost_select='all', image_deghost_fill_cluster_t0=true, image_deghost_strip_t0cor_leftover=true,
+                       image_deghost_harmonize_3d_keys=true, image_deghost_t0_split=true, retile_deghost=true, retile_deghost_writeback=false,
+                       retile_deghost_ml_levels=own.retile_levels, retile_deghost_model_dir=own.model_dir,
+                       retile_deghost_cut_max_depth=own.cut_max_depth, steiner_path_filter_own_wpid=true)
+        else if own != null && det == 'pdvd'
+        then jobs.pdvd(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=steps,
+                       trigger_offset_bot_us=trigger_offset_us, trigger_offset_top_us=if trigger_offset_top_us == null then trigger_offset_us else trigger_offset_top_us,
+                       drift_speed_bot_mmus=drift_speed_mmus, drift_speed_top_mmus=drift_speed_mmus, retile_deghost_scope='all', steiner_ctpc_3d_support_cm=0,
+                       image_deghost_dir=image, image_deghost_select='all', image_deghost_fill_cluster_t0=true, image_deghost_strip_t0cor_leftover=true,
+                       image_deghost_harmonize_3d_keys=true, image_deghost_t0_split=true, retile_deghost=true, retile_deghost_writeback=false,
+                       retile_deghost_ml_levels=own.retile_levels, retile_deghost_model_dir=own.model_dir,
+                       retile_deghost_cut_max_depth=own.cut_max_depth, steiner_path_filter_own_wpid=true)
+        else if own != null
+        then jobs.sbnd(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=steps, trigger_offset_us=trigger_offset_us, reality=reality,
+                       image_deghost_dir=image, image_deghost_select='all', image_deghost_fill_cluster_t0=true, image_deghost_strip_t0cor_leftover=true,
+                       image_deghost_harmonize_3d_keys=true, image_deghost_t0_split=true, retile_deghost=true, retile_deghost_writeback=false,
+                       retile_deghost_ml_levels=own.retile_levels, retile_deghost_model_dir=own.model_dir,
+                       retile_deghost_cut_max_depth=own.cut_max_depth, steiner_path_filter_own_wpid=true)
+        else if det == 'pdvd'
         then jobs.pdvd(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=steps,
                        trigger_offset_bot_us=trigger_offset_us, trigger_offset_top_us=if trigger_offset_top_us == null then trigger_offset_us else trigger_offset_top_us,
                        drift_speed_bot_mmus=drift_speed_mmus, drift_speed_top_mmus=drift_speed_mmus)
         else if det == 'fdvd' then fdvd_job(input, output_dir, run, subrun, event, anode_indices)
         else if det == 'fdhd' then jobs.fdhd(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=[])
+        else if det == 'sbnd' then jobs.sbnd(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=steps,
+                       trigger_offset_us=trigger_offset_us, reality=reality)
         else jobs[det](input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=steps,
                        trigger_offset_us=trigger_offset_us);
     local is_mabc(c) = c.type == 'MultiAlgBlobClustering';
     local mabc = [c for c in parts if is_mabc(c)][0];
     local net = if model == '' then null else mlpr.network(model, device);
-    local vis = mlpr.points(det, mabc.data.detector_volumes, net, if pairs == '' then null else pairs, seed_text=seed_text, dump=dump);
+    local vis = mlpr.points(det, mabc.data.detector_volumes, net, if pairs == '' then null else pairs, seed_text=seed_text, dump=dump,
+                            extra=if lifetime_correction then {} else { lifetime: mlpr.no_lifetime_correction });
     local nft = mlpr.no_flash_t0();
     local first = if chain && no_flash then [nft] else [];
     // the components in the order in which they are configured: the visitor after the detector volumes, before the clustering node
