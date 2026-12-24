@@ -64,6 +64,7 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
         cfg["hold_ends"] = m_hold_ends;
         cfg["tie"] = m_steady.tie * units::mm;
         cfg["spread_places"] = m_steady.places;
+        cfg["shower_body"] = m_steady.body;
         return cfg;
     }
 
@@ -72,6 +73,7 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
     // output     the graph file (.json); needed
     // hold_ends  mark the free track ends "hold", for TaggerCheckNeutrino's pr_external_vertex_hold and pr_external_path; default false
     // tie        length; lengths this near count as equal, and the points are put in an order of their own first (Eg::Steady); default 0, off
+    // shower_body    side branches of showers: 0 as the reference; 1 or 2: see Eg::Steady::body; default 0
     // spread_places  a key point is placed only along the directions in which its points spread (Eg::Steady); default false
     virtual void configure(const Configuration& cfg)
     {
@@ -81,6 +83,8 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
         m_hold_ends = get(cfg, "hold_ends", m_hold_ends);
         m_steady.tie = get(cfg, "tie", m_steady.tie * units::mm) / units::mm;
         m_steady.places = get(cfg, "spread_places", m_steady.places);
+        m_steady.body = get(cfg, "shower_body", m_steady.body);
+        if (m_steady.body < 0 || m_steady.body > 2) raise<ValueError>("ClusteringEgBuild: shower_body %d", m_steady.body);
         if (!(m_steady.tie >= 0)) raise<ValueError>("ClusteringEgBuild: tie below 0");
         if (m_output.empty()) raise<ValueError>("ClusteringEgBuild: no output file");
     }

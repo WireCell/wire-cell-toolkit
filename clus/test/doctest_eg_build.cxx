@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <fstream>
 #include <random>
+#include <tuple>
 
 using namespace WireCell;
 using namespace WireCell::Clus;
@@ -258,6 +259,51 @@ TEST_CASE("eg build: with a tie width the graph depends neither on the order of 
     CHECK(Eg::tie() == 0);
     CHECK(Eg::to_json(Eg::build(e, Eg::Steady{})) == Eg::to_json(Eg::build(e)));
     CHECK_THROWS_AS(Eg::build(e, Eg::Steady{-1, false}), ValueError);
+}
+
+TEST_CASE("eg build: side branches of a shower: a change far away leaves them alone when they come from one tree")
+{
+    // a slab of shower points on a lattice of 5 mm, 400 x 200 x 10 mm, one piece
+    auto slab = [](double extra) {
+        std::vector<std::pair<Eg::Vec3, Eg::Vec3>> lines;
+        for (int k = 0; k <= 40; ++k) lines.push_back({{0, 5.0 * k, 0}, {400, 5.0 * k, 0}});
+        if (extra > 0) lines.push_back({{400, 200, 0}, {400, 200 + extra, 0}});    // a short spur at the far corner
+        auto e = event(lines, std::vector<int>(lines.size(), 3));
+        std::fill(e.piece.begin(), e.piece.end(), 0);
+        std::fill(e.away.begin(), e.away.end(), 1.0f);
+        key(e, {0, 100, 0});
+        return e;
+    };
+    auto near_part = [](const Eg::File& f) {    // the length of the lines, and of those with x < 200 mm the points
+        std::vector<std::tuple<double, double, double>> p;
+        for (const auto& s : f.segments) {
+            for (const auto& x : s.pts) {
+                if (x.x < 200) p.emplace_back(x.x, x.y, x.z);
+            }
+        }
+        std::sort(p.begin(), p.end());
+        return p;
+    };
+    const auto e = slab(0), e1 = slab(30);
+    Eg::Steady tree{1e-3, true};
+    tree.body = 2;
+    const auto a = Eg::build(e, tree), b = Eg::build(e1, tree);
+    CHECK(a.segments.size() > 5);
+    CHECK(!near_part(a).empty());
+    CHECK(near_part(a) == near_part(b));
+    // the ways reach every part of the slab
+    Eg::Line l;
+    for (const auto& s : a.segments) {
+        for (const auto& x : Eg::resample(s.pts, 1)) l.push_back(x);
+    }
+    const Eg::Tree t(l);
+    double worst = 0;
+    for (const auto& x : e.X) worst = std::max(worst, t.nearest(x).first);
+    CHECK(worst < 60);
+    // off: as before
+    Eg::Steady off{1e-3, true};
+    CHECK(off.body == 0);
+    CHECK(Eg::to_json(Eg::build(e, off)) != Eg::to_json(a));
 }
 
 TEST_CASE("eg build: points outside the graph take no part, an empty event gives an empty graph")

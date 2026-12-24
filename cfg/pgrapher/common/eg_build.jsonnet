@@ -9,6 +9,7 @@
 //                window (TaggerCheckNeutrino's own selection), for SBND on data (Xin's O780).  Not tested with two bundles in the window
 //   steady       true: of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
 //                places a key point only where its points can fix it (EgBuild.h, Steady).  Changes the graphs; default false
+//   shower       'tree': the side branches of a shower are the branches of one tree (EgBuild.h, Steady::body 2).  Changes the graphs; default ''
 // A key that is not known stops the compilation.
 local wc = import 'wirecell.jsonnet';
 {
@@ -17,14 +18,16 @@ local wc = import 'wirecell.jsonnet';
 
     checked(set)::
         assert std.isObject(set) && std.objectHas(set, 'graph') : "the step 'eg_build' needs eg_build={graph:}";
-        assert std.length(std.setDiff(std.objectFields(set), ['graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
+        assert std.length(std.setDiff(std.objectFields(set), ['graph', 'path', 'select', 'shower', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
         assert std.member(['event', 'flash'], std.get(set, 'select', 'event')) : "eg_build: select is 'event' or 'flash'";
+        assert std.member(['', 'tree'], std.get(set, 'shower', '')) : "eg_build: shower is '' or 'tree'";
         set,
 
     step(set, name='pr'):: {
         type: 'ClusteringEgBuild',
         name: name,
-        data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', false) then { tie: 0.001 * wc.mm, spread_places: true } else {}),
+        data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', false) then { tie: 0.001 * wc.mm, spread_places: true } else {})
+              + (if std.get(set, 'shower', '') == 'tree' then { shower_body: 2 } else {}),
     },
 
     // added to the data of TaggerCheckNeutrino: the settings of the reference fits (d119_reffit_r3_page.md).  The parameters of the track fit

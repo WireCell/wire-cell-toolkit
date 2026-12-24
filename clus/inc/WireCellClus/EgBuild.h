@@ -79,7 +79,7 @@ namespace WireCell::Clus::Eg {
     /// tracks, objects and their joins (the reference's G0)
     Graph first_graph(const Event& ev, const Places& pl, const Pieces& pc);
     /// shower bodies, gaps, nodes, joins through points (the reference's G)
-    Graph joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc);
+    Graph joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc, int body = 0);
     File write(const Graph& g, const Event& ev);
     /// marks the vertices that the track fit fits from their tracks
     void mark_fit(File& f);
@@ -93,6 +93,8 @@ namespace WireCell::Clus::Eg {
     struct Steady {
         double tie{0};      // mm; > 0: lengths this near count as equal (Eg::Tie), and the points are put in an order of their own first
         bool places{false}; // a key point's place is fitted only along the directions in which its points spread
+        int body{0};        // side branches of showers.  1: the ways through a shower are the shortest ones, whatever the network's distance to a
+                            // track line; 2: and they are the branches of one tree, to fixed cells in space, instead of one search after another
     };
     /// The same event with its points and edges in an order that does not depend on the one they came in, nor on the last digits: by x, y, z,
     /// where positions within `mm` along an axis are one; then by cluster number.  Pieces are renumbered by their first point.

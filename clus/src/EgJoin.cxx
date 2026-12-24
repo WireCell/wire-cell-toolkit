@@ -5,6 +5,7 @@
 
 #include "WireCellUtil/Exceptions.h"
 
+#include <array>
 #include <algorithm>
 #include <numeric>
 #include <queue>
@@ -230,6 +231,72 @@ namespace {
         return loc;
     }
 
+    // Side branches without an order (Steady::body 2).  One tree of shortest ways leads from the trunk to every point of the part.  Space is
+    // divided into fixed cells; from each cell that holds points beyond the reach of the trunk one way runs down the tree: from the point nearest
+    // to the mean of the cell's points.  Ways that meet go on as one, and twigs below 12 mm are left out.  So a change in one place moves the
+    // ways there and no others; in body_ways() every way depends on all ways before it.
+    std::vector<std::vector<int>> cell_ways(const std::vector<int>& rows, const Links& g, const Event& ev, const View& view, const std::vector<int>& piece,
+                                            const std::vector<int>& seed, const std::vector<char>& guarded, const Line& trunk)
+    {
+        const double cell = 60;    // mm: about as much line as the ways of body_ways()
+        const auto X = take(ev.X, rows);
+        const int c = static_cast<int>(rows.size());
+        std::vector<int> p, src;
+        for (int v : seed) p.push_back(static_cast<int>(std::lower_bound(rows.begin(), rows.end(), v) - rows.begin()));
+        std::vector<char> gl(c, 0);
+        bool any = false;
+        for (int i = 0; i < c; ++i) any = (gl[i] = guarded[rows[i]]) || any;
+        for (int v : p) {
+            if (!gl[v]) src.push_back(v);
+        }
+        std::vector<std::vector<int>> out{p};
+        if (!src.empty()) {
+            Reach reach(any ? g.without(gl) : g);
+            reach.add(src);
+            const auto off = to_line(X, trunk);
+            std::vector<char> expl(c, 0);
+            explain(p, rows, X, Tree(X), ev, view, piece, expl);
+            std::map<std::array<int, 3>, std::vector<int>> cells;
+            for (int i = 0; i < c; ++i) {
+                if (std::isfinite(reach.d[i]) && above(off[i], R_EXP) && !expl[i]) {
+                    cells[{static_cast<int>(std::floor(X[i].x / cell)), static_cast<int>(std::floor(X[i].y / cell)), static_cast<int>(std::floor(X[i].z / cell))}].push_back(i);
+                }
+            }
+            std::vector<std::pair<double, int>> tips;
+            for (const auto& [_, m] : cells) {
+                if (static_cast<int>(m.size()) < NMIN) continue;
+                Vec3 mid;
+                for (int i : m) mid = mid + X[i];
+                mid = (1.0 / static_cast<double>(m.size())) * mid;
+                int b = m[0];
+                for (int i : m) {
+                    if (below(dist(X[i], mid), dist(X[b], mid))) b = i;
+                }
+                tips.emplace_back(-reach.d[b], b);
+            }
+            std::sort(tips.begin(), tips.end());    // the longest way first, so that the twigs are the short ones
+            std::vector<char> used(c, 0);
+            for (int v : src) used[v] = 1;
+            for (const auto& [_, f] : tips) {
+                if (used[f]) continue;
+                std::vector<int> q;
+                double len = 0;
+                for (int v : reach.walk(f)) {
+                    if (!q.empty()) len += dist(X[v], X[q.back()]);
+                    q.push_back(v);
+                    if (used[v]) break;
+                }
+                if (q.size() < 2 || below(len, L_SEG)) continue;
+                for (int v : q) used[v] = 1;
+                out.push_back(std::move(q));
+            }
+        }
+        for (auto& w : out) {
+            for (int& v : w) v = rows[v];
+        }
+        return out;
+    }
+
     // fx_snap_seed: the part's points nearest the trunk's 2 mm samples, within 8 mm, each once
     std::vector<int> snap_seed(const Line& P, const std::vector<int>& rows, const Event& ev)
     {
@@ -267,7 +334,7 @@ namespace {
         return out;
     }
 
-    void shower_bodies(Graph& G, const Event& ev, const Places& places, const Pieces& pc)
+    void shower_bodies(Graph& G, const Event& ev, const Places& places, const Pieces& pc, int body)
     {
         const auto tp = point_types(pc);
         const View view = view_of(ev);
@@ -275,7 +342,10 @@ namespace {
         for (auto& u : units(ev, pc, tp)) {
             if (tp[u[0]] == SHOWER) parts.push_back(std::move(u));
         }
-        const Cost cost = edge_cost(ev);
+        Cost cost = edge_cost(ev);
+        if (body > 0) {
+            for (size_t k = 0; k < cost.w.size(); ++k) cost.w[k] = dist(ev.X[cost.a[k]], ev.X[cost.b[k]]) + 1e-6;
+        }
         const Links all(ev.X.size(), cost.a, cost.b, cost.w);
         std::vector<char> taken(G.clumps.size(), 0);
         std::vector<Vec3> add_cl;
@@ -317,7 +387,7 @@ namespace {
             for (size_t i = 0; i < rows.size(); ++i) guard[rows[i]] = below(sfine[tfine.nearest(Xu[i]).second], BS_GUARD) && !above(dtr[i], R_OWN);
             const double Lt = arc(trunk).back();
 
-            auto ways = body_ways(rows, all.part(rows), ev, view, pc.of, sd, guard);
+            auto ways = body == 2 ? cell_ways(rows, all.part(rows), ev, view, pc.of, sd, guard, trunk) : body_ways(rows, all.part(rows), ev, view, pc.of, sd, guard);
             const std::set<int> sset(sd.begin(), sd.end());
             std::vector<std::vector<int>> br;
             for (auto& w : ways) {
@@ -790,21 +860,21 @@ namespace {
 }  // namespace
 
 namespace {
-    File build_as_is(const Event& ev, bool spread)
+    File build_as_is(const Event& ev, bool spread, int body)
     {
         const Places pl = places(ev, spread);
         const Pieces pc = pieces(ev);
-        File f = write(joined(first_graph(ev, pl, pc), ev, pl, pc), ev);
+        File f = write(joined(first_graph(ev, pl, pc), ev, pl, pc, body), ev);
         mark_fit(f);
         return f;
     }
 }  // namespace
 
 // fx_fix
-Graph Eg::joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc)
+Graph Eg::joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc, int body)
 {
     Graph G = g0;
-    shower_bodies(G, ev, pl, pc);
+    shower_bodies(G, ev, pl, pc, body);
     std::vector<Vec3> in;
     for (size_t i = 0; i < ev.X.size(); ++i) {
         if (ev.in[i]) in.push_back(ev.X[i]);
@@ -819,7 +889,7 @@ Eg::File Eg::build(const Event& ev, const Steady& steady)
 {
     if (!(steady.tie >= 0)) raise<ValueError>("external graph builder: a tie of %f mm", steady.tie);
     const Tie tie(steady.tie);
-    return steady.tie > 0 ? build_as_is(ordered(ev, steady.tie), steady.places) : build_as_is(ev, steady.places);
+    return steady.tie > 0 ? build_as_is(ordered(ev, steady.tie), steady.places, steady.body) : build_as_is(ev, steady.places, steady.body);
 }
 
 Eg::File Eg::build(const Event& ev) { return build(ev, Steady{}); }
