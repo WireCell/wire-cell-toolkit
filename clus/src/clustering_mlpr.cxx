@@ -5,7 +5,8 @@
 //      and the blobs' "3d" clouds of all other clusters, and makes the network's two inputs (MlprInput.h);
 //   B  runs the network, an ITensorForward (TorchTensorSetService with the exported module), when "forward" is given;
 //   C  cuts the points of the graph into pieces (MlprPieces.h), when "pair_weights" is given as well.
-// Result: on every cluster with a graph_pc a local cloud (default "mlpr") with the columns piece, cls (rows of graph_pc).  "dump" writes
+// Result: on every cluster with a graph_pc a local cloud (default "mlpr"), rows as in graph_pc: piece, cls, kp_score, kp_dist (min(d, 40 mm) / 40)
+// and q (total charge of the point).  "dump" writes
 // inputs, network output and pieces to an npz file, for the comparison with the Python reference.
 //
 // The rules: pr_ml/docs/109_results/d109_port_stages_ABC_r3.md with additions 1 to 3.
@@ -175,6 +176,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
                    in.in_no_volume);
         save("F", in.f, {n, Mlpr::n_columns}, true);
         save("X", in.x, {n, 3});
+        save("median", std::vector<double>(in.median.begin(), in.median.end()), {3});    // mm
         save("cluster", ev.cluster, {n});
         save("wpid", ev.wpid, {n});
         if (!m_dump.empty()) {
@@ -226,6 +228,17 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         for (const auto& [cluster, rows] : ev.clusters) {
             PointCloud::Dataset ds;
             ds.add("cls", PointCloud::Array(std::vector<int>(cls.begin() + at, cls.begin() + at + rows)));
+            // for the places (stage D): the key-point score and distance, values of float16; the total charge as the records hold it
+            // (float32, before the lifetime correction), not below 0
+            std::vector<double> score(rows), dist(rows), q(rows);
+            for (size_t r = 0; r < rows; ++r) {
+                score[r] = Mlpr::half_value(cols[17 * (at + r) + 15]);
+                dist[r] = Mlpr::half_value(cols[17 * (at + r) + 16]);
+                q[r] = std::max(Mlpr::through_float(ev.pts.charge[0][at + r]), 0.0);
+            }
+            ds.add("kp_score", PointCloud::Array(score));
+            ds.add("kp_dist", PointCloud::Array(dist));
+            ds.add("q", PointCloud::Array(q));
             if (m_pairs) ds.add("piece", PointCloud::Array(std::vector<int>(piece.begin() + at, piece.begin() + at + rows)));
             auto& lpcs = cluster->local_pcs();
             lpcs.erase(m_cloud);

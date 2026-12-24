@@ -19,6 +19,9 @@ local wc = import 'wirecell.jsonnet';
     },
     class_weights: [1.0, 0.6392187476158142, 50.60921859741211, 1.177954912185669, 3.3925018310546875, 7.972521781921387, 2.6894941329956055],
 
+    // A cluster without a matched flash gets the time 0 and the mark "no_flash".  First in the pipeline, before switch_scope.
+    no_flash_t0(name='mlpr', extra={}):: { type: 'ClusteringNoFlashT0', name: name, data: extra },
+
     // The network as a service.  model: the exported module (e1.ts); device: "cpu", "gpu" or "gpuN".
     network(model, device='cpu', name='mlpr'):: {
         type: 'TorchTensorSetService',
