@@ -313,6 +313,9 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1)
        // pr_ml doc 110: T_proj_data takes the charge and the prediction of a channel once, not once per wire of the channel
        // (wrapped U/V strips: 2 or 3 times too high).  C++ default false; key omitted when off => byte-identical config.
        proj_channel_once=false,
+       // rec_fraction_sense (pr_ml doc 117): T_rec_charge pu/pv/pw take a wire's fraction off where the channel numbers fall as the wire
+       // numbers rise, and carry the marker branch fraction_sense.  C++ default false.  Key omitted when off => byte-identical config.
+       rec_fraction_sense=false,
        // pr_ml doc 29 sec 6.3 (the ML-PR branch): ImproveCluster_2 retile_mode of the Steiner-stage retiler (doc
        // pdvd/113; C++ default "full"); null => key omitted => byte-identical compiled config.
        retile_mode=null,
@@ -515,6 +518,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1)
                     nticks: nticks,
                     save_in_scope: true,
                     [if proj_channel_once then 'proj_channel_once']: true,   // pr_ml doc 110
+                    [if rec_fraction_sense then 'rec_fraction_sense']: true,   // pr_ml doc 117
                 },
             },
             // T_tagger / T_kine (UbooneTaggerOutputVisitor, geometry-free); UPDATE mode, so after

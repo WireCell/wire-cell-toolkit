@@ -1794,6 +1794,9 @@ function(
     // per wire of the channel (wrapped U/V strips: 2 or 3 times too high).  C++ default false.  Key omitted when
     // off => byte-identical config.
     proj_channel_once = false,
+    // rec_fraction_sense (pr_ml doc 117): T_rec_charge pu/pv/pw take a wire's fraction off where the channel numbers fall as the wire
+    // numbers rise, and carry the marker branch fraction_sense.  C++ default false.  Key omitted when off => byte-identical config.
+    rec_fraction_sense = false,
     // pr_bee (doc 87): write pr_evt<ID>/mabc-pr.zip (~0.24 GB/1000 evt).
     // DEFAULT TRUE = today's behaviour, byte-identical.  false sets the MABC
     // node's bee_zip to '', which means "write no Bee zip at all".
@@ -4867,6 +4870,7 @@ function(
                              tensor_outname=save_tensors,
                              save_in_scope=save_in_scope,
                              proj_channel_once=proj_channel_once,   // pr_ml doc 110
+                             rec_fraction_sense=rec_fraction_sense,   // pr_ml doc 117
                              pr_bee=pr_bee,
                              trackfitting_config_file=trackfitting_config,
                              stm_trackfitting_config_file=stm_trackfitting_config,   // doc pdvd/76 (P5); null => the shared file

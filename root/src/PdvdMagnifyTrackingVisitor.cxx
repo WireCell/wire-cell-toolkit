@@ -1,4 +1,5 @@
 #include "WireCellRoot/PdvdMagnifyTrackingVisitor.h"
+#include "WireCellRoot/ChannelFraction.h"   // pr_ml doc 117: rec_fraction_sense
 
 #include <cmath>
 #include <set>
@@ -39,6 +40,7 @@ void Root::PdvdMagnifyTrackingVisitor::configure(const WireCell::Configuration& 
     m_dQdx_offset = get<double>(cfg, "dQdx_offset", -1000);
     m_nticks = get<int>(cfg, "nticks", m_nticks);
     m_proj_channel_once = get<bool>(cfg, "proj_channel_once", m_proj_channel_once);   // pr_ml doc 110: false = legacy sum over a channel's wires
+    m_rec_fraction_sense = get<bool>(cfg, "rec_fraction_sense", m_rec_fraction_sense);   // pr_ml doc 117: false = legacy
 
     auto anode_tns = cfg["anodes"];
     for (auto anode_tn : anode_tns) {
@@ -64,6 +66,7 @@ WireCell::Configuration Root::PdvdMagnifyTrackingVisitor::default_configuration(
     cfg["dQdx_offset"] = -1000;
     cfg["nticks"] = 10000;
     cfg["proj_channel_once"] = m_proj_channel_once;   // pr_ml doc 110
+    cfg["rec_fraction_sense"] = m_rec_fraction_sense;   // pr_ml doc 117
     return cfg;
 }
 
@@ -101,6 +104,7 @@ Root::PdvdMagnifyTrackingVisitor::ChanScheme Root::PdvdMagnifyTrackingVisitor::c
         auto& v = cs.wire2idx[key];
         v.reserve(chs.size());
         for (int ch : chs) v.push_back(ch < 0 ? 0 : rank[p][ch]);
+        if (m_rec_fraction_sense) cs.sense[key] = channel_sense(v);   // pr_ml doc 117
     }
     cs.base[0] = 0;
     cs.base[1] = cs.nch[0];
@@ -590,6 +594,12 @@ void Root::PdvdMagnifyTrackingVisitor::write_t_rec_data(TFile* output_tf, Clus::
     t_rec_charge->Branch("reg_flag_u", &b_reg_flag_u, "reg_flag_u/I");
     t_rec_charge->Branch("reg_flag_v", &b_reg_flag_v, "reg_flag_v/I");
     t_rec_charge->Branch("reg_flag_w", &b_reg_flag_w, "reg_flag_w/I");
+    // pr_ml doc 117, rec_fraction_sense: the marker.  A reader puts pu/pv/pw right by 2 * floor(p) - p on the planes concerned
+    // only where this branch is missing.
+    int fraction_sense = 1;
+    if (m_rec_fraction_sense) {
+        t_rec_charge->Branch("fraction_sense", &fraction_sense, "fraction_sense/I");
+    }
 
     int npoints = 0;
     for (const auto* cluster : grouping.children()) {

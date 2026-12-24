@@ -4,6 +4,7 @@
 // two-TPC channel scheme is copied from PdvdMagnifyTrackingVisitor.
 
 #include "WireCellRoot/PdvdPrMagnifyTrackingVisitor.h"
+#include "WireCellRoot/ChannelFraction.h"   // pr_ml doc 117: rec_fraction_sense
 #include "WireCellClus/PrSegmentId.h"   // pr_ml O352
 #include "WireCellRoot/UbooneMagnifyTrackingVisitor.h"  // WCPointTree
 
@@ -103,6 +104,7 @@ void Root::PdvdPrMagnifyTrackingVisitor::configure(const WireCell::Configuration
     m_flag_skip_vertex = get<bool>(cfg, "flag_skip_vertex", false);
     m_wide_sid = get<bool>(cfg, "wide_sid", m_wide_sid);   // pr_ml O352: false = legacy cluster_id * 1000 + index
     m_proj_channel_once = get<bool>(cfg, "proj_channel_once", m_proj_channel_once);   // pr_ml doc 110: false = legacy sum over a channel's wires
+    m_rec_fraction_sense = get<bool>(cfg, "rec_fraction_sense", m_rec_fraction_sense);   // pr_ml doc 117: false = legacy
     m_nticks = get<int>(cfg, "nticks", m_nticks);
     // doc 87: DEFAULT FALSE keeps tracking-pr.root byte-identical.
     m_save_in_scope = get<bool>(cfg, "save_in_scope", m_save_in_scope);
@@ -136,6 +138,7 @@ WireCell::Configuration Root::PdvdPrMagnifyTrackingVisitor::default_configuratio
     cfg["flag_skip_vertex"] = false;
     cfg["wide_sid"] = m_wide_sid;   // pr_ml O352
     cfg["proj_channel_once"] = m_proj_channel_once;   // pr_ml doc 110
+    cfg["rec_fraction_sense"] = m_rec_fraction_sense;   // pr_ml doc 117
     cfg["nticks"] = 10000;
     return cfg;
 }
@@ -174,6 +177,7 @@ Root::PdvdPrMagnifyTrackingVisitor::ChanScheme Root::PdvdPrMagnifyTrackingVisito
         auto& v = cs.wire2idx[key];
         v.reserve(chs.size());
         for (int ch : chs) v.push_back(ch < 0 ? 0 : rank[p][ch]);
+        if (m_rec_fraction_sense) cs.sense[key] = channel_sense(v);   // pr_ml doc 117
     }
     cs.base[0] = 0;
     cs.base[1] = cs.nch[0];
@@ -780,6 +784,12 @@ void Root::PdvdPrMagnifyTrackingVisitor::write_t_rec_data(TFile* output_tf, Clus
     t_rec_charge->Branch("real_cluster_id", &point_tree.reco_proto_cluster_id, "real_cluster_id/I");
     t_rec_charge->Branch("sub_cluster_id", &point_tree.reco_proto_cluster_id, "sub_cluster_id/I");
     t_rec_charge->Branch("particle_id", &point_tree.reco_particle_id, "particle_id/I");
+    // pr_ml doc 117, rec_fraction_sense: the marker.  A reader puts pu/pv/pw right by 2 * floor(p) - p on the planes concerned
+    // only where this branch is missing.
+    int fraction_sense = 1;
+    if (m_rec_fraction_sense) {
+        t_rec_charge->Branch("fraction_sense", &fraction_sense, "fraction_sense/I");
+    }
 
     // Use calibration parameters from configuration
     const double dQdx_scale = m_dQdx_scale;

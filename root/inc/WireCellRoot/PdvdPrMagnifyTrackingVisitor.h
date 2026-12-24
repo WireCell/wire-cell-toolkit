@@ -95,6 +95,10 @@ namespace WireCell {
             // pr_ml doc 110: T_proj_data takes the charge and the prediction of a channel once and not once per wire
             // of the channel (wrapped U/V strips: 2 or 3 times too high).  false = the legacy sum => byte-identical.
             bool m_proj_channel_once{false};
+            // pr_ml doc 110 / 117: T_rec_charge pu/pv/pw take the fraction of a wire OFF on a plane whose channel numbers fall as
+            // the wire numbers rise (ChannelFraction.h), and the tree gets the branch "fraction_sense" = 1 as a marker.
+            // false = the fraction is always added (0 to 2 channels off on such planes) and no marker => byte-identical.
+            bool m_rec_fraction_sense{false};
 
             // PDVD channel scheme (doc pdvd/25 M6).  PDVD anodes are two-sided
             // CRPs whose two faces carry DIFFERENT (partly overlapping) channel
@@ -110,6 +114,8 @@ namespace WireCell {
                 std::array<int, 3> base{0, 0, 0};
                 // (apa, face, plane) -> wire index -> per-plane compact channel index
                 std::map<std::tuple<int, int, int>, std::vector<int>> wire2idx;
+                // (apa, face, plane) -> +1 / -1 (channel_sense); filled with rec_fraction_sense only, else empty = +1
+                std::map<std::tuple<int, int, int>, int> sense;
                 int idx(int plane, int apa, int face, int wire) const {
                     auto it = wire2idx.find(std::make_tuple(apa, face, plane));
                     if (it == wire2idx.end() || it->second.empty()) return wire;  // unknown volume: pass through
@@ -123,7 +129,10 @@ namespace WireCell {
                 // Fractional wire position (the fitters keep it fractional).
                 double globalf(int plane, int apa, int face, double wire) const {
                     const double fl = std::floor(wire);
-                    return base[plane] + idx(plane, apa, face, static_cast<int>(fl)) + (wire - fl);
+                    const int i = idx(plane, apa, face, static_cast<int>(fl));
+                    const auto it = sense.find(std::make_tuple(apa, face, plane));
+                    if (it != sense.end() && it->second < 0) return base[plane] + i - (wire - fl);
+                    return base[plane] + i + (wire - fl);
                 }
             };
             ChanScheme chan_scheme() const;

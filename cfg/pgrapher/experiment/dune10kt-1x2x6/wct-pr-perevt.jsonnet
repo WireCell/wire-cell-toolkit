@@ -55,6 +55,9 @@ function(
     // pr_ml doc 110: T_proj_data takes the charge and the prediction of a channel once (see pr.jsonnet).  false => key
     // omitted => byte-identical config.
     proj_channel_once = false,
+    // rec_fraction_sense (pr_ml doc 117): T_rec_charge pu/pv/pw take a wire's fraction off where the channel numbers fall as the wire
+    // numbers rise, and carry the marker branch fraction_sense.  C++ default false.  Key omitted when off => byte-identical config.
+    rec_fraction_sense = false,
     // pr_ml doc 29 sec 6.3 (the ML-PR branch): the Steiner-stage retiler's retile_mode and the gapfill retile
     // (see pr.jsonnet).  null / false => keys omitted, no model service, no WireCellPytorch => byte-identical
     // compiled config.  retile_deghost needs retile_deghost_ml_levels (rows [name, width, superwire, threshold]).
@@ -102,6 +105,7 @@ local pr = pr_maker.pr(anodes, pds, pipeline_names, dump=true, tensor_outname=sa
                        pr_alias_invalidate_old=pr_alias_invalidate_old,
                        pr_kine_skip_nonfinite=pr_kine_skip_nonfinite,
                        proj_channel_once=proj_channel_once,   // pr_ml doc 110
+                       rec_fraction_sense=rec_fraction_sense,   // pr_ml doc 117
                        retile_mode=retile_mode,   // pr_ml doc 29 sec 6.3
                        retile_deghost=retile_deghost,
                        retile_deghost_ml_levels=retile_deghost_ml_levels,

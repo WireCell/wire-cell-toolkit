@@ -276,6 +276,9 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
               // the prediction of a channel once, not once per wire of the channel (wrapped U/V strips: 2 or 3 times too high).
               // C++ default false.  Key omitted when off => byte-identical config.
               proj_channel_once=false,
+              // rec_fraction_sense (pr_ml doc 117): T_rec_charge pu/pv/pw take a wire's fraction off where the channel numbers fall as the wire
+              // numbers rise, and carry the marker branch fraction_sense.  C++ default false.  Key omitted when off => byte-identical config.
+              rec_fraction_sense=false,
               // pr_bee (doc 87): write pr_evt<ID>/mabc-pr.zip.  false => bee_zip is the
               // empty string, which MultiAlgBlobClustering reads as "write no Bee
               // zip at all" (an empty name used to raise IOError, so it was never
@@ -2172,6 +2175,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
                     // SBND 3427; PDVD passes its readout window (pr() nticks arg).
                     nticks: nticks,
                     [if proj_channel_once then 'proj_channel_once']: true,   // pr_ml doc 110
+                    [if rec_fraction_sense then 'rec_fraction_sense']: true,   // pr_ml doc 117
                 },
             },
             // Through-going-muon tagger (prototype check_tgm port).  Runs on every
@@ -2401,6 +2405,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
                     // doc 87.  Key omitted when off => byte-identical config.
                     [if save_in_scope then 'save_in_scope']: true,
                     [if proj_channel_once then 'proj_channel_once']: true,   // pr_ml doc 110
+                    [if rec_fraction_sense then 'rec_fraction_sense']: true,   // pr_ml doc 117
                 },
             },
             // T_tagger/T_kine writer (UbooneTaggerOutputVisitor, reused as-is: it

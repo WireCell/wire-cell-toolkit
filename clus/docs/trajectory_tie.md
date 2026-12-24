@@ -3,6 +3,7 @@
 *pr_ml doc 110. Design: d110_tie_design_r1.md with its addition. Numbers: records tiestep1_r1c/build, tiestep1_r1d/off, tiestep1_read_r1d.*
 
 Status: **off by default; output equal to the toolkit before when off,** on the 101 standard events (uBooNE 35, SBND 60, ProtoDUNE 6). With it on, results change by design.
+In this place of the code 93 stored fits made with it (14 on true tracks, 79 of ProtoDUNE-VD and FD-VD) come back in every branch (record port_tie_r2/gate).
 
 ## Repro
 
