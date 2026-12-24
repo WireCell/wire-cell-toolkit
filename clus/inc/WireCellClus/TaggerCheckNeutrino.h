@@ -21,7 +21,7 @@ using namespace WireCell::Clus::Facade;
 
 // doc pr/112: the dual chain's hint + algorithm class live in
 // NeutrinoPatternBase.h, which carries no include guard; forward-declare.
-namespace WireCell::Clus::PR { struct DualChainHint; class PatternAlgorithms; }
+namespace WireCell::Clus::PR { struct DualChainHint; class PatternAlgorithms; struct ExternalGraph; }
 
 class TaggerCheckNeutrino : public Aux::Logger, public IConfigurable, public Clus::IEnsembleVisitor, private Clus::NeedDV, private Clus::NeedPCTS, private Clus::NeedRecombModel, private Clus::NeedParticleData, private Clus::NeedClusGeomHelper, private Clus::NeedFiducial {
 public:
@@ -313,6 +313,12 @@ public:
         std::string m_pr_external_vertex_fit{};
         double m_pr_external_vertex_fit_max_move{8.0};   // mm; a larger move is not made; 0 = no limit
         double m_pr_external_vertex_fit_cut{10.0};       // mm; "keep": path points nearer to the new vertex are dropped (or twice the move)
+        // pr_ml doc 119 (Xin's O781, O784): where the "hold" ends of the file stand (ExternalPath.h).  "" (default) = at the file's
+        // position, as before.  "two_passes": the graph is fitted twice.  The first fit is free, on a graph and a fitter of its own
+        // (external_free_fit); each held end then goes pr_external_path_step back along its track and across to the free fit's line; the
+        // second fit is the one that is published.  Needs pr_external_vertex_hold.  One line "EXTPATH ...".
+        std::string m_pr_external_path{};
+        double m_pr_external_path_step{0.0};             // mm; one number per detector
         double m_graph_endpoint_tol{0.3};          // cm
         bool   m_oov_prototype_parity{false};      // F2 (all three sites)
         bool   m_first_seg_local_pca{true};        // P2
@@ -1236,5 +1242,14 @@ public:
                                      const std::vector<Facade::Cluster*>& other_clusters_in,
                                      bool cov_defer_active,
                                      PR::DualChainHint& hint) const;
+        // pr_ml doc 119 -- the free fit of pr_external_path = "two_passes": the external graph fitted with every end free, as without
+        // pr_external_vertex_hold.  Own graph, own fitter; publishes nothing.  Gives the fitted points of every segment of the file
+        // that is in the graph at the end.
+        std::map<int, std::vector<WireCell::Point>> external_free_fit(PR::PatternAlgorithms& pattern_algos,
+                                                                      const TrackFitting& prod_fitter,
+                                                                      Facade::Grouping& grouping,
+                                                                      Facade::Cluster* main_cluster,
+                                                                      const std::vector<Facade::Cluster*>& other_clusters,
+                                                                      const PR::ExternalGraph& eg) const;
 
 };

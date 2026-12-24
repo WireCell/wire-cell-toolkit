@@ -5,6 +5,7 @@
 #include "WireCellClus/ExternalGraph.h"       // pr_ml doc 79: pr_fit_only = "external"
 #include "WireCellClus/ExternalCloseMerge.h"  // pr_ml doc 92 O346: pr_external_close_merge
 #include "WireCellClus/ExternalVertex.h"      // pr_ml doc 110: pr_external_vertex_hold, pr_external_vertex_fit
+#include "WireCellClus/ExternalPath.h"        // pr_ml doc 119: pr_external_path
 
 #include "WireCellUtil/Persist.h"
 #include <algorithm>  // doc pr/94: stable_sort of the per-bundle candidate list
@@ -310,6 +311,18 @@ void TaggerCheckNeutrino::configure(const WireCell::Configuration& config)
           m_pr_external_vertex_fit == "refit")) {
         raise<ValueError>("TaggerCheckNeutrino: pr_external_vertex_fit must be \"\", \"keep\", \"steiner\" or \"refit\", not \"%s\"",
                           m_pr_external_vertex_fit);
+    }
+    // pr_ml doc 119: "" = legacy; acts only with pr_fit_only = "external"
+    m_pr_external_path      = get(config, "pr_external_path",      m_pr_external_path);
+    m_pr_external_path_step = get(config, "pr_external_path_step", m_pr_external_path_step);   // mm
+    if (!(m_pr_external_path.empty() || m_pr_external_path == "two_passes")) {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_path must be \"\" or \"two_passes\", not \"%s\"", m_pr_external_path);
+    }
+    if (!m_pr_external_path.empty() && !m_pr_external_vertex_hold) {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_path needs pr_external_vertex_hold");
+    }
+    if (!(m_pr_external_path_step >= 0 && m_pr_external_path_step <= 10)) {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_path_step must be 0 to 10 mm, not %f", m_pr_external_path_step);
     }
     if (m_pr_external_close_merge_mode != "sequential" && m_pr_external_close_merge_mode != "passes") {
         raise<ValueError>("TaggerCheckNeutrino: pr_external_close_merge_mode must be \"sequential\" or \"passes\", not \"%s\"",
@@ -1023,6 +1036,8 @@ Configuration TaggerCheckNeutrino::default_configuration() const
     cfg["pr_external_close_merge"]  = m_pr_external_close_merge;   // pr_ml doc 92 O346: false = legacy
     cfg["pr_external_close_merge_mode"]     = m_pr_external_close_merge_mode;       // pr_ml doc 92 O349 (B): "sequential" = O346
     cfg["pr_external_close_merge_pass_cap"] = m_pr_external_close_merge_pass_cap;   // pr_ml doc 92 O349 (B): passes per cluster
+    cfg["pr_external_path"]         = m_pr_external_path;          // pr_ml doc 119: "" = legacy ("hold" ends stand where the file puts them)
+    cfg["pr_external_path_step"]    = m_pr_external_path_step;     // mm
     cfg["pr_external_vertex_hold"]  = m_pr_external_vertex_hold;   // pr_ml doc 110: false = legacy ("hold" marks in the file have no effect)
     cfg["pr_external_vertex_fit"]   = m_pr_external_vertex_fit;    // pr_ml doc 110: "" = legacy ("fit" lists in the file have no effect)
     cfg["pr_external_vertex_fit_max_move"] = m_pr_external_vertex_fit_max_move;   // pr_ml doc 110: mm
@@ -3745,7 +3760,19 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                 pattern_algos.find_proto_vertex(*pr_graph, *main_cluster, *track_fitter, m_dv, true, 2, true, particle_data());
                 cov_defer_restore();
             } else {
-                const auto eg = PR::read_external_graph(m_pr_external_graph);
+                auto eg = PR::read_external_graph(m_pr_external_graph);
+                if (!m_pr_external_path.empty()) {   // pr_ml doc 119 (default "" => skipped)
+                    const auto tp0 = Clock::now();
+                    const auto lines = external_free_fit(pattern_algos, *track_fitter, grouping, main_cluster, other_clusters, eg);
+                    PR::ExternalPathStats ps;
+                    eg = PR::place_held_ends(eg, m_pr_external_path_step * units::mm, [&](int id) {
+                        const auto it = lines.find(id);
+                        return it == lines.end() ? std::vector<WireCell::Point>() : it->second;
+                    }, ps);
+                    SPDLOG_LOGGER_INFO(log, "EXTPATH mode {} step_mm {} stepped {} across {} no_fit {} no_line {} turned {} far {} short {} wall_ms {:.0f}",
+                                       m_pr_external_path, m_pr_external_path_step, ps.stepped, ps.across, ps.no_fit, ps.no_line, ps.turned,
+                                       ps.far, ps.short_, MS(Clock::now() - tp0).count());
+                }
                 std::vector<const Facade::Cluster*> others;
                 for (const auto* c : grouping.children()) if (c != main_cluster) others.push_back(c);
                 auto st = PR::build_external_graph(pattern_algos, *pr_graph, *main_cluster, *track_fitter, m_dv, eg,
@@ -5236,3 +5263,70 @@ void TaggerCheckNeutrino::load_trackfitting_config(const std::string& config_fil
     }
 }
 
+// pr_ml doc 119: see the header.  The calls are those of the external branch of visit() (fork by duplication) without the holds, the log
+// lines and what only the published graph needs.  What is in the graph at the end is what the file of such a fit holds.
+std::map<int, std::vector<WireCell::Point>> TaggerCheckNeutrino::external_free_fit(PR::PatternAlgorithms& pattern_algos,
+                                                                                    const TrackFitting& prod_fitter,
+                                                                                    Grouping& grouping,
+                                                                                    Cluster* main_cluster,
+                                                                                    const std::vector<Cluster*>& other_clusters,
+                                                                                    const PR::ExternalGraph& eg) const
+{
+    // Own fitter, the recipe of visit() for a later candidate
+    auto fitter = std::make_shared<TrackFitting>(TrackFittingPresets::create_with_current_values());
+    fitter->set_parameters(prod_fitter.get_parameters());
+    fitter->set_perf(prod_fitter.get_perf());
+    fitter->set_detector_volume(m_dv);
+    fitter->set_pc_transforms(m_pcts);
+    std::vector<Cluster*> preload{main_cluster};
+    preload.insert(preload.end(), other_clusters.begin(), other_clusters.end());
+    fitter->preload_clusters(preload);
+    auto graph = std::make_shared<PR::Graph>();
+    fitter->add_graph(graph);
+
+    std::map<int, std::string> merged;
+    std::map<int, PR::SegmentPtr> made;   // file segment id -> the segment that carries it at the end
+    auto run = [&](Cluster& c, PR::ExternalGraphStats& st) {
+        if (st.seg_used == 0) return;
+        fitter->do_multi_tracking(true, true, false, m_fit_exclusion, false, &c);
+        if (m_pr_external_close_merge && m_pr_external_close_merge_mode == "passes") {
+            PR::external_close_merge_passes(pattern_algos, *graph, c, *fitter, m_dv, st.used, merged, m_pr_external_close_merge_pass_cap);
+        }
+        else if (m_pr_external_close_merge) {
+            PR::external_close_merge(pattern_algos, *graph, c, *fitter, m_dv, st.used, merged);
+        }
+        if (!m_pr_external_vertex_fit.empty() && !st.tofit.empty()) {
+            PR::ExternalFitOptions fo;
+            fo.mode = m_pr_external_vertex_fit;
+            fo.max_move = m_pr_external_vertex_fit_max_move * units::mm;
+            fo.cut = m_pr_external_vertex_fit_cut * units::mm;
+            fo.fit_exclusion = m_fit_exclusion;
+            PR::fit_external_vertices(pattern_algos, *graph, c, *fitter, m_dv, st.tofit, st.used, fo);
+        }
+        for (const auto& [id, seg] : st.used) made[id] = seg;
+    };
+
+    std::vector<const Cluster*> others;
+    std::vector<Cluster*> all{main_cluster};
+    for (auto* c : grouping.children()) {
+        if (c == main_cluster) continue;
+        others.push_back(c);
+        all.push_back(c);
+    }
+    auto st = PR::build_external_graph(pattern_algos, *graph, *main_cluster, *fitter, m_dv, eg, m_pr_external_max_med_dist * units::mm, others);
+    run(*main_cluster, st);
+    if (m_pr_external_all_clusters) {
+        const auto as = PR::assign_external_graph(eg, std::vector<const Cluster*>(all.begin(), all.end()), m_pr_external_max_med_dist * units::mm);
+        for (int k = 1; k < static_cast<int>(all.size()); ++k) {
+            if (std::find(as.seg_cluster.begin(), as.seg_cluster.end(), k) == as.seg_cluster.end() &&
+                std::find(as.clump_cluster.begin(), as.clump_cluster.end(), k) == as.clump_cluster.end()) continue;
+            auto sto = PR::build_external_graph_assigned(pattern_algos, *graph, *all[k], *fitter, m_dv, eg, as, k);
+            run(*all[k], sto);
+        }
+    }
+    std::map<int, std::vector<WireCell::Point>> out;
+    for (const auto& [id, seg] : made) {
+        for (const auto& f : seg->fits()) out[id].push_back(f.point);
+    }
+    return out;
+}

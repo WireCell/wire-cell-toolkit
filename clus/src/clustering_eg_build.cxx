@@ -61,17 +61,20 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
         cfg["grouping"] = m_grouping;
         cfg["cloud"] = m_cloud;
         cfg["output"] = m_output;
+        cfg["hold_ends"] = m_hold_ends;
         return cfg;
     }
 
     // grouping   name of the grouping
     // cloud      name of ClusteringMlpr's cloud
     // output     the graph file (.json); needed
+    // hold_ends  mark the free track ends "hold", for TaggerCheckNeutrino's pr_external_vertex_hold and pr_external_path; default false
     virtual void configure(const Configuration& cfg)
     {
         m_grouping = get(cfg, "grouping", m_grouping);
         m_cloud = get(cfg, "cloud", m_cloud);
         m_output = get(cfg, "output", m_output);
+        m_hold_ends = get(cfg, "hold_ends", m_hold_ends);
         if (m_output.empty()) raise<ValueError>("ClusteringEgBuild: no output file");
     }
 
@@ -88,7 +91,8 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
         for (size_t c = 0; c < clusters.size(); ++c) nc += add(ev, *clusters[c], c);
 
         const auto t0 = std::chrono::steady_clock::now();
-        const auto g = Eg::build(ev);
+        auto g = Eg::build(ev);
+        if (m_hold_ends) Eg::mark_hold(g);
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::ofstream out(m_output);
         out << Eg::to_json(g) << "\n";
@@ -139,4 +143,5 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
     std::string m_grouping{"live"};
     std::string m_cloud{"mlpr"};
     std::string m_output;
+    bool m_hold_ends{false};
 };

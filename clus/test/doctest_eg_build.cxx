@@ -175,6 +175,26 @@ TEST_CASE("eg build: three tracks from one vertex, which is marked for the fit")
     for (size_t i = 0; i < 3; ++i) CHECK(g.segments[i].pts.size() == f.segments[i].pts.size());
 }
 
+TEST_CASE("eg build: free track ends are marked, short tracks, objects, shared and closed ones are not")
+{
+    Eg::File f;
+    for (const Eg::Vec3 p : {Eg::Vec3{0, 0, 0}, {100, 0, 0}, {0, 100, 0}, {0, 0, 20}, {-50, 0, 0}, {300, 0, 0}}) f.vertices.push_back({p, {}, false});
+    auto seg = [&](int a, int b, bool track) { f.segments.push_back({a, b, {f.vertices[a].p, f.vertices[b].p}, track}); };
+    seg(0, 1, true);
+    seg(0, 2, false);
+    seg(0, 3, true);
+    seg(4, 0, true);
+    f.segments.push_back({5, 5, {{300, 0, 0}, {340, 40, 0}, {340, 0, 0}, {300, 0, 0}}, true});
+    CHECK(Eg::to_json(f).find("hold") == std::string::npos);
+    Eg::mark_hold(f);
+    std::vector<int> held;
+    for (size_t i = 0; i < f.vertices.size(); ++i) {
+        if (f.vertices[i].hold) held.push_back(i);
+    }
+    CHECK(held == std::vector<int>{1, 4});
+    CHECK(Eg::to_json(f).find("{\"id\": 1, \"p\": [100.0, 0.0, 0.0], \"hold\": true}") != std::string::npos);
+}
+
 TEST_CASE("eg build: points outside the graph take no part, an empty event gives an empty graph")
 {
     auto e = event({{{0, 0, 0}, {300, 0, 0}}}, {1});

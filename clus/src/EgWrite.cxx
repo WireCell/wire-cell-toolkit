@@ -375,6 +375,21 @@ void Eg::mark_fit(File& f)
     }
 }
 
+// hm_choose, hm_mark
+void Eg::mark_hold(File& f)
+{
+    std::vector<std::vector<int>> at(f.vertices.size());
+    for (size_t i = 0; i < f.segments.size(); ++i) {
+        at[f.segments[i].v0].push_back(static_cast<int>(i));
+        at[f.segments[i].v1].push_back(static_cast<int>(i));
+    }
+    for (size_t v = 0; v < at.size(); ++v) {
+        if (at[v].size() != 1) continue;    // also a closed segment, which stands there twice
+        const auto& s = f.segments[at[v][0]];
+        f.vertices[v].hold = s.track && dist(s.pts.front(), s.pts.back()) >= LEG;
+    }
+}
+
 // the graph file as the reference writes it: version 1, mm, four decimals
 std::string Eg::to_json(const File& f)
 {
@@ -398,6 +413,7 @@ std::string Eg::to_json(const File& f)
         const auto& x = f.vertices[i];
         v += fmt::format("{}{{\"id\": {}, \"p\": {}", i ? ", " : "", i, point(x.p));
         if (!x.fit.empty()) v += ", \"fit\": [" + list(x.fit) + "]";
+        if (x.hold) v += ", \"hold\": true";
         v += "}";
     }
     for (size_t i = 0; i < f.segments.size(); ++i) {

@@ -60,6 +60,7 @@ namespace WireCell::Clus::Eg {
         struct Vertex {
             Vec3 p;
             std::vector<int> fit;   // the segments through which the vertex is fitted; empty = not marked
+            bool hold{false};       // a free track end that the fit keeps in its place (mark_hold)
         };
         struct Seg {
             int v0{0}, v1{0};
@@ -81,6 +82,8 @@ namespace WireCell::Clus::Eg {
     File write(const Graph& g, const Event& ev);
     /// marks the vertices that the track fit fits from their tracks
     void mark_fit(File& f);
+    /// marks the free ends of track segments of 30 mm or more between their ends (hm_mark; Xin's O771, O784).  Not part of build()
+    void mark_hold(File& f);
 
     /// the text of the graph file (ExternalGraph.h, version 1)
     std::string to_json(const File& f);

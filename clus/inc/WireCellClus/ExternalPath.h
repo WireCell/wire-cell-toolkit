@@ -1,0 +1,40 @@
+/** pr_ml doc 119 (Xin's O781, O784): where a held track end stands in the fit of an external graph.
+ *
+ * A vertex marked "hold" in the graph file is the free end of one track segment, at the network's key point.  Its place for the fit:
+ *   1. along the track the full step back (a number per detector),
+ *   2. across the track the nearest point of the line that a FREE fit gave the segment, drawn on straight beyond its end.
+ * The fit then keeps the end there.  Port of d119_stepfit_r1.py (move) and d119_across_r1b.py (move, "path") in
+ * wcp-porting-validation, pr_ml/docs/119_results/scripts; reference: the fits of 119_results/d119_reffit_r3_page.md.
+ *
+ * Positions in WCT units as in ExternalGraph; they are rounded to 0.0001 mm, as in a graph file.
+ */
+#ifndef WIRECELLCLUS_EXTERNALPATH
+#define WIRECELLCLUS_EXTERNALPATH
+
+#include "WireCellClus/ExternalGraph.h"
+
+#include <functional>
+#include <vector>
+
+namespace WireCell::Clus::PR {
+
+    /// What became of the held ends; the first five add up to all of them.
+    struct ExternalPathStats {
+        int across{0};         // moved to the free fit's line
+        int no_fit{0};         // the free fit has no such segment
+        int no_line{0};        // too short for a direction
+        int turned{0};         // the free fit's segment runs another way there
+        int far{0};            // the shift would be above 10 mm
+        int short_{0};         // the segment would be shorter than 30 mm
+        int stepped{0};        // moved along the track before that
+    };
+
+    /// The fitted points of a segment of the file by its id; empty = none.
+    using FittedPoints = std::function<std::vector<WireCell::Point>(int)>;
+
+    /// A copy of the graph with its held ends in their places; vertices and segment points move together.
+    ExternalGraph place_held_ends(const ExternalGraph& eg, double step, const FittedPoints& fitted, ExternalPathStats& stats);
+
+}
+
+#endif
