@@ -253,6 +253,9 @@ function(
     // pr_ml doc 109: settings of the step 'mlpr' (the external graph network): { model:, pairs:, ... }, see step() in
     // pgrapher/common/mlpr.jsonnet.  Used only when pipeline_names holds 'mlpr' => byte-identical config otherwise.
     mlpr = null,
+    // pr_ml doc 117: settings of the step 'eg_build' and of the fit of its graph: { graph:, ... }, see pgrapher/common/eg_build.jsonnet.
+    // Used only when pipeline_names holds 'eg_build' => byte-identical config otherwise.
+    eg_build = null,
     image_deghost_truth_depos = '',
     image_deghost_truth_time_offset_us = 0,
     image_deghost_truth_speed_mmus = null,
@@ -4288,6 +4291,7 @@ function(
                              image_deghost_dump_dir=image_deghost_dump_dir,   // pr_ml doc 32
                              image_deghost_t0_split=image_deghost_t0_split,   // pr_ml doc 32 sec B.4
                              mlpr=mlpr,   // pr_ml doc 109
+                             eg_build=eg_build,   // pr_ml doc 117
                              mip_dqdx_median=mip_dqdx_median,
                              pipeline_names=pipeline_names,
                              stm_michel_knobs=stm_michel_knobs + stm_michel_extra,   // doc pdhd/03; + doc pdvd/51 override bag

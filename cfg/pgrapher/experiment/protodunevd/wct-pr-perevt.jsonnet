@@ -1940,6 +1940,9 @@ function(
     // pr_ml doc 109: settings of the step 'mlpr' (the external graph network): { model:, pairs:, ... }, see step() in
     // pgrapher/common/mlpr.jsonnet.  Used only when pipeline_names holds 'mlpr' => byte-identical config otherwise.
     mlpr = null,
+    // pr_ml doc 117: settings of the step 'eg_build' and of the fit of its graph: { graph:, ... }, see pgrapher/common/eg_build.jsonnet.
+    // Used only when pipeline_names holds 'eg_build' => byte-identical config otherwise.
+    eg_build = null,
     image_deghost_truth_depos = '',
     image_deghost_truth_time_offset_us = 0,
     image_deghost_truth_speed_mmus = null,
@@ -4894,6 +4897,7 @@ function(
                              image_deghost_dump_dir=image_deghost_dump_dir,   // pr_ml doc 32
                              image_deghost_t0_split=image_deghost_t0_split,   // pr_ml doc 32 sec B.4
                              mlpr=mlpr,   // pr_ml doc 109
+                             eg_build=eg_build,   // pr_ml doc 117
                              beam_deghost_fill_cluster_t0=beam_deghost_fill_cluster_t0,   // pr_ml doc 24 sec 6
                              beam_deghost_strip_t0cor_leftover=beam_deghost_strip_t0cor_leftover,   // pr_ml doc 24 sec 6
                              beam_pr_knobs=beam_pr_knobs + (if beam_fill_scalars then { fill_beam_scalars: true } else {}),   // doc pdvd/120; pr_ml doc 24 sec 6

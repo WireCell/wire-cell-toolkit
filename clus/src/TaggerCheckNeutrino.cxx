@@ -315,6 +315,11 @@ void TaggerCheckNeutrino::configure(const WireCell::Configuration& config)
     // pr_ml doc 119: "" = legacy; acts only with pr_fit_only = "external"
     m_pr_external_path      = get(config, "pr_external_path",      m_pr_external_path);
     m_pr_external_path_step = get(config, "pr_external_path_step", m_pr_external_path_step);   // mm
+    m_pr_external_whole_event = get(config, "pr_external_whole_event", m_pr_external_whole_event);
+    m_pr_external_selected_only = get(config, "pr_external_selected_only", m_pr_external_selected_only);
+    if (m_pr_external_whole_event && m_pr_external_selected_only) {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_whole_event and pr_external_selected_only exclude each other");
+    }
     if (!(m_pr_external_path.empty() || m_pr_external_path == "two_passes" || m_pr_external_path == "extra_round")) {
         raise<ValueError>("TaggerCheckNeutrino: pr_external_path must be \"\", \"two_passes\" or \"extra_round\", not \"%s\"", m_pr_external_path);
     }
@@ -1038,6 +1043,8 @@ Configuration TaggerCheckNeutrino::default_configuration() const
     cfg["pr_external_close_merge_pass_cap"] = m_pr_external_close_merge_pass_cap;   // pr_ml doc 92 O349 (B): passes per cluster
     cfg["pr_external_path"]         = m_pr_external_path;          // pr_ml doc 119: "" = legacy ("hold" ends stand where the file puts them)
     cfg["pr_external_path_step"]    = m_pr_external_path_step;     // mm
+    cfg["pr_external_whole_event"]  = m_pr_external_whole_event;   // pr_ml doc 117: false = the candidates selected by flash, as before
+    cfg["pr_external_selected_only"] = m_pr_external_selected_only;   // pr_ml doc 117 (O780): false = every cluster, as before
     cfg["pr_external_vertex_hold"]  = m_pr_external_vertex_hold;   // pr_ml doc 110: false = legacy ("hold" marks in the file have no effect)
     cfg["pr_external_vertex_fit"]   = m_pr_external_vertex_fit;    // pr_ml doc 110: "" = legacy ("fit" lists in the file have no effect)
     cfg["pr_external_vertex_fit_max_move"] = m_pr_external_vertex_fit_max_move;   // pr_ml doc 110: mm
@@ -2942,6 +2949,15 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
         cand.gid    = main_cluster->get_scalar<int>("matched_flash_gid", -1);
         candidates.push_back(std::move(cand));
     }
+    if (m_pr_external_whole_event && m_pr_fit_only == "external") {   // pr_ml doc 117 (default false => skipped)
+        candidates.clear();
+        NuCandidate cand;
+        for (auto* c : grouping.children()) {   // tree order; the first of two equally long ones stays
+            if (c->npoints() > 0 && (!cand.main || c->get_length() > cand.main->get_length())) cand.main = c;
+        }
+        for (auto* c : grouping.children()) if (cand.main && c != cand.main && c->npoints() > 0) cand.others.push_back(c);
+        if (cand.main) candidates.push_back(std::move(cand));
+    }
 
     // sbnd_xin/docs/109: publish the census BEFORE the no-candidate return, so
     // an event with no T_tagger row still records why.  final_cluster_id is
@@ -3881,6 +3897,9 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                     std::vector<Facade::Cluster*> allc{main_cluster};
                     for (auto* c : grouping.children()) if (c != main_cluster) allc.push_back(c);   // tree order
                     std::vector<const Facade::Cluster*> allcc(allc.begin(), allc.end());
+                    const auto is_selected = [&](const Facade::Cluster* c) {
+                        return std::find(other_clusters.begin(), other_clusters.end(), c) != other_clusters.end();
+                    };
                     std::vector<Facade::Cluster*> fitted;
                     if (st.seg_used > 0) fitted.push_back(main_cluster);
                     PR::ExternalAssignment as;
@@ -3911,6 +3930,7 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                             const bool any = std::find(as.seg_cluster.begin(), as.seg_cluster.end(), (int) k) != as.seg_cluster.end() ||
                                              std::find(as.clump_cluster.begin(), as.clump_cluster.end(), (int) k) != as.clump_cluster.end();
                             if (!any) continue;
+                            if (m_pr_external_selected_only && !is_selected(allc[k])) continue;   // pr_ml doc 117
                             ++n_with;
                             auto sto = PR::build_external_graph_assigned(pattern_algos, *pr_graph, *c, *track_fitter, m_dv, eg, as, (int) k);
                             if (extra_round) hold_inside(*c, sto, 0);   // pr_ml doc 119
@@ -3961,7 +3981,7 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                                 gidx = (int) it->second.second->get_graph_index();
                             }
                             else if (ext_merged.count(eg.segments[i].id)) why = ext_merged.at(eg.segments[i].id);   // pr_ml doc 92 O346
-                            else if (ci >= 0) why = (ci == 0 || m_pr_external_all_clusters) ? "refused" : "other_cluster_not_fitted";
+                            else if (ci >= 0) why = (ci == 0 || (m_pr_external_all_clusters && (!m_pr_external_selected_only || is_selected(allc[ci])))) ? "refused" : "other_cluster_not_fitted";
                             else why = (ni < 0) ? "no_cluster" : "far";
                             const int cid = (ci >= 0) ? allc[ci]->get_cluster_id() : (ni >= 0 ? allc[ni]->get_cluster_id() : -1);
                             SPDLOG_LOGGER_INFO(log, "EXTSEG id {} status {} cluster {} main {} graph_index {} med_dist_mm {:.3f}",
@@ -5343,6 +5363,7 @@ std::map<int, std::vector<WireCell::Point>> TaggerCheckNeutrino::external_free_f
     if (m_pr_external_all_clusters) {
         const auto as = PR::assign_external_graph(eg, std::vector<const Cluster*>(all.begin(), all.end()), m_pr_external_max_med_dist * units::mm);
         for (int k = 1; k < static_cast<int>(all.size()); ++k) {
+            if (m_pr_external_selected_only && std::find(other_clusters.begin(), other_clusters.end(), all[k]) == other_clusters.end()) continue;
             if (std::find(as.seg_cluster.begin(), as.seg_cluster.end(), k) == as.seg_cluster.end() &&
                 std::find(as.clump_cluster.begin(), as.clump_cluster.end(), k) == as.clump_cluster.end()) continue;
             auto sto = PR::build_external_graph_assigned(pattern_algos, *graph, *all[k], *fitter, m_dv, eg, as, k);

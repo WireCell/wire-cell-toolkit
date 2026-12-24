@@ -51,6 +51,7 @@ local wc = import 'wirecell.jsonnet';
 local g = import 'pgraph.jsonnet';
 local clus = import 'pgrapher/common/clus.jsonnet';
 local mlpr_lib = import 'pgrapher/common/mlpr.jsonnet';  // pr_ml doc 109
+local eg_lib = import 'pgrapher/common/eg_build.jsonnet';  // pr_ml doc 117
 local clus_mod = import 'pgrapher/experiment/pdhd/clus.jsonnet';
 // doc pdhd/09: the measured space-charge (curved) fiducial surface, used only when
 // the curved_fv knob below is on; the file is otherwise inert.
@@ -209,6 +210,9 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1,
               // pr_ml doc 109: settings of the step "mlpr" (the external graph network), see step() in pgrapher/common/mlpr.jsonnet.  Used only when
               // pipeline_names holds "mlpr"; "no_flash_t0" is the step for clusters without a flash.  Neither named => byte-identical config.
               mlpr=null,
+              // pr_ml doc 117: settings of the step "eg_build" (graph file from the network's pieces) and of the fit of that graph, see
+              // pgrapher/common/eg_build.jsonnet.  Used only when pipeline_names holds "eg_build" => byte-identical config otherwise.
+              eg_build=null,
               // PDVD boundary vetoes for the STM verdict (doc 25 M3).  All C++
               // default OFF; keys omitted when off => byte-identical config.
               // readout_edge_guard: the stop's fitted arrival tick within
@@ -1592,6 +1596,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1,
             // from the compiled config, as the step 'mlpr' (after steiner, which then writes its graph clouds).
             no_flash_t0: mlpr_lib.no_flash_t0('pr'),
             mlpr: mlpr_lib.step('pdhd', dv, mlpr),
+            eg_build: eg_lib.step(eg_build),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
             switch_scope: cm_old.switch_scope(),
             // pr_ml doc 29 sec 6.3 (pr_ml doc 28 "combination 3"): replace the blobs of every live cluster
             // (image_deghost_select 'all'; 'main' = main clusters) by the overlapping cells of the deghost grouping.
@@ -2157,7 +2162,8 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1,
                   [if mip_dqdx != null then 'mip_dqdx']: mip_dqdx,
                   [if neutrino_type_bitmask then 'neutrino_type_bitmask']: true,
                   [if nue_sp_consistent_fv then 'nue_sp_consistent_fv']: true,
-              }),
+              })
+              + (if std.member(pipeline_names, 'eg_build') then { data+: eg_lib.fit('pdhd', eg_build) } else {}),   // pr_ml doc 117: LAST
             // NuMu / nue BDT scorers (UbooneNumuBDTScorer / UbooneNueBDTScorer,
             // geometry-free TaggerInfo consumers).  The weights are the
             // uBooNE-TRAINED XMLs from wire-cell-data uboone/weights/ -- the same
@@ -2236,7 +2242,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1,
                     [if proj_channel_once then 'proj_channel_once']: true,   // pr_ml doc 110
                     [if rec_fraction_sense then 'rec_fraction_sense']: true,   // pr_ml doc 117
                 },
-            },
+            } + (if std.member(pipeline_names, 'eg_build') then { data+: eg_lib.writer('pdhd') } else {}),   // pr_ml doc 117
             // T_tagger/T_kine writer (UbooneTaggerOutputVisitor, reused as-is: it
             // is a pure TaggerInfo/KineInfo dump with no geometry).  Opens the
             // tracking file in UPDATE mode, so it must be named AFTER

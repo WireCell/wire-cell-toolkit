@@ -39,6 +39,7 @@ local wc = import 'wirecell.jsonnet';
 local g = import 'pgraph.jsonnet';
 local clus = import 'pgrapher/common/clus.jsonnet';
 local mlpr_lib = import 'pgrapher/common/mlpr.jsonnet';  // pr_ml doc 109
+local eg_lib = import 'pgrapher/common/eg_build.jsonnet';  // pr_ml doc 117
 local clus_mod = import 'pgrapher/experiment/protodunevd/clus.jsonnet';
 // doc pdvd/41 sec 9: the MEASURED curved (space-charge) fiducial surface.  Used
 // only when the curved_fv knob below is on; the file is otherwise inert.
@@ -725,6 +726,9 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
               // pr_ml doc 109: settings of the step "mlpr" (the external graph network), see step() in pgrapher/common/mlpr.jsonnet.  Used only when
               // pipeline_names holds "mlpr"; "no_flash_t0" is the step for clusters without a flash.  Neither named => byte-identical config.
               mlpr=null,
+              // pr_ml doc 117: settings of the step "eg_build" (graph file from the network's pieces) and of the fit of that graph, see
+              // pgrapher/common/eg_build.jsonnet.  Used only when pipeline_names holds "eg_build" => byte-identical config otherwise.
+              eg_build=null,
               // nu_skip_cosmic: tagger_check_neutrino skips in-window mains
               // already tagged cosmic upstream (flag_TGM, flag_STM, or Q/L
               // lm_flag>0), so neutrino PR runs only on untagged nu candidates.
@@ -1692,6 +1696,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
             // from the compiled config, as the step 'mlpr' (after steiner, which then writes its graph clouds).
             no_flash_t0: mlpr_lib.no_flash_t0('pr'),
             mlpr: mlpr_lib.step('pdvd', dv, mlpr),
+            eg_build: eg_lib.step(eg_build),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
             switch_scope: cm_old.switch_scope(),
             // doc pdvd/125: replace the blobs of the beam bundle's clusters by the
             // deghosting cascade's cells (grouping 'deghost').  Same window keys
@@ -2328,7 +2333,8 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
                   [if mip_dqdx != null then 'mip_dqdx']: mip_dqdx,
                   [if neutrino_type_bitmask then 'neutrino_type_bitmask']: true,
                   [if nue_sp_consistent_fv then 'nue_sp_consistent_fv']: true,
-              }),
+              })
+              + (if std.member(pipeline_names, 'eg_build') then { data+: eg_lib.fit('pdvd', eg_build) } else {}),   // pr_ml doc 117: LAST
             // NuMu / nue BDT scorers (UbooneNumuBDTScorer / UbooneNueBDTScorer,
             // geometry-free TaggerInfo consumers).  The weights are the
             // uBooNE-TRAINED XMLs from wire-cell-data uboone/weights/ -- the same
@@ -2407,7 +2413,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
                     [if proj_channel_once then 'proj_channel_once']: true,   // pr_ml doc 110
                     [if rec_fraction_sense then 'rec_fraction_sense']: true,   // pr_ml doc 117
                 },
-            },
+            } + (if std.member(pipeline_names, 'eg_build') then { data+: eg_lib.writer('pdvd') } else {}),   // pr_ml doc 117
             // T_tagger/T_kine writer (UbooneTaggerOutputVisitor, reused as-is: it
             // is a pure TaggerInfo/KineInfo dump with no geometry).  Opens the
             // tracking file in UPDATE mode, so it must be named AFTER

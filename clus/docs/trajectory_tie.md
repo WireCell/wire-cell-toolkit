@@ -9,7 +9,7 @@ In this place of the code 93 stored fits made with it (14 on true tracks, 79 of 
 
 ```bash
 ./build/clus/wcdoctest-clus -tc="doc 110 tie*"      # 15 cases
-# off = unchanged: wcp-porting-validation, pr_ml/docs/117_results, record port_tie_r1/gate (launcher scripts/run_d117_port_tie_r1.sh)
+# off = unchanged: wcp-porting-validation, pr_ml/docs/117_results, records port_tie_r1/gate and port_tie_r2/gate (launchers scripts/run_d117_port_tie_r1.sh, _r2.sh)
 ```
 
 ## What it is for

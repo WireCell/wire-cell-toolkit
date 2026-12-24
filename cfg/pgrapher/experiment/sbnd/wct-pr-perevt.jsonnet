@@ -939,6 +939,9 @@ function(
     // pr_ml doc 109: settings of the step 'mlpr' (the external graph network): { model:, pairs:, ... }, see step() in
     // pgrapher/common/mlpr.jsonnet.  Used only when pipeline_names holds 'mlpr' => byte-identical config otherwise.
     mlpr = null,
+    // pr_ml doc 117: settings of the step 'eg_build' and of the fit of its graph: { graph:, ... }, see pgrapher/common/eg_build.jsonnet.
+    // Used only when pipeline_names holds 'eg_build' => byte-identical config otherwise.
+    eg_build = null,
     // The per-point truth cloud on the cascade cells (simulation): '' => no labeler.  Set (the drifted
     // sim-depos) => a TruthPointLabeler per anode with these settings; pass the event's clustering values
     // (time offset 268 us, the imaging drift speed, the Stage A truth.npz) and, as image_deghost_truth_extra,
@@ -4013,6 +4016,7 @@ function(
                              image_deghost_dump_dir=image_deghost_dump_dir,   // pr_ml doc 32
                              image_deghost_t0_split=image_deghost_t0_split,   // pr_ml doc 32 sec B.4
                              mlpr=mlpr,   // pr_ml doc 109
+                             eg_build=eg_build,   // pr_ml doc 117
                              retile_deghost=retile_deghost,   // pr_ml doc 28 step 2
                              retile_deghost_ml_levels=retile_deghost_ml_levels,
                              retile_deghost_model_dir=retile_deghost_model_dir,

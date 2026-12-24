@@ -321,6 +321,12 @@ public:
         // pr_external_vertex_hold.  One line "EXTPATH ..." ("extra_round": one per cluster with held ends).
         std::string m_pr_external_path{};
         double m_pr_external_path_step{0.0};             // mm; one number per detector
+        // pr_ml doc 117: true = the external graph is fitted once, for all clusters of the event: one candidate, its main the longest
+        // cluster, whatever the flashes say.  false (default) = one fit per selected candidate.  Acts only with pr_fit_only = "external".
+        bool m_pr_external_whole_event{false};
+        // pr_ml doc 117 (Xin's O780): true = pr_external_all_clusters fits the selected candidate's own clusters only (its main and those of
+        // its flash bundle); the other clusters keep their segments of the graph, which are not fitted.  false (default) = every cluster.
+        bool m_pr_external_selected_only{false};
         double m_graph_endpoint_tol{0.3};          // cm
         bool   m_oov_prototype_parity{false};      // F2 (all three sites)
         bool   m_first_seg_local_pca{true};        // P2

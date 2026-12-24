@@ -7,6 +7,12 @@
 //         pgrapher/common/mlpr.jsonnet.  The network reads wrong classes from the first image, so there is no default
 // model, pairs   the network's two files, of one training
 // reality 'data' or 'sim', no default: data gets no correction for the electron lifetime (Xin's O783)
+//
+// Graph file and track fit (pr_ml docs 117, 119): pipeline_names = [..., 'mlpr', 'eg_build', 'fiducialutils', 'tagger_check_neutrino',
+// 'tracking_visitor'] with eg_build={ graph: '<file to write>' } (more keys in pgrapher/common/eg_build.jsonnet) and trackfitting_config,
+// (clusters fitted: all on simulation; on data those with a matched flash in the beam window, Xin's O780, not tested yet: key select)
+// sbnd_track_fitting_ext_graph_sim.json of this folder for simulated events, ..._data.json for data (the detector's own diffusion and widths, Xin's
+// O787); no default, and the wrong one of the two is refused.
 // A new file: no existing job changes.
 //
 // wcsonnet -A input=<tree> -A image=<folder> -A model=<e1.ts> -A pairs=<pairs.json> -A reality=data -A output_dir=<dir> -S run=.. -S subrun=..
@@ -15,12 +21,15 @@ local mlpr = import 'pgrapher/common/mlpr.jsonnet';
 local job = import 'pgrapher/experiment/sbnd/wct-pr-perevt.jsonnet';
 local own = mlpr.images.sbnd;
 function(input, image, model, pairs, reality, output_dir='.', run=0, subrun=0, event=0, trigger_offset_us=null,
-         device='cpu', seed_text='', dump='', save_tensors='',
+         device='cpu', seed_text='', dump='', save_tensors='', eg_build=null, trackfitting_config='',
          pipeline_names=['no_flash_t0', 'switch_scope', 'unmerge_bundle', 'unmerge_assoc', 'image_deghost', 'steiner', 'mlpr'])
     assert reality == 'data' || reality == 'sim' : "reality is 'data' or 'sim'";
+    assert !std.member(pipeline_names, 'eg_build') || trackfitting_config != '' : 'eg_build: give trackfitting_config, the settings of the track fit';
+    assert !std.endsWith(trackfitting_config, if reality == 'data' then '_ext_graph_sim.json' else '_ext_graph_data.json') : 'trackfitting_config is that of ' + (if reality == 'data' then 'simulation' else 'data');
     assert image != '' : 'image: the folder of the second imaging is needed';
     job(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=pipeline_names, save_tensors=save_tensors,
         trigger_offset_us=trigger_offset_us, reality=reality,
+        eg_build=if eg_build == null then null else { select: if reality == 'data' then 'flash' else 'event' } + eg_build, trackfitting_config=if trackfitting_config == '' then 'pgrapher/experiment/sbnd/sbnd_track_fitting.json' else trackfitting_config,
         mlpr={ model: model, pairs: pairs, device: device, seed_text: seed_text, dump: dump, lifetime_correction: reality == 'sim' },
         image_deghost_dir=image, image_deghost_select='all', image_deghost_fill_cluster_t0=true, image_deghost_strip_t0cor_leftover=true,
         image_deghost_harmonize_3d_keys=true, image_deghost_t0_split=true, retile_deghost=true, retile_deghost_writeback=false,

@@ -17,6 +17,7 @@ local g = import 'pgraph.jsonnet';
 local f = import 'pgrapher/common/funcs.jsonnet';
 local clus = import 'pgrapher/common/clus.jsonnet';
 local mlpr_lib = import 'pgrapher/common/mlpr.jsonnet';  // pr_ml doc 109
+local eg_lib = import 'pgrapher/common/eg_build.jsonnet';  // pr_ml doc 117
 local dead_regions = import 'pgrapher/experiment/sbnd/dead_regions.jsonnet';
 local truth = import 'pgrapher/common/truth.jsonnet';  // pr_ml doc 19/20 T6 (per-point truth labels)
 
@@ -2577,6 +2578,9 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
        // pr_ml doc 109: settings of the step "mlpr" (the external graph network), see step() in pgrapher/common/mlpr.jsonnet.  Used only when
        // pipeline_names holds "mlpr"; "no_flash_t0" is the step for clusters without a flash.  Neither named => byte-identical config.
        mlpr=null,
+       // pr_ml doc 117: settings of the step "eg_build" (graph file from the network's pieces) and of the fit of that graph, see
+       // pgrapher/common/eg_build.jsonnet.  Used only when pipeline_names holds "eg_build" => byte-identical config otherwise.
+       eg_build=null,
        // pr_ml doc 28 step 2 (owner 2026-10-27, gap-fill arm): the Steiner-stage retile in the doc pdvd/131 GAPFILL
        // mode (ImproveCluster_2 "retile_deghost", C++ absent = off), as protodunevd/pr.jsonnet: the cluster's blobs
        // are the fixed base, gaps along its path are bridged by one-wire corridors at cell resolution, and the
@@ -2764,6 +2768,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
             // from the compiled config, as the step 'mlpr' (after steiner, which then writes its graph clouds).
             no_flash_t0: mlpr_lib.no_flash_t0('pr'),
             mlpr: mlpr_lib.step('sbnd', dv, mlpr),
+            eg_build: eg_lib.step(eg_build),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
             switch_scope: cm_old.switch_scope(),
             // pr_ml doc 28 ("combination 3"): replace the blobs of every live cluster (image_deghost_select
             // 'all'; 'main' = main clusters) by the overlapping cells of the deghost grouping.  Needs
@@ -3195,7 +3200,8 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
                   [if nue_sp_consistent_fv then 'nue_sp_consistent_fv']: true,
                   [if pr_alias_invalidate_old then 'pr_alias_invalidate_old']: true,   // pr_ml doc 26 sec 7.3
                   [if pr_kine_skip_nonfinite then 'pr_kine_skip_nonfinite']: true,
-              } + tcn_overrides),   // ai-helper issue 35: LAST, so an override wins over every named key above
+              } + tcn_overrides)   // ai-helper issue 35: LAST, so an override wins over every named key above
+              + (if std.member(pipeline_names, 'eg_build') then { data+: eg_lib.fit('sbnd', eg_build) } else {}),   // pr_ml doc 117: but for this one
             // NuMu / nue BDT scorers (UbooneNumuBDTScorer / UbooneNueBDTScorer,
             // geometry-free TaggerInfo consumers).  The weights are the
             // uBooNE-TRAINED XMLs from wire-cell-data uboone/weights/ -- the same
@@ -3292,7 +3298,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
                         trackfitting_config: trackfitting_config_file,
                     } + provenance_extra,
                 },
-            },
+            } + (if std.member(pipeline_names, 'eg_build') then { data+: eg_lib.writer('sbnd') } else {}),   // pr_ml doc 117
             // T_tagger/T_kine writer (UbooneTaggerOutputVisitor, reused as-is: it
             // is a pure TaggerInfo/KineInfo dump with no geometry).  Opens the
             // tracking file in UPDATE mode, so it must be named AFTER

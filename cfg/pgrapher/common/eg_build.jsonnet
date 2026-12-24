@@ -1,0 +1,51 @@
+// From the pieces of the external graph network to a track fit (pr_ml docs 117, 110, 119): the step 'eg_build' (ClusteringEgBuild, the graph
+// file) and the options of TaggerCheckNeutrino that fit that file.  Nothing uses this file unless a job names the step 'eg_build' in its
+// pipeline_names => no existing configuration changes.
+//
+// set (the argument eg_build of the jobs), all optional but graph:
+//   graph        the graph file: written by the step, read by the fit
+//   path         where a free track end stands: 'two_passes' (default) or 'extra_round' (ExternalPath.h); '' = at the network's key point
+//   select       which clusters are fitted.  'event' (default): all, in one fit.  'flash': those whose matched flash lies in the job's beam
+//                window (TaggerCheckNeutrino's own selection), for SBND on data (Xin's O780).  Not tested with two bundles in the window
+// A key that is not known stops the compilation.
+{
+    // mm back along the track from the network's key point, one number per detector (Xin's O763; pr_ml doc 119)
+    step_mm: { sbnd: 0, pdhd: 3.2, pdvd: 0.5, fdhd: 2.7, fdvd: 0.7 },
+
+    checked(set)::
+        assert std.isObject(set) && std.objectHas(set, 'graph') : "the step 'eg_build' needs eg_build={graph:}";
+        assert std.length(std.setDiff(std.objectFields(set), ['graph', 'path', 'select'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
+        assert std.member(['event', 'flash'], std.get(set, 'select', 'event')) : "eg_build: select is 'event' or 'flash'";
+        set,
+
+    step(set, name='pr'):: {
+        type: 'ClusteringEgBuild',
+        name: name,
+        data: { output: $.checked(set).graph, hold_ends: true },
+    },
+
+    // added to the data of TaggerCheckNeutrino: the settings of the reference fits (d119_reffit_r3_page.md).  The parameters of the track fit
+    // itself (smoothing, faces, widths) stand in the job's trackfitting_config.
+    fit(det, set):: {
+        pr_fit_only: 'external',
+        pr_external_graph: $.checked(set).graph,
+        pr_external_max_med_dist: 10,
+        pr_external_all_clusters: true,
+        pr_external_seg_ids: true,
+        pr_external_clustering_points: true,
+        pr_external_close_merge: true,
+        pr_external_close_merge_mode: 'passes',
+        pr_external_vertex_fit: 'keep',
+        pr_external_vertex_hold: true,
+        [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path']: std.get(set, 'path', 'two_passes'),
+        [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path_step']: $.step_mm[det],
+        [if std.get(set, 'select', 'event') == 'event' then 'pr_external_whole_event' else 'pr_external_selected_only']: true,
+        fit_exclusion: false,
+        mvfit_robust: false,
+    },
+
+    // added to the data of the fit file's writer (step tracking_visitor): segment numbers with room for more than 1000 segments in a cluster;
+    // on ProtoDUNE a channel's charge taken once, and places that count the fraction of a wire in the right direction (rec_fraction_sense,
+    // the file then has the branch fraction_sense).  SBND's writer needs neither.
+    writer(det):: { wide_sid: true } + (if det == 'sbnd' then {} else { proj_channel_once: true, rec_fraction_sense: true }),
+}
