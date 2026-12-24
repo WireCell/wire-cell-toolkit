@@ -4,6 +4,7 @@
 #include "WireCellClus/TrackFitting_Util.h"
 #include "WireCellClus/PRSegmentFunctions.h"
 #include "WireCellClus/SparseInsertReplay.h"   // pr_ml O349 (P): dQ_dx_multi_fit R-matrix fill
+#include "WireCellClus/TrajectoryTie.h"        // pr_ml doc 110: traj_tie_len_2nd
 
 #include "WireCellUtil/Logging.h"
 #include <algorithm>
@@ -377,6 +378,10 @@ void TrackFitting::set_parameter(const std::string& name, double value) {
         m_params.fit_weight_pow = value;
     } else if (name == "assoc_cont_center") {
         m_params.assoc_cont_center = value;
+    } else if (name == "traj_tie_len_2nd") {           // pr_ml doc 110
+        m_params.traj_tie_len_2nd = value;
+    } else if (name == "traj_tie_bend") {              // pr_ml doc 110
+        m_params.traj_tie_bend = value;
     } else if (name == "default_dQ_dx") {
         m_params.default_dQ_dx = value;
     } else if (name == "end_point_factor") {
@@ -533,6 +538,10 @@ double TrackFitting::get_parameter(const std::string& name) const {
         return m_params.fit_weight_pow;
     } else if (name == "assoc_cont_center") {
         return m_params.assoc_cont_center;
+    } else if (name == "traj_tie_len_2nd") {           // pr_ml doc 110
+        return m_params.traj_tie_len_2nd;
+    } else if (name == "traj_tie_bend") {              // pr_ml doc 110
+        return m_params.traj_tie_bend;
     } else if (name == "default_dQ_dx") {
         return m_params.default_dQ_dx;
     } else if (name == "end_point_factor") {
@@ -5574,7 +5583,71 @@ WireCell::Point TrackFitting::fit_point(WireCell::Point& init_p, int i, std::sha
     return final_p;
 }
 
-void TrackFitting::multi_trajectory_fit(int charge_div_method, double div_sigma){
+// pr_ml doc 110 (traj_tie_len_2nd): fit_point's rows as normal equations about init_p.  fit_point is duplicated, not shared, so that it
+// stays as it is; the three planes are one loop here.  Keep the row scale equal to fit_point's.
+bool TrackFitting::fit_point_normal(const WireCell::Point& init_p, int i, const std::shared_ptr<PR::Segment>& segment, const DivFactorMap& map_Udiv_fac, const DivFactorMap& map_Vdiv_fac, const DivFactorMap& map_Wdiv_fac,
+                                    const std::map<std::pair<int,int>, PR::TieGeom>& geoms, const std::pair<int,int>& solve_face,
+                                    Eigen::Vector3d& start, Eigen::Matrix3d& A, Eigen::Vector3d& b, size_t* faces_all, size_t* faces_used)
+{
+    A.setZero();
+    b.setZero();
+    if (faces_all) *faces_all = 0;
+    if (faces_used) *faces_used = 0;
+    auto cluster = segment->cluster();
+    const auto transform = m_pcts->pc_transform(cluster->get_scope_transform(cluster->get_default_scope()));
+    const auto raw = transform->backward(init_p, cluster->get_cluster_t0(), solve_face.second, solve_face.first);
+    start = Eigen::Vector3d(raw.x(), raw.y(), raw.z());
+
+    const auto point_it = m_3d_to_2d.find(i);
+    if (point_it == m_3d_to_2d.end()) return false;
+
+    // the weights of fit_point's rows (a copy); the rows themselves are made by PR::tie_normal_rows, each cell with its own face's wires (r1d)
+    const WirePlaneLayer_t layers[3] = {WirePlaneLayer_t::kUlayer, WirePlaneLayer_t::kVlayer, WirePlaneLayer_t::kWlayer};
+    const DivFactorMap* div_maps[3] = {&map_Udiv_fac, &map_Vdiv_fac, &map_Wdiv_fac};
+    std::vector<PR::TieCell> cells;
+    std::set<std::pair<int,int>> all_faces;
+    for (int plane = 0; plane < 3; ++plane) {
+        const auto plane_data = point_it->second.get_plane_data(layers[plane]);
+        for (const auto& c2 : plane_data.associated_2d_points) {
+            double charge = m_params.default_charge_th, charge_err = m_params.default_charge_err;
+            const auto charge_it = m_charge_data.find(CoordReadout(c2.apa, c2.time, c2.channel));
+            if (charge_it != m_charge_data.end()) {
+                charge = charge_it->second.charge;
+                charge_err = charge_it->second.charge_err;
+            }
+            if (charge < m_params.default_charge_th) {
+                charge = m_params.default_charge_th;
+                charge_err = m_params.default_charge_err;
+            }
+            double div_factor = 1.0;
+            const auto div_it1 = div_maps[plane]->find(std::make_pair(c2.apa, c2.face));
+            if (div_it1 != div_maps[plane]->end()) {
+                const auto div_it2 = div_it1->second.find(std::make_tuple(c2.time, c2.wire, i));
+                if (div_it2 != div_it1->second.end()) div_factor = div_it2->second;
+            }
+            double scaling = (charge / charge_err) * div_factor;
+            if (plane_data.quantity < m_params.scaling_quality_th) {
+                if (plane_data.quantity != 0) scaling *= plane_data.quantity / m_params.scaling_quality_th;
+                else scaling *= m_params.scaling_ratio;
+            }
+            if (!plane_data.deweighted_2d_points.empty() && plane_data.deweighted_2d_points.count(c2)) scaling *= m_params.fit_blob_coverage_weight;
+            if (m_params.fit_weight_pow != 2.0) scaling = std::pow(std::abs(scaling), 0.5 * m_params.fit_weight_pow);
+
+            PR::TieCell cell;
+            cell.face = std::make_pair(int(c2.apa), int(c2.face));
+            cell.plane = plane;
+            cell.wire = c2.wire;
+            cell.time = c2.time;
+            cell.scaling = scaling;
+            cells.push_back(cell);
+            all_faces.insert(cell.face);
+        }
+    }
+    if (faces_all) *faces_all = all_faces.size();
+    return PR::tie_normal_rows(cells, geoms, solve_face, start, A, b, faces_used) > 0;
+}
+
+void TrackFitting::multi_trajectory_fit(int charge_div_method, double div_sigma, double tie_length){
     if (!m_graph) return;
     
     // create pss_vec ...
@@ -5779,6 +5852,32 @@ void TrackFitting::multi_trajectory_fit(int charge_div_method, double div_sigma)
         }
         return true;
     };
+
+    // pr_ml doc 110: the tie (TrajectoryTie.h) and its one debug line per call.  Tie off => no code path.
+    const bool count_tie = tie_length > 0;   // the tie acts in pass 2 only
+    struct TieCensus {
+        size_t segments{0}, inner{0}, free{0}, tied{0}, released{0}, chains{0}, short_chains{0}, failed{0}, held{0};
+        // the points the charge rule could put back and did: the tied ones, and all with cells of their own
+        size_t tied_could{0}, tied_back{0}, tied_exempt{0}, own_could{0}, own_back{0}, own_exempt{0}, back_shape{0}, dropped{0};
+        size_t multi_face{0}, multi_face_used{0};   // r1d: tied points whose cells lie in more than one (apa, face): all cells / used cells
+        double move_sum{0}, move_max{0}, tied_back_sum{0};
+    } tie_census;
+    auto is_held_end = [](size_t i, size_t n, const std::shared_ptr<PR::Vertex>& a, const std::shared_ptr<PR::Vertex>& b) {
+        return (i == 0 && a && a->flag_fix()) || (i + 1 == n && b && b->flag_fix());
+    };
+    // r1d: every face's wire geometry, so that the tie reads each cell with its own face's wires (PR::tie_normal_rows)
+    std::map<std::pair<int,int>, PR::TieGeom> tie_geoms;
+    if (tie_length > 0) {
+        for (const auto& [k, fgc] : face_geom_cache) {
+            PR::TieGeom g;
+            g.offset_t = fgc.offset_t;
+            g.slope_x = fgc.slope_x;
+            g.offset[0] = fgc.offset_u; g.offset[1] = fgc.offset_v; g.offset[2] = fgc.offset_w;
+            g.slope_y[0] = fgc.slope_yu; g.slope_y[1] = fgc.slope_yv; g.slope_y[2] = fgc.slope_yw;
+            g.slope_z[0] = fgc.slope_zu; g.slope_z[1] = fgc.slope_zv; g.slope_z[2] = fgc.slope_zw;
+            tie_geoms[k] = g;
+        }
+    }
 
     // Process vertices first
     for (auto vd : m_ordered_nodes_vec) {
@@ -5995,8 +6094,192 @@ void TrackFitting::multi_trajectory_fit(int charge_div_method, double div_sigma)
             }
         }
         
+
+        std::vector<char> tie_solved;   // pr_ml doc 110: stays empty with the tie off
+        std::vector<std::pair<size_t, std::string>> tie_diag;   // pr_ml doc 110 TIEDIAG (r1c): stays empty with the tie off
+        // pr_ml doc 110 (traj_tie_len_2nd, default 0 = this block is not entered): the inner points solved again, tied to their
+        // neighbours.  final_ps holds today's results; a chain that is not solved keeps them.
+        if (tie_length > 0 && init_ps.size() >= 2) {
+            const size_t n = init_ps.size();
+            std::vector<PR::TiePoint> tie_points(n);
+            std::vector<size_t> tie_faces_all(n, 0), tie_faces_used(n, 0);   // r1d: distinct (apa, face) among a point's cells: all / used
+            for (size_t i = 0; i < n; ++i) {
+                const bool is_end = i == 0 || i + 1 == n;
+                const auto& end_v_here = i == 0 ? start_v : end_v;
+                if (is_end && !(end_v_here && end_v_here->flag_fix())) continue;   // a free vertex: not tied, nothing is pulled to it
+                std::pair<int,int> key = solve_faces[i];
+                if (key.first < 0) {
+                    const auto w = m_dv->contained_by(init_ps[i]);
+                    if (w.apa() == -1 || w.face() == -1) continue;
+                    key = std::make_pair(w.apa(), w.face());
+                }
+                const auto git = tie_geoms.find(key);
+                if (git == tie_geoms.end()) continue;
+                auto& tp = tie_points[i];
+                tp.face = key;
+                // the index of a vertex or of a point that is left fixed is not looked up: -1 is in no map.  r1d: every cell is read
+                // with its own face's wires, a cell of another time mapping is left out; a point left without a cell stays at its start.
+                const bool has_cells = fit_point_normal(init_ps[i], (is_end || init_fit_skip[i]) ? -1 : init_indices[i], segment,
+                                                        map_Udiv_fac, map_Vdiv_fac, map_Wdiv_fac, tie_geoms, key, tp.start, tp.A, tp.b,
+                                                        &tie_faces_all[i], &tie_faces_used[i]);
+                tp.kind = has_cells ? PR::TiePoint::kFree : PR::TiePoint::kKnown;
+            }
+            std::vector<double> spacing(n - 1), weight(n);
+            for (size_t i = 0; i + 1 < n; ++i) spacing[i] = (init_ps[i + 1] - init_ps[i]).magnitude();
+            const auto angles = PR::bend_angles(init_ps, 30 * units::mm);
+            for (size_t i = 0; i < n; ++i) weight[i] = PR::bend_weight(angles[i], m_params.traj_tie_bend);
+            PR::TieOptions tie_options;
+            tie_options.length = tie_length;
+            const auto tied = PR::tie_path(tie_points, spacing, weight, tie_options);
+            tie_solved = tied.solved;
+            tie_census.chains += tied.chains;
+            tie_census.short_chains += tied.short_chains;
+            tie_census.failed += tied.failed;
+            for (size_t i = 0; i < n; ++i) {
+                if (tie_points[i].kind == PR::TiePoint::kFree) ++tie_census.free;
+                if (is_held_end(i, n, start_v, end_v) && tie_points[i].kind == PR::TiePoint::kKnown) ++tie_census.held;
+                if (!tied.solved[i]) continue;
+                const Eigen::Vector3d q = tie_points[i].start + tied.shift[i];
+                const auto p = transform->forward(WireCell::Point(q(0), q(1), q(2)), cluster_t0, tie_points[i].face.second, tie_points[i].face.first);
+                const double move = (p - final_ps[i]).magnitude();
+                if (move > 20 * units::mm) {   // pr_ml doc 110 TIEDIAG (r1c): a large move described; reads only, changes nothing
+                    const auto& tp = tie_points[i];
+                    const auto f = tp.face;
+                    const auto trip = transform->forward(transform->backward(init_ps[i], cluster_t0, f.second, f.first), cluster_t0, f.second, f.first);
+                    const auto today_raw = transform->backward(final_ps[i], cluster_t0, f.second, f.first);
+                    const Eigen::Vector3d today_shift = Eigen::Vector3d(today_raw.x(), today_raw.y(), today_raw.z()) - tp.start;
+                    const Eigen::Vector3d& sh = tied.shift[i];
+                    Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(tp.A);
+                    const Eigen::Vector3d ev = es.eigenvalues();   // ascending
+                    const double tr = tp.A.trace();
+                    const double weak = sh.norm() > 0 ? std::abs(es.eigenvectors().col(0).dot(sh)) / sh.norm() : 0.0;
+                    const auto cbi = m_dv->contained_by(init_ps[i]);
+                    const auto cbt = m_dv->contained_by(final_ps[i]);
+                    const auto cbp = m_dv->contained_by(p);
+                    const bool today_moved = !(final_ps[i].x() == init_ps[i].x() && final_ps[i].y() == init_ps[i].y() && final_ps[i].z() == init_ps[i].z());
+                    auto kind = [&](size_t k) -> int { return k < n ? int(tie_points[k].kind) : -1; };
+                    auto mm = [](const WireCell::Point& q) { return fmt::format("{:.1f},{:.1f},{:.1f}", q.x() / units::mm, q.y() / units::mm, q.z() / units::mm); };
+                    // the point's 2-D cells per (apa, face): all / used by fit_point_normal (its face rule and its nonzero scaling, copied)
+                    std::string cells = "none";
+                    {
+                        const int idx = (i == 0 || i + 1 == n || init_fit_skip[i]) ? -1 : init_indices[i];
+                        const auto pit = m_3d_to_2d.find(idx);
+                        const auto git = tie_geoms.find(f);
+                        if (pit != m_3d_to_2d.end() && git != tie_geoms.end()) {
+                            std::map<std::pair<int,int>, std::pair<int,int>> count;
+                            const WirePlaneLayer_t layers[3] = {WirePlaneLayer_t::kUlayer, WirePlaneLayer_t::kVlayer, WirePlaneLayer_t::kWlayer};
+                            const DivFactorMap* div_maps[3] = {&map_Udiv_fac, &map_Vdiv_fac, &map_Wdiv_fac};
+                            for (int plane = 0; plane < 3; ++plane) {
+                                const auto pd = pit->second.get_plane_data(layers[plane]);
+                                for (const auto& c2 : pd.associated_2d_points) {
+                                    auto& cnt = count[{c2.apa, c2.face}];
+                                    ++cnt.first;
+                                    {   // r1d: PR::tie_normal_rows' rule, every cell with its own face's wires, another time mapping left out
+                                        const auto og = tie_geoms.find({c2.apa, c2.face});
+                                        if (og == tie_geoms.end() || og->second.slope_x != git->second.slope_x || og->second.offset_t != git->second.offset_t) continue;
+                                    }
+                                    double charge = m_params.default_charge_th, charge_err = m_params.default_charge_err;
+                                    const auto ch = m_charge_data.find(CoordReadout(c2.apa, c2.time, c2.channel));
+                                    if (ch != m_charge_data.end()) { charge = ch->second.charge; charge_err = ch->second.charge_err; }
+                                    if (charge < m_params.default_charge_th) { charge = m_params.default_charge_th; charge_err = m_params.default_charge_err; }
+                                    double div_factor = 1.0;
+                                    const auto d1 = div_maps[plane]->find(std::make_pair(c2.apa, c2.face));
+                                    if (d1 != div_maps[plane]->end()) {
+                                        const auto d2 = d1->second.find(std::make_tuple(c2.time, c2.wire, idx));
+                                        if (d2 != d1->second.end()) div_factor = d2->second;
+                                    }
+                                    double scaling = (charge / charge_err) * div_factor;
+                                    if (pd.quantity < m_params.scaling_quality_th) scaling *= pd.quantity != 0 ? pd.quantity / m_params.scaling_quality_th : m_params.scaling_ratio;
+                                    if (!pd.deweighted_2d_points.empty() && pd.deweighted_2d_points.count(c2)) scaling *= m_params.fit_blob_coverage_weight;
+                                    if (m_params.fit_weight_pow != 2.0) scaling = std::pow(std::abs(scaling), 0.5 * m_params.fit_weight_pow);
+                                    cnt.second += scaling != 0;
+                                }
+                            }
+                            cells.clear();
+                            for (const auto& kv : count) cells += fmt::format("{}{}/{}:{}/{}", cells.empty() ? "" : ",", kv.first.first, kv.first.second, kv.second.first, kv.second.second);
+                        }
+                    }
+                    tie_diag.emplace_back(i, fmt::format(
+                        "seg {} n {} i {} kinds {}/{}/{} gap_mm {:.1f}/{:.1f} weight {:.2f} face_tie {}/{} solve_face {}/{} in_init {}/{} in_today {}/{} in_tie {}/{} "
+                        "today_moved {} trip_mm {:.4f} shift_mm {:.1f} today_shift_mm {:.1f} move_mm {:.1f} shift_xyz_mm {:.1f},{:.1f},{:.1f} "
+                        "eig_over_trace {:.2e},{:.2e},{:.2e} trace {:.3e} weak_part {:.3f} cells_all_used {} init {} today {} tie {}",
+                        segment->id(), n, i, kind(i - 1), kind(i), kind(i + 1), i > 0 ? spacing[i - 1] / units::mm : -1.0, i + 1 < n ? spacing[i] / units::mm : -1.0,
+                        weight[i], f.first, f.second, solve_faces[i].first, solve_faces[i].second, cbi.apa(), cbi.face(), cbt.apa(), cbt.face(), cbp.apa(), cbp.face(),
+                        int(today_moved), (trip - init_ps[i]).magnitude() / units::mm, sh.norm() / units::mm, today_shift.norm() / units::mm, move / units::mm,
+                        sh(0) / units::mm, sh(1) / units::mm, sh(2) / units::mm, tr > 0 ? ev(0) / tr : 0.0, tr > 0 ? ev(1) / tr : 0.0, tr > 0 ? ev(2) / tr : 0.0, tr,
+                        weak, cells, mm(init_ps[i]), mm(final_ps[i]), mm(p)));
+                }
+                ++tie_census.tied;
+                tie_census.multi_face += tie_faces_all[i] > 1;
+                tie_census.multi_face_used += tie_faces_used[i] > 1;
+                tie_census.released += weight[i] < 1;
+                tie_census.move_sum += move;
+                tie_census.move_max = std::max(tie_census.move_max, move);
+                final_ps[i] = p;
+            }
+        }
+
         // Apply trajectory examination/smoothing
+        m_examine_record = count_tie;   // pr_ml doc 110
         std::vector<WireCell::Point> examined_ps = examine_segment_trajectory(segment, final_ps, init_ps, init_indices);
+
+        if (count_tie && final_ps.size() == init_ps.size() && m_examine_put_back.size() == init_ps.size()) {
+            // pr_ml doc 110: what the put-back step did, point by point; nothing is changed here.  The charge rule of
+            // skip_trajectory_point can act on a point only where its cluster is not exempt (skip_revert_iso_xext_cut), its reference
+            // point lies in a known face, and the fitted point has not left that face.
+            auto same = [](const WireCell::Point& a, const WireCell::Point& b) { return a.x() == b.x() && a.y() == b.y() && a.z() == b.z(); };
+            bool exempt = false;
+            if (m_params.skip_revert_iso_xext_cut >= 0) {   // the extent along the drift, as skip_trajectory_point has it
+                double xmin = 1e300, xmax = -1e300;
+                for (const Blob* b : cluster->children()) {
+                    xmin = std::min(xmin, b->center_pos().x());
+                    xmax = std::max(xmax, b->center_pos().x());
+                }
+                exempt = ((xmax > xmin) ? (xmax - xmin) : 0.0) < m_params.skip_revert_iso_xext_cut;
+            }
+            const size_t n = init_ps.size();
+            for (size_t i = 1; i + 1 < n; ++i) {
+                ++tie_census.inner;
+                const bool own = !init_fit_skip[i] && init_indices[i] >= 0 && m_3d_to_2d.count(init_indices[i]) > 0;
+                const bool tied_here = i < tie_solved.size() && tie_solved[i];
+                if (!own && !tied_here) continue;
+                if (exempt) {
+                    tie_census.own_exempt += own;
+                    tie_census.tied_exempt += tied_here;
+                    continue;
+                }
+                const auto ref = m_dv->contained_by(init_ps[i]);
+                const auto now = m_dv->contained_by(final_ps[i]);
+                const bool known = face_geom_cache.count({ref.apa(), ref.face()}) > 0;
+                const bool left = now.apa() != -1 && now.face() != -1 && (now.apa() != ref.apa() || now.face() != ref.face());
+                if (!known || left) continue;
+                const bool back = m_examine_put_back[i] != 0;
+                tie_census.own_could += own;
+                tie_census.own_back += own && back;
+                tie_census.tied_could += tied_here;
+                if (tied_here && back) {
+                    ++tie_census.tied_back;
+                    tie_census.tied_back_sum += (init_ps[i] - final_ps[i]).magnitude();
+                }
+            }
+            // a kept point is a copy of final_ps[j] or of init_ps[j], in order; what the charge rule did not put back, the shape rule did
+            size_t j = 0;
+            for (const auto& e : examined_ps) {
+                while (j < n && !same(e, final_ps[j]) && !same(e, init_ps[j])) ++j;
+                if (j == n) break;
+                tie_census.back_shape += !same(e, final_ps[j]) && !m_examine_put_back[j];
+                ++j;
+            }
+            ++tie_census.segments;
+            tie_census.dropped += n - examined_ps.size();
+        }
+        for (const auto& d : tie_diag) {   // pr_ml doc 110 TIEDIAG (r1c): after the put-back step; final_ps[i] holds the tied point
+            const size_t i = d.first;
+            const bool back = i < m_examine_put_back.size() && m_examine_put_back[i] != 0;
+            bool kept = false;
+            for (const auto& e : examined_ps) kept = kept || (e.x() == final_ps[i].x() && e.y() == final_ps[i].y() && e.z() == final_ps[i].z());
+            SPDLOG_LOGGER_DEBUG(s_log, "TIEDIAG cluster {} {} put_back {} kept_as_tied {}", m_cluster_filter ? m_cluster_filter->get_cluster_id() : -1, d.second, int(back), int(kept));
+        }
         
         // std::cout  << " fitted with " << examined_ps.size() << " " << init_ps.size() << " " << final_ps.size() << " points." << std::endl;
 
@@ -6049,6 +6332,17 @@ void TrackFitting::multi_trajectory_fit(int charge_div_method, double div_sigma)
         
         // Update segment fits
         segment->fits() = new_fits;
+    }
+
+    if (count_tie && tie_census.segments > 0) {   // pr_ml doc 110
+        const auto& c = tie_census;
+        SPDLOG_LOGGER_DEBUG(s_log, "TRAJTIE cluster {} length_mm {} segments {} inner {} free {} tied {} released {} chains {} short {} failed {} held {} "
+                           "move_mean_mm {:.3f} move_max_mm {:.3f} tied_could {} tied_back {} tied_back_mean_mm {:.3f} tied_exempt {} "
+                           "own_could {} own_back {} own_exempt {} back_shape {} multi_face {} multi_face_used {} dropped {}",
+                           m_cluster_filter ? m_cluster_filter->get_cluster_id() : -1, tie_length / units::mm, c.segments, c.inner, c.free, c.tied,
+                           c.released, c.chains, c.short_chains, c.failed, c.held, c.tied ? c.move_sum / c.tied / units::mm : 0.0,
+                           c.move_max / units::mm, c.tied_could, c.tied_back, c.tied_back ? c.tied_back_sum / c.tied_back / units::mm : 0.0,
+                           c.tied_exempt, c.own_could, c.own_back, c.own_exempt, c.back_shape, c.multi_face, c.multi_face_used, c.dropped);
     }
 }
 
@@ -6901,6 +7195,7 @@ std::vector<WireCell::Point> TrackFitting::examine_segment_trajectory(std::share
     // First pass: apply skip_trajectory_point logic
     int skip_count = 0;
     size_t n_reverted = 0, n_index_mismatch = 0;   // liveness (doc pr/28 T1/T3)
+    if (m_examine_record) m_examine_put_back.assign(pss_vec.size(), 0);   // pr_ml doc 110
     for (size_t i = 0; i < pss_vec.size(); i++) {
         WireCell::Point p = final_ps_vec[i];
 
@@ -6917,6 +7212,7 @@ std::vector<WireCell::Point> TrackFitting::examine_segment_trajectory(std::share
                                                i < init_indices.size() ? init_indices[i] : -1,
                                                pss_vec, fine_tracking_path);
         
+        if (m_examine_record) m_examine_put_back[i] = (p - final_ps_vec[i]).magnitude() > 0;   // pr_ml doc 110: only the charge rule moves p
         // std::cout << "Skip Check: " << i << " " << flag_skip << std::endl;
 
         // Vertex points (first and last) should not be skipped
@@ -10893,7 +11189,7 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
         det_fits("form_map_2nd");
         // if (m_perf) std::cout << "do_multiple_tracking timing: form_map_graph took " << DST_MS(DST_Clock::now() - t_dst).count() << " ms" << std::endl; t_dst = DST_Clock::now();
 
-        multi_trajectory_fit(1, m_params.div_sigma);
+        multi_trajectory_fit(1, m_params.div_sigma, m_params.traj_tie_len_2nd * units::mm);   // pr_ml doc 110: 0 = no tie
         traj_dump_fits("fit2");
         vtx_dump("fit2");
         det_fits("fit_2nd");

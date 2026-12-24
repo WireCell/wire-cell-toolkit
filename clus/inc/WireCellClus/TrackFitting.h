@@ -8,6 +8,7 @@
 #include "WireCellClus/NeutrinoTaggerInfo.h"
 #include "WireCellClus/PRVertexScoreboard.h"
 #include "WireCellClus/PRDlVtxDump.h"
+#include "WireCellClus/TrajectoryTie.h"   // pr_ml doc 110: PR::TieGeom in fit_point_normal
 
 #include <Eigen/IterativeLinearSolvers>
 #include <map>
@@ -152,6 +153,17 @@ namespace WireCell::Clus {
             // collects one side's wires.  Non-zero = on; 0 (default) =>
             // byte-identical.  (A double for the set_parameter plumbing.)
             double assoc_cont_center = 0;
+
+            // pr_ml doc 110 -- THE TIE BETWEEN NEIGHBOURING POINTS of the second trajectory pass (TrajectoryTie.h).
+            // fit_point solves every path point alone, so neighbours scatter independently and the path zig-zags.  > 0 =
+            // the inner points of a segment are solved together in pass 2, with a cost for a bend of the path; the value is
+            // a length in mm, waves shorter than about 6 times it are taken out.  Pass 1, the vertices and pass 3 are not
+            // touched.  A vertex that is held (flag_fix) counts as a known neighbour, a free one stays untied.  0 (default)
+            // = no tie, multi_trajectory_fit runs as before => byte-identical.
+            double traj_tie_len_2nd = 0;
+            // Read only with the tie on, degrees: below this bend of the starting path (over 30 mm on either side) the tie
+            // is full, above twice this it is off, so that a real scatter keeps its corner.
+            double traj_tie_bend = 10;
 
             // doc pdvd/111 -- SEED RE-CENTRING before the first trajectory_fit
             // pass.  The fit only refines a point inside its association window
@@ -1012,7 +1024,18 @@ namespace WireCell::Clus {
         /// (apa, face) whose frame the solve runs in (the passed offsets / slopes are that face's); geoms = the
         /// geometry of every mapped face, used for a cell measured by another face.  Both null = legacy.
         WireCell::Point fit_point(WireCell::Point& init_p, int i, std::shared_ptr<PR::Segment> segment,std::map<std::pair<int, int>, std::map<std::tuple<int, int, int>, double>>& map_Udiv_fac, std::map<std::pair<int, int>, std::map<std::tuple<int, int, int>, double>>& map_Vdiv_fac, std::map<std::pair<int, int>, std::map<std::tuple<int, int, int>, double>>& map_Wdiv_fac, double offset_t, double slope_x, double offset_u, double slope_yu, double slope_zu, double offset_v, double slope_yv, double slope_zv, double offset_w, double slope_yw, double slope_zw, const std::pair<int,int>* solve_face = nullptr, const std::map<std::pair<int,int>, FitFaceGeom>* geoms = nullptr);
-        void multi_trajectory_fit(int charge_div_method = 1, double div_sigma = 0.6*units::cm);
+        /// tie_length: Parameters::traj_tie_len_2nd in the second pass, 0 (no tie) in the first.
+        void multi_trajectory_fit(int charge_div_method = 1, double div_sigma = 0.6*units::cm, double tie_length = 0);
+
+        /// pr_ml doc 110: what fit_point minimises for one point, as normal equations about `init_p`: cost = u^T A u - 2 b^T u with
+        /// u the shift from start = init_p in the raw frame of solve_face.  The rows are fit_point's weights (a copy; fit_point is not
+        /// touched), but every cell is read with its own face's wires and a cell of another time mapping is left out (PR::tie_normal_rows;
+        /// doc 110 TIEDIAG r1).  Called only with the tie on.  Returns false where no cell is used.  faces_all / faces_used: the
+        /// number of distinct (apa, face) among all of the point's cells / among the used ones.
+        using DivFactorMap = std::map<std::pair<int, int>, std::map<std::tuple<int, int, int>, double>>;
+        bool fit_point_normal(const WireCell::Point& init_p, int i, const std::shared_ptr<PR::Segment>& segment, const DivFactorMap& map_Udiv_fac, const DivFactorMap& map_Vdiv_fac, const DivFactorMap& map_Wdiv_fac,
+                              const std::map<std::pair<int,int>, PR::TieGeom>& geoms, const std::pair<int,int>& solve_face,
+                              Eigen::Vector3d& start, Eigen::Matrix3d& A, Eigen::Vector3d& b, size_t* faces_all = nullptr, size_t* faces_used = nullptr);
 
         // examine trajectory ...
         // doc pr/28 T3: init_indices carries the GLOBAL m_3d_to_2d key of each
@@ -1350,6 +1373,11 @@ namespace WireCell::Clus {
         int   m_traj_dump_call{0};
         int   m_traj_dump_stage{0};
         void  traj_dump_fits(const char* tag);
+
+        // pr_ml doc 110: per point of the last examine_segment_trajectory, 1 = the charge rule put it back.  Written only while
+        // m_examine_record is on, read by the TRAJTIE line of multi_trajectory_fit; no result depends on it.
+        bool m_examine_record{false};
+        std::vector<char> m_examine_put_back;
 
         // pr_ml O310 vertex dump (debug only, env WCT_VTX_DUMP=<path>; unset => no code path): every vertex's fit point and
         // original point, and every segment's end vertices and end fit points, with graph indices, at the start of
