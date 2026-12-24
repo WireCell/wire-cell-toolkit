@@ -181,14 +181,18 @@ namespace WireCell::NaryTree {
             return find(node) != nursery_.end();
         }
 
-        // Return iterator to node or end.  This is a linear search.
+        // Return iterator to node or end.  A child knows its place in the
+        // list; only for a node that does not name us as its parent (after a
+        // move of this node, for example) is it a linear search.
         sibling_iter find(const Node* node) {
+            if (node && node->parent == this) return node->sibling_;
             return std::find_if(nursery_.begin(), nursery_.end(),
                                 [&](const owned_ptr& up) {
                                     return up.get() == node;
                                 });
         }
         sibling_const_iter find(const Node* node) const {
+            if (node && node->parent == this) return node->sibling_;
             return std::find_if(nursery_.cbegin(), nursery_.cend(),
                                 [&](const owned_ptr& up) {
                                     return up.get() == node;

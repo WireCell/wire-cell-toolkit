@@ -98,7 +98,9 @@ What is left comes from the choice among equally distant points.
 
 ## Time and memory
 
-One core, on the largest event measured (535,038 points): 32 s for all of `ClusteringMlpr`, 19 s of it for the input and the network. The job needs up to 6.6 GB. The time grows with the number of points.
+One core, on the largest event measured (535,038 points): 21 s for all of `ClusteringMlpr`. The job needs up to 6.6 GB. The time grows with the number of points.
+
+**The pair network** spends its time in two short loops. On x86 with GCC they are compiled for AVX2 as well and the processor chooses; without fused multiply-add both versions round alike. A near link stands in the list in both directions, and the second one takes the probability of the first.
 
 **A trap:** a library can leave the wide vector registers of the processor in use, and all later code of that thread that is built without AVX then runs 2 to 5 times slower. No result changes, so nothing shows it but the time. It was seen after the network and after reading compressed files. `Mlpr::clear_wide_registers()` ends that state; the component calls it after the network, so the steps behind it profit as well.
 

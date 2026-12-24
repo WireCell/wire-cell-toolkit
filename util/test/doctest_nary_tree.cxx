@@ -308,6 +308,30 @@ TEST_CASE("nary tree bigger tree lifetime")
 
 }
 
+TEST_CASE("nary tree find: any child, no foreign node, also after sorting, removing and moving the parent")
+{
+    using node_type = Node<int>;
+    node_type root(0), other(0);
+    std::vector<node_type*> kids;
+    for (int i = 0; i < 100; ++i) kids.push_back(root.insert(99 - i));
+    auto* foreign = other.insert(7);
+    CHECK(!root.owns_child(foreign));
+    CHECK(!root.remove(foreign));
+    for (auto* k : kids) CHECK(root.find(k)->get() == k);
+    root.sort_children([](const auto& a, const auto& b) { return a->value < b->value; });
+    for (auto* k : kids) CHECK(root.find(k)->get() == k);
+    auto gone = root.remove(kids[50]);
+    CHECK(gone.get() == kids[50]);
+    CHECK(!root.owns_child(kids[50]));
+    CHECK(root.nchildren() == 99);
+    CHECK(root.find(kids[51])->get() == kids[51]);
+    node_type moved(std::move(root));    // the children still name the old place as their parent
+    CHECK(moved.nchildren() == 99);
+    CHECK(moved.find(kids[3])->get() == kids[3]);
+    CHECK(moved.remove(kids[3]).get() == kids[3]);
+    CHECK(moved.nchildren() == 98);
+}
+
 TEST_CASE("nary tree remove node")
 {
     size_t live_count = Introspective::live_count;

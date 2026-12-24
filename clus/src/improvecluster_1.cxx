@@ -403,15 +403,29 @@ void ImproveCluster_1::get_activity_improved(const Cluster& cluster, std::map<st
         &map_u_tcc, &map_v_tcc, &map_w_tcc
     };
 
+    // Steps 2 and 3 only add channels: one that stands in its slice already needs no search for the nearest point.
+    auto listed = [&](int pl, int time_slice, int ch) {
+        const auto it = time_chs[pl]->find(time_slice);
+        return it != time_chs[pl]->end() && it->second.count(ch) > 0;
+    };
+
+    // The nearest point of the cluster in a plane's view; the view is looked up once per plane.
+    const Cluster::kd2d_t* views[3] = {nullptr, nullptr, nullptr};
+    auto nearest = [&](int pl, const std::vector<float_t>& query_point) {
+        if (!views[pl]) views[pl] = &cluster.kd2d(apa, face, pl);
+        return views[pl]->knn(1, query_point);
+    };
+
     // Step 2: Handle dead channels — one loop over planes replaces three identical blocks.
     // doc pdvd/113: extend=false (retile_mode "footprint") skips Steps 2 and 3.
     for (int pl = 0; extend && pl < 3; ++pl) {
         for (const auto& [start, end] : *dead_ch_ranges[pl]) {
             for (int ch = start; ch < end; ++ch) {
                 for (int time_slice = min_time; time_slice < max_time; time_slice += tick_span) {
+                    if (listed(pl, time_slice, ch)) continue;
                     auto [x_pos, y_pos] = grouping->convert_time_wire_2Dpoint(time_slice, ch, apa, face, pl);
                     std::vector<float_t> query_point = {static_cast<float_t>(x_pos), static_cast<float_t>(y_pos)};
-                    auto ret_matches = cluster.kd2d(apa, face, pl).knn(1, query_point);
+                    auto ret_matches = nearest(pl, query_point);
                     if (sqrt(ret_matches[0].second) < dis_cut) (*time_chs[pl])[time_slice].insert(ch);
                 }
             }
@@ -423,9 +437,10 @@ void ImproveCluster_1::get_activity_improved(const Cluster& cluster, std::map<st
         for (const auto& [time_ch, charge_info] : *tcc_maps[pl]) {
             int time_slice = time_ch.first;
             int ch = time_ch.second;
+            if (listed(pl, time_slice, ch)) continue;
             auto [x_pos, y_pos] = grouping->convert_time_wire_2Dpoint(time_slice, ch, apa, face, pl);
             std::vector<float_t> query_point = {static_cast<float_t>(x_pos), static_cast<float_t>(y_pos)};
-            auto ret_matches = cluster.kd2d(apa, face, pl).knn(1, query_point);
+            auto ret_matches = nearest(pl, query_point);
             if (sqrt(ret_matches[0].second) > dis_cut) continue;
             (*time_chs[pl])[time_slice].insert(ch);
         }
@@ -820,12 +835,9 @@ ImproveCluster_1::remove_bad_blobs(const Cluster& cluster, Cluster& shad_cluster
         if (next_it != new_time_blob_map.end()) {
             for (const Blob* blob1 : current_blobs) {
                 for (const Blob* blob2 : next_it->second) {
-                    int index1 = map_blob_index[blob1];
-                    int index2 = map_blob_index[blob2];
-                    
                     // Add edge if blobs overlap spatially (similar to prototype's Overlap_fast)
                     if (blob1->overlap_fast(*blob2, 1)) {
-                        add_edge(index1, index2, 1.0, temp_graph);
+                        add_edge(map_blob_index[blob1], map_blob_index[blob2], 1.0, temp_graph);
                     }
                 }
             }

@@ -246,24 +246,32 @@ void Dataset::append(const Dataset& tail)
     const size_t nmaj_before = size_major();
 
     if (m_store.empty()) {      // we are nothing and become tail
-        for (const auto& key : tail.keys()) {
-            auto arr = tail.get(key);
+        for (const auto& [key, arr] : tail.m_store) {
             add(key, *arr);
         }
     }
     else {                      // actual append
-        auto diff = difference(keys(), tail.keys());
+        // Both stores are sorted by name: one walk finds the partner of every
+        // array, without copying the names.
+        std::vector<const Array*> partner;
+        std::vector<std::string> diff;
+        partner.reserve(m_store.size());
+        auto other = tail.m_store.begin();
+        for (const auto& [key, arr] : m_store) {
+            while (other != tail.m_store.end() && other->first < key) ++other;
+            if (other != tail.m_store.end() && other->first == key) partner.push_back(other->second.get());
+            else diff.push_back(key);
+        }
         if (diff.size() > 0) {
             std::stringstream ss;
-            for (auto one : diff) {
+            for (const auto& one : diff) {
                 ss << " " << one;
             }
             raise<ValueError>("missing keys in append: %d missing:%s", diff.size(), ss.str());
         }
 
         size_t nmaj = 0;            // check rectangular
-        for (const auto& key : tail.keys()) {
-            auto arr = tail.get(key);
+        for (const auto& [key, arr] : tail.m_store) {
             if (nmaj == 0) {        // first
                 nmaj = arr->size_major();
                 continue;
@@ -274,9 +282,9 @@ void Dataset::append(const Dataset& tail)
             }
         }
 
+        auto from = partner.begin();
         for (auto& [key, arr] : m_store) {
-            auto oa = tail.get(key);
-            arr->append(oa->bytes());
+            arr->append((*from++)->bytes());
         }
     }
 
