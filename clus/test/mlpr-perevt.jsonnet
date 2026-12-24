@@ -10,9 +10,15 @@ local jobs = {
     pdvd: import 'pgrapher/experiment/protodunevd/wct-pr-perevt.jsonnet',
     sbnd: import 'pgrapher/experiment/sbnd/wct-pr-perevt.jsonnet',
 };
-function(det, input, dump='', model='', pairs='', seed_text='', device='cpu', output_dir='.', run=1, subrun=1, event=1, trigger_offset_us=0, job={})
-    local parts = jobs[det](input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, trigger_offset_us=trigger_offset_us,
-                            pipeline_names=[]);
+function(det, input, dump='', model='', pairs='', seed_text='', device='cpu', output_dir='.', run=1, subrun=1, event=1, trigger_offset_us=0, drift_speed_mmus=null)
+    // PD-VD: the job's own default speed is 1.568; our simulation needs 1.48073, or the network's x and lifetime correction are off
+    assert det != 'pdvd' || drift_speed_mmus != null : 'PD-VD needs drift_speed_mmus (1.48073 in our simulation)';
+    local parts = if det == 'pdvd'
+        then jobs.pdvd(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=[],
+                       trigger_offset_bot_us=trigger_offset_us, trigger_offset_top_us=trigger_offset_us,
+                       drift_speed_bot_mmus=drift_speed_mmus, drift_speed_top_mmus=drift_speed_mmus)
+        else jobs[det](input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=[],
+                       trigger_offset_us=trigger_offset_us);
     local is_mabc(c) = c.type == 'MultiAlgBlobClustering';
     local mabc = [c for c in parts if is_mabc(c)][0];
     local net = if model == '' then null else mlpr.network(model, device);
