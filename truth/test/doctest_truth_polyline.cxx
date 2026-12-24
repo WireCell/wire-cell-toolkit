@@ -181,6 +181,7 @@ TEST_CASE("nearest_particle == the per-particle loop it replaces, ties to the lo
             pl->build();
             qs.push_back(pl);
         }
+        const Truth::ParticleIndex index(qs);
         for (int i = 0; i < 300; ++i) {
             // queries anywhere and on the vertices themselves (zero distance, many ties)
             Point p(u(rng), u(rng), u(rng));
@@ -190,6 +191,17 @@ TEST_CASE("nearest_particle == the per-particle loop it replaces, ties to the lo
             const size_t k2 = legacy(qs, p, h2);
             REQUIRE(k1 == k2);
             REQUIRE(h1.valid == h2.valid);
+            DepoPolyline::Hit h3;
+            REQUIRE(index.nearest(p, h3) == k2);
+            REQUIRE(h3.valid == h2.valid);
+            if (h2.valid) {
+                REQUIRE(h3.dist == h2.dist);
+                REQUIRE(h3.seg == h2.seg);
+                REQUIRE(h3.s == h2.s);
+                REQUIRE(h3.dedx == h2.dedx);
+                REQUIRE((h3.tangent - h2.tangent).magnitude() == 0);
+                REQUIRE((h3.closest - h2.closest).magnitude() == 0);
+            }
             if (h2.valid) {
                 REQUIRE(h1.dist == h2.dist);
                 REQUIRE(h1.seg == h2.seg);
@@ -209,4 +221,30 @@ TEST_CASE("nearest_particle == the per-particle loop it replaces, ties to the lo
     }
     CHECK(nq == 12000);
     CHECK(nskip_case > 0);   // the test reaches the pruning
+}
+
+TEST_CASE("the tree of particle boxes: no particles, only empty ones, and many far apart")
+{
+    DepoPolyline::Hit h;
+    std::vector<std::shared_ptr<DepoPolyline>> qs;
+    CHECK(Truth::ParticleIndex(qs).nearest(Point(0, 0, 0), h) == 0);
+    CHECK_FALSE(h.valid);
+    for (int k = 0; k < 20; ++k) {
+        qs.push_back(std::make_shared<DepoPolyline>());
+        qs.back()->build();
+    }
+    CHECK(Truth::ParticleIndex(qs).nearest(Point(0, 0, 0), h) == 20);
+    CHECK_FALSE(h.valid);
+    for (int k = 0; k < 2000; ++k) {   // short tracks on a line, each given twice: the lower index wins
+        auto pl = std::make_shared<DepoPolyline>();
+        pl->add(Point(10.0 * (k / 2), 0, 0), 0, 1);
+        pl->add(Point(10.0 * (k / 2) + 4, 0, 0), 1, 1);
+        pl->build();
+        qs.push_back(pl);
+    }
+    const Truth::ParticleIndex index(qs);
+    for (int k = 0; k < 1000; k += 37) {
+        CHECK(index.nearest(Point(10.0 * k + 2, 3, 0), h) == size_t(20 + 2 * k));
+        CHECK(h.dist == doctest::Approx(3));
+    }
 }

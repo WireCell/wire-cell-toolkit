@@ -51,6 +51,122 @@ size_t Truth::nearest_particle(const std::vector<std::shared_ptr<DepoPolyline>>&
     return best;
 }
 
+namespace {
+    // DepoPolyline::box_distance, the same arithmetic.  A box that holds another one is never farther, rounding included: every step of it is
+    // monotonic in the corners.
+    double distance(const Point& lo, const Point& hi, const Point& p)
+    {
+        const double dx = std::max({lo.x() - p.x(), 0.0, p.x() - hi.x()});
+        const double dy = std::max({lo.y() - p.y(), 0.0, p.y() - hi.y()});
+        const double dz = std::max({lo.z() - p.z(), 0.0, p.z() - hi.z()});
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+}
+
+Truth::ParticleIndex::ParticleIndex(const std::vector<std::shared_ptr<DepoPolyline>>& qs)
+  : m_qs(qs)
+{
+    for (size_t k = 0; k < qs.size(); ++k) {
+        if (qs[k]->has_box()) m_order.push_back(k);   // one without a box has no valid hit
+    }
+    if (!m_order.empty()) make(0, m_order.size());
+}
+
+int Truth::ParticleIndex::make(int begin, int end)
+{
+    const int me = m_nodes.size();
+    m_nodes.emplace_back();
+    Point lo = m_qs[m_order[begin]]->box_lo(), hi = m_qs[m_order[begin]]->box_hi();
+    for (int i = begin + 1; i < end; ++i) {
+        const Point &a = m_qs[m_order[i]]->box_lo(), &b = m_qs[m_order[i]]->box_hi();
+        for (int c = 0; c < 3; ++c) {
+            lo[c] = std::min(lo[c], a[c]);
+            hi[c] = std::max(hi[c], b[c]);
+        }
+    }
+    int left = -1, right = -1;
+    if (end - begin > 4) {   // halved along the longest side, by the middles of the boxes
+        int c = 0;
+        for (int k = 1; k < 3; ++k) {
+            if (hi[k] - lo[k] > hi[c] - lo[c]) c = k;
+        }
+        auto middle = [&](int k) { return m_qs[k]->box_lo()[c] + m_qs[k]->box_hi()[c]; };
+        const int half = begin + (end - begin) / 2;
+        std::nth_element(m_order.begin() + begin, m_order.begin() + half, m_order.begin() + end, [&](int a, int b) {
+            const double x = middle(a), y = middle(b);
+            return x < y || (x == y && a < b);
+        });
+        left = make(begin, half);
+        right = make(half, end);
+    }
+    m_nodes[me] = Node{lo, hi, left, right, begin, end};
+    return me;
+}
+
+size_t Truth::ParticleIndex::nearest(const Point& p, DepoPolyline::Hit& hit) const
+{
+    size_t best = m_qs.size();
+    hit = DepoPolyline::Hit();
+    if (m_nodes.empty()) return best;
+    std::vector<std::pair<double, int>> todo;   // distance of the node's box, node
+    // a particle with the nearest box; its hit is the bound
+    double bound = std::numeric_limits<double>::infinity();
+    int first = -1;
+    todo.emplace_back(distance(m_nodes[0].lo, m_nodes[0].hi, p), 0);
+    while (!todo.empty()) {
+        const auto [d, i] = todo.back();
+        todo.pop_back();
+        if (!(d < bound)) continue;
+        const Node& n = m_nodes[i];
+        if (n.left < 0) {
+            for (int j = n.begin; j < n.end; ++j) {
+                const double b = m_qs[m_order[j]]->box_distance(p);
+                if (b < bound) {
+                    bound = b;
+                    first = m_order[j];
+                }
+            }
+            continue;
+        }
+        const double a = distance(m_nodes[n.left].lo, m_nodes[n.left].hi, p), b = distance(m_nodes[n.right].lo, m_nodes[n.right].hi, p);
+        todo.emplace_back(std::max(a, b), a < b ? n.right : n.left);
+        todo.emplace_back(std::min(a, b), a < b ? n.left : n.right);   // the nearer one is looked at first
+    }
+    DepoPolyline::Hit hfirst;
+    bound = std::numeric_limits<double>::infinity();
+    if (first >= 0) {
+        hfirst = m_qs[first]->nearest(p);
+        if (hfirst.valid) bound = hfirst.dist;
+    }
+    // from here on as nearest_particle: every particle whose box is not above the bound, by rising index
+    const double skip_above = bound + 1e-6 * units::mm;
+    std::vector<int> near;
+    todo.assign(1, {distance(m_nodes[0].lo, m_nodes[0].hi, p), 0});
+    while (!todo.empty()) {
+        const auto [d, i] = todo.back();
+        todo.pop_back();
+        if (d > skip_above) continue;
+        const Node& n = m_nodes[i];
+        if (n.left < 0) {
+            for (int j = n.begin; j < n.end; ++j) {
+                const int k = m_order[j];
+                if (k == first || !(m_qs[k]->box_distance(p) > skip_above)) near.push_back(k);
+            }
+            continue;
+        }
+        for (int k : {n.left, n.right}) todo.emplace_back(distance(m_nodes[k].lo, m_nodes[k].hi, p), k);
+    }
+    std::sort(near.begin(), near.end());
+    for (int k : near) {
+        const auto h = k == first ? hfirst : m_qs[k]->nearest(p);
+        if (h.valid && (best == m_qs.size() || h.dist < hit.dist)) {
+            best = k;
+            hit = h;
+        }
+    }
+    return best;
+}
+
 Truth::depo_position_f Truth::drift_position(const IAnodeFace::pointer& face, double reco_toff, double speed, double depo_toff)
 {
     // as Aux::time2drift (SamplingHelpers.cxx): xorig + xsign * ((time + time_offset) * drift_speed)
@@ -282,6 +398,8 @@ Truth::label_live_tree(node_t& root,
         return track_kps.emplace(tid, std::move(kps)).first->second;
     };
     sum.npolylines = polylines.size();
+    // trees of the particles' boxes for the keys with many particles, lazily
+    std::map<int, ParticleIndex> trees;
 
     const int c_pdg = column_index(truth_pf_columns(), "pdg");
     const int c_orig = column_index(truth_pf_columns(), "orig_trackid");
@@ -451,7 +569,9 @@ Truth::label_live_tree(node_t& root,
                         // the nearest of the key's particles; a tie keeps the lower particle id
                         auto qit = particles->find(tid);
                         if (qit != particles->end()) {
-                            const size_t k = nearest_particle(qit->second, p, hit);
+                            const auto& qs = qit->second;
+                            const size_t k = qs.size() < 16 ? nearest_particle(qs, p, hit)
+                                                            : trees.try_emplace(tid, qs).first->second.nearest(p, hit);
                             if (k < qit->second.size()) pl = qit->second[k].get();
                         }
                     }

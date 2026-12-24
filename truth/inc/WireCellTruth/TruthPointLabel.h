@@ -254,6 +254,27 @@ namespace WireCell::Truth {
     /// thousands of particles); a skipped particle is farther than the bound,
     /// so the answer is the loop's.
     size_t nearest_particle(const std::vector<std::shared_ptr<DepoPolyline>>& qs, const Point& p, DepoPolyline::Hit& hit);
+
+    /// nearest_particle for many points: the same answer, to the last bit and
+    /// with the same choice at ties, from a tree of the particles' boxes
+    /// instead of a walk over all of them (an FD shower's key holds more than
+    /// 10,000 particles).  Refers to qs, which must outlive it.
+    class ParticleIndex {
+      public:
+        explicit ParticleIndex(const std::vector<std::shared_ptr<DepoPolyline>>& qs);
+        size_t nearest(const Point& p, DepoPolyline::Hit& hit) const;
+
+      private:
+        struct Node {
+            Point lo, hi;             // holds the boxes of all particles below
+            int left{-1}, right{-1};  // children; a leaf has none
+            int begin{0}, end{0};     // a leaf's particles in m_order
+        };
+        int make(int begin, int end);
+        const std::vector<std::shared_ptr<DepoPolyline>>& m_qs;
+        std::vector<int> m_order;
+        std::vector<Node> m_nodes;    // the root is the first
+    };
     particle_polylines_t
     build_particle_polylines(const IDepo::vector& depos, const DepoBlobAssocParams& assoc,
                              const depo_position_f& position,

@@ -187,6 +187,11 @@ namespace WireCell::Truth {
             return std::sqrt(dx * dx + dy * dy + dz * dz);
         }
 
+        /// The corners of that box; only where has_box().
+        bool has_box() const { return m_built && !m_verts.empty(); }
+        const Point& box_lo() const { return m_lo; }
+        const Point& box_hi() const { return m_hi; }
+
         /// Nearest point on the polyline; a one-vertex polyline answers
         /// with the vertex (seg 0, zero tangent).
         Hit nearest(const Point& p, size_t kcand = 8) const
