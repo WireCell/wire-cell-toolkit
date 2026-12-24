@@ -1,5 +1,6 @@
 #include "WireCellClus/TrackFitting.h"
 #include "WireCellClus/EndTrimGap.h"   // doc pdvd/38 gap-aware end trim
+#include "WireCellClus/DqdxSolveWarning.h"   // pr_ml doc 110: a charge solve that stopped before it converged
 #include "WireCellClus/TrackFitting_Util.h"
 #include "WireCellClus/PRSegmentFunctions.h"
 #include "WireCellClus/SparseInsertReplay.h"   // pr_ml O349 (P): dQ_dx_multi_fit R-matrix fill
@@ -1926,6 +1927,17 @@ bool TrackFitting::spd_cg_ic_solve(const Eigen::SparseMatrix<double>& A, const E
     if (!std::isfinite(err) || !xs.allFinite()) return false;
     x = xs;   // converged, or stopped at the cap with a finite answer (CG's error() says which)
     return true;
+}
+
+// pr_ml doc 110 (Xin, 2026-12-23): the answer of a charge solve that stopped before it had converged is used as it
+// is; say so in the log if the error left is above 1e-10 (DqdxSolveWarning.h).  Log only.
+static void warn_dqdx_not_converged(const char* fit, int cluster, const char* solver, long unknowns, long iterations,
+                                    double error, double tolerance)
+{
+    SPDLOG_LOGGER_WARN(s_log,
+                       "dQ/dx {} fit, cluster {}: {} stopped after {} iterations before it converged (relative error {:.3g}, "
+                       "tolerance {:.3g}, {} unknowns); its charges are used as they are",
+                       fit, cluster, solver, iterations, error, tolerance, unknowns);
 }
 
 void TrackFitting::record_cluster_fitted_charge_2d()
@@ -9351,6 +9363,12 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
         }
         solve_iters = (long)solver.iterations(); solve_err = solver.error();
     }
+    // pr_ml doc 110: log only.
+    const double solve_tol = spd_done ? m_params.spd_solver_tol : (double) solver.tolerance();
+    if (dqdx_solve_warns(solve_err, solve_tol)) {
+        warn_dqdx_not_converged("multi", m_cluster_filter ? m_cluster_filter->ident() : -1, spd_done ? "CG" : "BiCGSTAB",
+                                (long) A.rows(), solve_iters, solve_err, solve_tol);
+    }
     if (solve_census) {
         s_log->debug("DQDX_SOLVE multi n3d={} n2d={}/{}/{} nnzA={} iters={} err={:.3g} ms={:.1f}{}",
                      n_3D_pos, n_2D_u, n_2D_v, n_2D_w, (long)A.nonZeros(), solve_iters, solve_err,
@@ -10342,6 +10360,12 @@ void WireCell::Clus::TrackFitting::dQ_dx_fit(double dis_end_point_ext, bool flag
             pos_3D = solver.solve(b);
         }
         solve_iters = (long)solver.iterations(); solve_err = solver.error();
+    }
+    // pr_ml doc 110: log only.
+    const double solve_tol = spd_done ? m_params.spd_solver_tol : (double) solver.tolerance();
+    if (dqdx_solve_warns(solve_err, solve_tol)) {
+        warn_dqdx_not_converged("single", m_cluster_filter ? m_cluster_filter->ident() : -1, spd_done ? "CG" : "BiCGSTAB",
+                                (long) A.rows(), solve_iters, solve_err, solve_tol);
     }
     if (solve_census) {
         s_log->debug("DQDX_SOLVE single n3d={} n2d={}/{}/{} nnzA={} iters={} err={:.3g} ms={:.1f}{}",

@@ -89,3 +89,70 @@ Eigen only; no new dependency.
   - the slow event takes 511 / 456 s instead of 1,753 / 1,270 s.
 - **What is not shown:** the knob on in any production chain (PD-HD, PD-VD, SBND, uBooNE). Every event's fit moves in its last
   bits, so turning it on anywhere needs that chain's own revalidation.
+
+## A warning when a charge solve stops well before it has converged
+
+Status: **log only, always on. No output changes:** byte-identical on the events below (gates in this section). No knob, no configuration key.
+
+**Why no knob.** The house rule asks for a default-off knob where a change can alter reconstruction output. This one writes a log line and
+reads numbers that the fit has computed already. The owner asked for the line, not for a switch (2026-12-23).
+
+### Repro
+
+```bash
+./build/clus/wcdoctest-clus -tc="doc 110 solve warning*"        # 4 cases
+# on an event: the line stands in the log at level warn.  With WCT_DQDX_SOLVE_CENSUS=1 and -L debug the solve's own DQDX_SOLVE line follows it
+```
+
+### Symptom
+
+A charge (dQ/dx) solve that runs to its cap returns a finite answer. The fit uses it, and nothing in the log says so. Two cases are
+known: the FD-HD event at the top of this page, and one of 14 ProtoDUNE-HD, FD-HD and SBND fits that were looked at in December 2026
+(ProtoDUNE-HD `cosmic_b11387_e4`, from its stored `DQDX_SOLVE` line: CG, 620 iterations, relative error 7.05e-05 against 1e-10, 310 unknowns).
+
+### Change
+
+After each of the two charge solves, `dQ_dx_multi_fit` and `dQ_dx_fit`, one line if the solver has not converged by its own tolerance
+**and** the relative error left is above 1e-10, or is not a number:
+
+```
+dQ/dx multi fit, cluster 12: CG stopped after 620 iterations before it converged (relative error 7.05e-05, tolerance 1e-10, 310 unknowns); its charges are used as they are
+```
+
+- The rule is `dqdx_solve_warns()` in `clus/inc/WireCellClus/DqdxSolveWarning.h`. 1e-10 is what the CG solve is asked for by default.
+- **Why not every early stop:** BiCGSTAB has Eigen's default tolerance, 2.2e-16. It often stops just above that with an answer good to 10
+  digits and more. Without the limit 97 of 2,804 solves of the 35 uBooNE events would warn, 51 of them for an error below 1e-10.
+- If CG fails outright, the older solver runs as before, and the line names that one with its tolerance (2.2e-16).
+- **The answer is used as before.** The line does not say how wrong the charges are.
+- The two solves for the places of the points (`fit_point`, `trajectory_fit`) are not touched and get no warning.
+
+### Verification
+
+Built from `f9c213ad` in a folder of its own, without and with the change; nothing installed. Records: pr_ml `110_results/solvwarn_r5b`.
+
+- **Libraries:** only `libWireCellClus.so` differs. **The clus suite:** 607 of 607 cases (1 skipped), 4 of them new.
+- **No output changes:**
+
+| gate | events | result |
+|---|---|---|
+| uBooNE qlport | 35 | every output equal; 6805 has two results with one library and equals one of three runs without the change |
+| PD-HD / PD-VD `abtest`, clus only | 6 | every output equal |
+| SBND PR chain | 60 | every output equal |
+| stored fits on true tracks made again: PD-HD 6, FD-HD 4, SBND 4 | 14 | every branch and archive member equal |
+| the same, PD-VD 40, FD-VD 39 | 79 | every branch and archive member equal |
+
+- **The line is there when it should be:** each warning was held against the record line of its own solve (fit, iterations, error, tolerance).
+  Without the change there is none.
+
+| | charge solves | warnings | most in one event |
+|---|---|---|---|
+| uBooNE, 35 events | 2,804 | 46 (1.6 %) | 30 |
+| SBND, 60 events | 59 | 1 | 1 |
+| the 14 fits (CG) | 283 | 1 | 1 |
+| the 79 fits (CG) | 1,006 | 0 | 0 |
+
+- **What is not shown:**
+  - What an early stop does to the charges. The relative error is that of the equations, not of a single charge.
+  - The six ProtoDUNE standard events make no charge solve; ProtoDUNE is covered by the stored fits.
+  - The unit test covers the rule, not the line; the line was seen on real events only.
+  - The fits of the last two rows ran with one more patch of the pr_ml fits (12 mm smoothing), because the stored fits were made with it.
