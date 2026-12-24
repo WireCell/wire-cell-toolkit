@@ -97,6 +97,8 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
     // extra_time        taken off x as well (FD-HD 1.819 us, Xin's O718); default 0
     // fixed_grid        {cell, coarsest, offset}: the network's cells at fixed places of the detector (Mlpr::FixedGrid) instead of at places
     //                   that depend on the event's median and lowest points; absent = off
+    // steady_pieces     true: the pieces depend on the places of the points, not on their order, and a point more or less at the event's edge
+    //                   changes no other draw of a far link (Mlpr::PieceInput::steady); default false
     // drift_volumes     [{dirx, x_response, x_anode, x_cathode}, ...]
     // forward           type:name of an ITensorForward; absent = the inputs are made, nothing else
     // class_weights     seven numbers, the first one 1; needed with forward
@@ -134,6 +136,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         const auto& jg = cfg["fixed_grid"];
         m_set.grid = {get(jg, "cell", 0.0) / units::mm, get(jg, "coarsest", 0.0) / units::mm, get(jg, "offset", 0.0) / units::mm};
         if (!jg.isNull() && !m_set.grid.on()) raise<ValueError>("ClusteringMlpr: fixed_grid needs cell and coarsest");
+        m_steady = get(cfg, "steady_pieces", false);
         m_set.volumes.clear();
         for (const auto& j : cfg["drift_volumes"]) {
             m_set.volumes.push_back({get(j, "dirx", 0), get(j, "x_response", 0.0) / units::mm, get(j, "x_anode", 0.0) / units::mm,
@@ -229,6 +232,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
             Mlpr::PieceInput pin;
             const auto text = seed_text(ensemble);
             pin.seed = Mlpr::text_seed(text);
+            pin.steady = m_steady;
             pin.pp.reserve(m * dim);
             for (size_t i = ev.nout; i < n; ++i) {    // the points outside the graph come first
                 pin.xraw.push_back(ev.xraw[i]);
@@ -241,7 +245,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
             Mlpr::PieceCounts c;
             const auto got = Mlpr::cut_pieces(pin, *m_pairs, &c);
             std::copy(got.begin(), got.end(), piece.begin() + ev.nout);
-            log->debug("pieces: seed text \"{}\", seed {}; links near {} far {} long {}; {} pieces on {} points", text, pin.seed, c.near, c.far, c.lng,
+            log->debug("pieces{}: seed text \"{}\", seed {}; links near {} far {} long {}; {} pieces on {} points", m_steady ? " by places" : "", text, pin.seed, c.near, c.far, c.lng,
                        got.empty() ? 0 : 1 + *std::max_element(got.begin(), got.end()), m);
             save("piece", piece, {n});
         }
@@ -464,6 +468,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
     std::string m_dump;
     std::map<int, double> m_times;    // cluster_times: ident -> us
     Mlpr::InputSettings m_set;
+    bool m_steady{false};
     std::map<std::pair<int, int>, int> m_frame;    // APA and face -> entry of m_set.frames
     std::array<double, 7> m_class_weights{};
     ITensorForward::pointer m_forward;

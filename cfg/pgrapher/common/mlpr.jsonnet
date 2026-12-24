@@ -66,13 +66,14 @@ local wc = import 'wirecell.jsonnet';
 
     // The step 'mlpr' of the PR jobs (cm_by_name in pdhd/pr.jsonnet, protodunevd/pr.jsonnet, sbnd/clus.jsonnet).  dv: the job's detector
     // volumes object.  set: model and pairs (files of one training) are needed; device ('cpu'), lifetime_correction (true; false on data,
-    // Xin's O783), fixed_grid (false; true: the network's cells fixed to the detector), seed_text and dump are optional.  A key that is not known stops the compilation.
+    // Xin's O783), fixed_grid (false; true: the network's cells fixed to the detector), steady_pieces (false; true: the pieces depend on places only), seed_text and dump are optional.  A key that is not known stops the compilation.
     step(det, dv, set)::
-        local known = ['device', 'dump', 'fixed_grid', 'lifetime_correction', 'model', 'pairs', 'seed_text'];
+        local known = ['device', 'dump', 'fixed_grid', 'lifetime_correction', 'model', 'pairs', 'seed_text', 'steady_pieces'];
         assert std.isObject(set) && std.objectHas(set, 'model') && std.objectHas(set, 'pairs') : "the step 'mlpr' needs mlpr={model:, pairs:}";
         assert std.length(std.setDiff(std.objectFields(set), known)) == 0 : 'mlpr: unknown key among ' + std.toString(std.objectFields(set));
         $.points(det, dv, $.network(set.model, std.get(set, 'device', 'cpu'), 'mlpr'), set.pairs, name='pr', seed_text=std.get(set, 'seed_text', ''),
                  dump=std.get(set, 'dump', ''),
                  extra=(if std.get(set, 'lifetime_correction', true) then {} else { lifetime: $.no_lifetime_correction })
-                       + (if std.get(set, 'fixed_grid', false) then { fixed_grid: $.fixed_grid } else {})),
+                       + (if std.get(set, 'fixed_grid', false) then { fixed_grid: $.fixed_grid } else {})
+                       + (if std.get(set, 'steady_pieces', false) then { steady_pieces: true } else {})),
 }

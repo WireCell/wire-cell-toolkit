@@ -95,7 +95,8 @@ namespace WireCell::Clus::Mlpr {
     /// Near links: each point to its k nearest others closer than r (strictly, on squared distances): all first neighbours, points
     /// rising, then all second ones, and so on.  Links are directed, i -> j and j -> i both stand in the list.  The groups are not looked at.
     /// Among equally far points the search library's own order holds (Xin's O731).
-    Links near_links(const std::vector<Point3>& x, int k, double r);
+    /// steady: among equally far points the one with the lowest row, and the point itself is left out, not the first answer.
+    Links near_links(const std::vector<Point3>& x, int k, double r, bool steady = false);
 
     /// Far links: each point draws n_far numbers and picks members of its own box (side `box`, same group); pairs lo to hi mm
     /// apart are kept (both ends included), each once with i < j, sorted.  The draws are numpy's.
@@ -105,7 +106,7 @@ namespace WireCell::Clus::Mlpr {
     /// Long links: per point with `takes` set, the first k points of its group (also with `takes` set) at rmin <= d < rmax among its q
     /// nearest such points; each pair once with i < j, sorted.
     Links long_links(const std::vector<Point3>& x, const std::vector<int64_t>& group, const std::vector<char>& takes,
-                     double rmax = 100.0, int k = 8, int q = 32, double rmin = 10.0);
+                     double rmax = 100.0, int k = 8, int q = 32, double rmin = 10.0, bool steady = false);
 
     // ------------------------------------------------------------------ the pair network
 
@@ -150,6 +151,14 @@ namespace WireCell::Clus::Mlpr {
     /// appearance.  Only the grouping has a meaning, not the numbers.
     std::vector<int> watershed(int n, const std::vector<Bond>& sorted);
 
+    /// Far links like far_links(), the same number per point and just as random, but each draw depends on the seed and on places only: the boxes
+    /// are fixed to the detector, and a point more or less changes the draws of the few points that would take it.
+    Links steady_far_links(const std::vector<Point3>& x, const std::vector<int64_t>& group, uint32_t seed, int n_far = 8, double lo = 20.0,
+                           double hi = 50.0, double box = 100.0);
+
+    /// Rows in the order of their places: x, y, z in steps of 0.1 mm, so that the last digits have no effect.
+    std::vector<int> order_of_places(const std::vector<Point3>& x);
+
     // ------------------------------------------------------------------ all of it
 
     struct PieceInput {
@@ -159,6 +168,9 @@ namespace WireCell::Clus::Mlpr {
         std::vector<int> cls;                // class_of()
         std::vector<int> cluster;            // cluster number of the point tree
         uint32_t seed{0};
+        // The pieces depend on where the points are, not on their order: the points are taken in the order of their places, of equally distant
+        // neighbours the first ones in that order are taken, and the far links are steady_far_links().  Off: as the reference does it.
+        bool steady{false};
     };
     struct PieceCounts {
         size_t near{0}, far{0}, lng{0}, bonds{0};
