@@ -1,0 +1,45 @@
+// The external graph network inside the toolkit (pr_ml doc 109, port stages A to C): settings of S12 seed 2 and the component
+// ClusteringMlpr.  Nothing imports this file unless a job asks for the network => no existing configuration changes.
+//
+// The numbers belong to the network (frozen, Xin's O759) or to our simulation:
+//   unit             median charge per point in the training, one per detector.  Never compute it again.
+//   class_weights    the training log's, the first one replaced by 1
+//   lifetime, drift_volumes   pr_ml/s0/lifetime_r3.py and lifetime_xresp.tsv (cdf17bf6)
+//   extra_time       FD-HD only: 1.819 us off the network's x (Xin's O718)
+// The drift speed and the trigger offset are NOT here: the component takes them from the job's detector volumes.
+local wc = import 'wirecell.jsonnet';
+
+{
+    detectors: {
+        pdhd: { unit: 4175.9404296875, lifetime: 35.0 * wc.ms, drift_volumes: [{ dirx: 1, x_response: -3430.465 * wc.mm, x_anode: -3520.945 * wc.mm, x_cathode: -1.5875 * wc.mm }, { dirx: -1, x_response: -3716.335 * wc.mm, x_anode: -3625.855 * wc.mm, x_cathode: -7145.2125 * wc.mm }, { dirx: 1, x_response: 3716.335 * wc.mm, x_anode: 3625.855 * wc.mm, x_cathode: 7145.2125 * wc.mm }, { dirx: -1, x_response: 3430.465 * wc.mm, x_anode: 3520.945 * wc.mm, x_cathode: 1.5875 * wc.mm }] },
+        pdvd: { unit: 8626.2919921875, lifetime: 17.2 * wc.ms, drift_volumes: [{ dirx: 1, x_response: -3234.5 * wc.mm, x_anode: -3399.1 * wc.mm, x_cathode: -30 * wc.mm }, { dirx: -1, x_response: 3234.5 * wc.mm, x_anode: 3399.1 * wc.mm, x_cathode: 30 * wc.mm }] },
+        sbnd: { unit: 4521.4755859375, lifetime: 35.0 * wc.ms, drift_volumes: [{ dirx: 1, x_response: -1920.5 * wc.mm, x_anode: -2014.5 * wc.mm, x_cathode: -4.5 * wc.mm }, { dirx: -1, x_response: 1920.5 * wc.mm, x_anode: 2014.5 * wc.mm, x_cathode: 4.5 * wc.mm }] },
+        fdhd: { unit: 3333.17529296875, lifetime: 10.4 * wc.ms, drift_volumes: [{ dirx: 1, x_response: 130.0155 * wc.mm, x_anode: 39.5355 * wc.mm, x_cathode: 3629.1625 * wc.mm }, { dirx: -1, x_response: -130.0155 * wc.mm, x_anode: -39.5355 * wc.mm, x_cathode: -3629.1625 * wc.mm }], extra_time: 1.819 * wc.us },
+        fdvd: { unit: 6973.53076171875, lifetime: 10.4 * wc.ms, drift_volumes: [{ dirx: -1, x_response: 3069.7 * wc.mm, x_anode: 3234.3 * wc.mm, x_cathode: -3250 * wc.mm }] },
+    },
+    class_weights: [1.0, 0.6392187476158142, 50.60921859741211, 1.177954912185669, 3.3925018310546875, 7.972521781921387, 2.6894941329956055],
+
+    // The network as a service.  model: the exported module (e1.ts); device: "cpu", "gpu" or "gpuN".
+    network(model, device='cpu', name='mlpr'):: {
+        type: 'TorchTensorSetService',
+        name: name,
+        data: { model: model, device: device },
+    },
+
+    // The visitor.  dv: the job's detector volumes object, or its type:name.  forward: the object of network(), or null for the inputs only.
+    // pair_weights: file with the pair network, or null for no pieces.
+    points(det, dv, forward=null, pair_weights=null, name='mlpr', seed_text='', dump='', extra={}):: {
+        type: 'ClusteringMlpr',
+        name: name,
+        data: {
+            detector: det,
+            detector_volumes: if std.isString(dv) then dv else wc.tn(dv),
+            [if forward != null then 'forward']: wc.tn(forward),
+            [if forward != null then 'class_weights']: $.class_weights,
+            [if pair_weights != null then 'pair_weights']: pair_weights,
+            [if seed_text != '' then 'seed_text']: seed_text,
+            [if dump != '' then 'dump']: dump,
+        } + $.detectors[det] + extra,
+        uses: (if std.isString(dv) then [] else [dv]) + (if forward != null then [forward] else []),
+    },
+}
