@@ -315,8 +315,8 @@ void TaggerCheckNeutrino::configure(const WireCell::Configuration& config)
     // pr_ml doc 119: "" = legacy; acts only with pr_fit_only = "external"
     m_pr_external_path      = get(config, "pr_external_path",      m_pr_external_path);
     m_pr_external_path_step = get(config, "pr_external_path_step", m_pr_external_path_step);   // mm
-    if (!(m_pr_external_path.empty() || m_pr_external_path == "two_passes")) {
-        raise<ValueError>("TaggerCheckNeutrino: pr_external_path must be \"\" or \"two_passes\", not \"%s\"", m_pr_external_path);
+    if (!(m_pr_external_path.empty() || m_pr_external_path == "two_passes" || m_pr_external_path == "extra_round")) {
+        raise<ValueError>("TaggerCheckNeutrino: pr_external_path must be \"\", \"two_passes\" or \"extra_round\", not \"%s\"", m_pr_external_path);
     }
     if (!m_pr_external_path.empty() && !m_pr_external_vertex_hold) {
         raise<ValueError>("TaggerCheckNeutrino: pr_external_path needs pr_external_vertex_hold");
@@ -3761,7 +3761,7 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                 cov_defer_restore();
             } else {
                 auto eg = PR::read_external_graph(m_pr_external_graph);
-                if (!m_pr_external_path.empty()) {   // pr_ml doc 119 (default "" => skipped)
+                if (m_pr_external_path == "two_passes") {   // pr_ml doc 119 (default "" => skipped)
                     const auto tp0 = Clock::now();
                     const auto lines = external_free_fit(pattern_algos, *track_fitter, grouping, main_cluster, other_clusters, eg);
                     PR::ExternalPathStats ps;
@@ -3777,14 +3777,38 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                 for (const auto* c : grouping.children()) if (c != main_cluster) others.push_back(c);
                 auto st = PR::build_external_graph(pattern_algos, *pr_graph, *main_cluster, *track_fitter, m_dv, eg,
                                                    m_pr_external_max_med_dist * units::mm, others);
+                // pr_ml doc 119 (debug lines, with pr_external_path only): where every "hold" vertex of the file stands
+                auto say_places = [&](const std::vector<std::pair<int, PR::VertexPtr>>& held) {
+                    for (const auto& [id, v] : held) {
+                        SPDLOG_LOGGER_DEBUG(log, "EXTPATHEND vertex {} held {} at_mm {:.4f} {:.4f} {:.4f}", id, v->flag_fix() ? 1 : 0,
+                                            v->wcpt().point.x() / units::mm, v->wcpt().point.y() / units::mm, v->wcpt().point.z() / units::mm);
+                    }
+                };
                 // pr_ml doc 110 (pr_external_vertex_hold, default false)
                 auto hold_marked = [&](Facade::Cluster& c, const std::vector<std::pair<int, PR::VertexPtr>>& held, int is_main) {
                     if (held.empty()) return;
                     const auto hs = PR::hold_external_vertices(held, c, *track_fitter, m_dv);
                     SPDLOG_LOGGER_INFO(log, "EXTHOLD cluster {} main {} marked {} held {} outside {}",
                                        c.get_cluster_id(), is_main, hs.marked, hs.held, hs.outside);
+                    if (!m_pr_external_path.empty()) say_places(held);
                 };
-                if (m_pr_external_vertex_hold) hold_marked(*main_cluster, st.held, 1);
+                // pr_ml doc 119 (pr_external_path = "extra_round"): the ends are placed and held inside the cluster's first fit
+                const bool extra_round = m_pr_external_path == "extra_round";
+                auto hold_inside = [&](Facade::Cluster& c, const PR::ExternalGraphStats& s, int is_main) {
+                    if (s.held.empty() || s.seg_used == 0) return;
+                    track_fitter->set_extra_round([&, pc = &c, pst = &s, is_main]() {    // runs in the do_multi_tracking that follows
+                        PR::ExternalPathStats ps;
+                        const auto hs = PR::place_and_hold(eg, m_pr_external_path_step * units::mm, pst->used, pst->held, *pc, *track_fitter, m_dv, ps);
+                        SPDLOG_LOGGER_INFO(log, "EXTPATH mode {} step_mm {} stepped {} across {} no_fit {} no_line {} turned {} far {} short {} cluster {}",
+                                           m_pr_external_path, m_pr_external_path_step, ps.stepped, ps.across, ps.no_fit, ps.no_line, ps.turned,
+                                           ps.far, ps.short_, pc->get_cluster_id());
+                        SPDLOG_LOGGER_INFO(log, "EXTHOLD cluster {} main {} marked {} held {} outside {}",
+                                           pc->get_cluster_id(), is_main, hs.marked, hs.held, hs.outside);
+                        say_places(pst->held);
+                    });
+                };
+                if (extra_round) hold_inside(*main_cluster, st, 1);
+                else if (m_pr_external_vertex_hold) hold_marked(*main_cluster, st.held, 1);
                 if (st.seg_used > 0) {
                     track_fitter->do_multi_tracking(true, true, false, m_fit_exclusion, false, main_cluster);
                 }
@@ -3889,7 +3913,8 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                             if (!any) continue;
                             ++n_with;
                             auto sto = PR::build_external_graph_assigned(pattern_algos, *pr_graph, *c, *track_fitter, m_dv, eg, as, (int) k);
-                            if (m_pr_external_vertex_hold) hold_marked(*c, sto.held, 0);   // pr_ml doc 110
+                            if (extra_round) hold_inside(*c, sto, 0);   // pr_ml doc 119
+                            else if (m_pr_external_vertex_hold) hold_marked(*c, sto.held, 0);   // pr_ml doc 110
                             if (sto.seg_used > 0) {
                                 track_fitter->do_multi_tracking(true, true, false, m_fit_exclusion, false, c);
                                 fitted.push_back(c);

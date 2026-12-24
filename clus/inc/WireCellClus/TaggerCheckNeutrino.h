@@ -316,7 +316,9 @@ public:
         // pr_ml doc 119 (Xin's O781, O784): where the "hold" ends of the file stand (ExternalPath.h).  "" (default) = at the file's
         // position, as before.  "two_passes": the graph is fitted twice.  The first fit is free, on a graph and a fitter of its own
         // (external_free_fit); each held end then goes pr_external_path_step back along its track and across to the free fit's line; the
-        // second fit is the one that is published.  Needs pr_external_vertex_hold.  One line "EXTPATH ...".
+        // second fit is the one that is published.  "extra_round": one fit; the ends are placed by the same rule against the line
+        // that its own second round gave, held, and the second round is done once more (PR::place_and_hold).  Both need
+        // pr_external_vertex_hold.  One line "EXTPATH ..." ("extra_round": one per cluster with held ends).
         std::string m_pr_external_path{};
         double m_pr_external_path_step{0.0};             // mm; one number per detector
         double m_graph_endpoint_tol{0.3};          // cm

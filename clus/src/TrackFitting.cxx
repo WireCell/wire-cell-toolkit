@@ -11193,6 +11193,18 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
         traj_dump_fits("fit2");
         vtx_dump("fit2");
         det_fits("fit_2nd");
+        if (m_extra_round) {   // pr_ml doc 119 (set_extra_round; empty => skipped): the second round once more, after a change of the graph
+            const auto change = std::move(m_extra_round);
+            m_extra_round = nullptr;
+            change();
+            organize_segments_path_2nd(low_dis_limit, end_point_limit);
+            vtx_dump("org2");
+            form_map_graph(flag_exclusion, m_params.end_point_factor, m_params.mid_point_factor, m_params.nlevel, m_params.time_tick_cut, m_params.charge_cut);
+            multi_trajectory_fit(1, m_params.div_sigma, m_params.traj_tie_len_2nd * units::mm);
+            traj_dump_fits("fit2");
+            vtx_dump("fit2");
+            det_fits("fit_extra");
+        }
         // if (m_perf) std::cout << "do_multiple_tracking timing: second track fitting took " << DST_MS(DST_Clock::now() - t_dst).count() << " ms" << std::endl; t_dst = DST_Clock::now();
 
         // std::cout << "After second Fit " << std::endl;

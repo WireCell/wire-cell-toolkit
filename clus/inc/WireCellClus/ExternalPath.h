@@ -12,6 +12,7 @@
 #define WIRECELLCLUS_EXTERNALPATH
 
 #include "WireCellClus/ExternalGraph.h"
+#include "WireCellClus/ExternalVertex.h"
 
 #include <functional>
 #include <vector>
@@ -27,6 +28,7 @@ namespace WireCell::Clus::PR {
         int far{0};            // the shift would be above 10 mm
         int short_{0};         // the segment would be shorter than 30 mm
         int stepped{0};        // moved along the track before that
+        std::vector<int> not_across;    // the segments with a held end that was not moved across, once per such end
     };
 
     /// The fitted points of a segment of the file by its id; empty = none.
@@ -34,6 +36,17 @@ namespace WireCell::Clus::PR {
 
     /// A copy of the graph with its held ends in their places; vertices and segment points move together.
     ExternalGraph place_held_ends(const ExternalGraph& eg, double step, const FittedPoints& fitted, ExternalPathStats& stats);
+
+    /// The line made to end at p: what lies beyond its point nearest to p is dropped, then p.  front: its first point is that end.
+    std::vector<WireCell::Point> end_line_at(std::vector<WireCell::Point> line, bool front, const WireCell::Point& p);
+
+    /// pr_external_path = "extra_round": place_held_ends and the holds INSIDE a fit, between two of its rounds (TrackFitting::
+    /// set_extra_round).  `used` and `held` are those of the cluster's ExternalGraphStats; the lines are the segments' fitted points
+    /// at that moment.  A moved segment gets its new points as original points and as "main" cloud, as if it had been built from
+    /// them, and its fitted line cut at the new ends (its new points instead, where a held end was not moved across).
+    ExternalHoldStats place_and_hold(const ExternalGraph& eg, double step, const std::vector<std::pair<int, SegmentPtr>>& used,
+                                     const std::vector<std::pair<int, VertexPtr>>& held, Facade::Cluster& cluster, TrackFitting& tf,
+                                     IDetectorVolumes::pointer dv, ExternalPathStats& stats);
 
 }
 

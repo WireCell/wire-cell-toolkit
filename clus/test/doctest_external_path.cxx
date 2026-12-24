@@ -110,3 +110,42 @@ TEST_CASE("external path: places are rounded as in a graph file")
     CHECK(st.across == 2);
     CHECK(g.vertices[1].p.y() == 1.2346);
 }
+
+TEST_CASE("external path: a line is made to end at a place")
+{
+    const auto l = line(Point(0, 0, 0), Point(100, 0, 0));    // 21 points, every 5 mm
+    auto ordered = [](const Line& p) {
+        for (size_t i = 1; i < p.size(); ++i) CHECK((p[i] - p[i - 1]).dot(Vector(1, 0, 0)) > 0);
+    };
+    // it overshoots by 13 mm: the points beyond go
+    auto a = PR::end_line_at(l, false, Point(87, 1, 0));
+    CHECK(a.size() == 19);
+    near(a[17], 85, 0, 0);
+    near(a[18], 87, 1, 0);
+    ordered(a);
+    // it stops 20 mm short: nothing goes
+    a = PR::end_line_at(l, false, Point(120, 0, 0));
+    CHECK(a.size() == 22);
+    near(a[20], 100, 0, 0);
+    // it stops at the place, or a point stands there: no point twice
+    CHECK(PR::end_line_at(l, false, Point(100, 0, 0)).size() == 21);
+    CHECK(PR::end_line_at(l, false, Point(90.1, 0, 0)).size() == 19);
+    // the first point is the end
+    a = PR::end_line_at(l, true, Point(13, 1, 0));
+    CHECK(a.size() == 19);
+    near(a[0], 13, 1, 0);
+    near(a[1], 15, 0, 0);
+    ordered(a);
+    CHECK(PR::end_line_at({}, true, Point(1, 0, 0)).size() == 1);
+    CHECK(PR::end_line_at({Point(0, 0, 0)}, false, Point(1, 0, 0)).size() == 2);
+}
+
+TEST_CASE("external path: the segments with an end that was not moved across are named")
+{
+    PR::ExternalPathStats st;
+    PR::place_held_ends(track(), 0.0, gives(line(Point(20, 11, 0), Point(180, 11, 0))), st);
+    CHECK(st.not_across == std::vector<int>{7, 7});
+    PR::ExternalPathStats ok;
+    PR::place_held_ends(track(), 0.0, gives(line(Point(20, 1, 0), Point(180, 1, 0))), ok);
+    CHECK(ok.not_across.empty());
+}

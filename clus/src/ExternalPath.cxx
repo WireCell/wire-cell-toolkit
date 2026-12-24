@@ -1,6 +1,9 @@
 // pr_ml doc 119: see WireCellClus/ExternalPath.h.
 #include "WireCellClus/NeutrinoPatternBase.h"   // first: it has no include guard
 #include "WireCellClus/ExternalPath.h"
+#include "WireCellClus/PRSegment.h"
+#include "WireCellClus/PRSegmentFunctions.h"
+#include "WireCellClus/PRVertex.h"
 #include "WireCellUtil/Units.h"
 
 #include <Eigen/Dense>
@@ -170,6 +173,7 @@ PR::ExternalGraph PR::place_held_ends(const ExternalGraph& eg, double step, cons
             const Line q = k ? p : turned(p);    // the end stands last
             const auto f = frame(q);
             const auto [why, place] = across(q.back(), f, t);
+            const int before = stats.across;
             if (why == Why::NO_FIT) ++stats.no_fit;
             else if (why == Why::NO_LINE) ++stats.no_line;
             else if (why == Why::TURNED) ++stats.turned;
@@ -182,7 +186,96 @@ PR::ExternalGraph PR::place_held_ends(const ExternalGraph& eg, double step, cons
                 keep(p);
                 v[k]->p = k ? s.pts.back() : s.pts.front();
             }
+            if (stats.across == before) stats.not_across.push_back(s.id);
         }
     }
     return out;
+}
+
+std::vector<Point> PR::end_line_at(std::vector<Point> line, bool front, const Point& p)
+{
+    if (line.empty()) return {p};
+    if (front) std::reverse(line.begin(), line.end());    // the end stands last
+    // the nearest place on the line: piece `at` (from point at-1 to point at), `best` away
+    size_t at = 0;
+    double best = (line[0] - p).magnitude(), left = 0;    // left: from point at-1 to that place
+    for (size_t i = 1; i < line.size(); ++i) {
+        const Vector d = line[i] - line[i - 1];
+        const double l = d.magnitude();
+        const double x = l > 0 ? std::clamp((p - line[i - 1]).dot(d) / l, 0.0, l) : 0.0;
+        const double r = l > 0 ? (line[i - 1] + d * (x / l) - p).magnitude() : (line[i] - p).magnitude();
+        if (r <= best) {
+            best = r;
+            at = i;
+            left = x;
+        }
+    }
+    // the points before that place stay, and one at it unless it is as good as p; the first point always stays
+    size_t n = at;
+    if (at > 0 && left >= (line[at] - line[at - 1]).magnitude() && best > NEAR) ++n;
+    else if (n > 1 && left < NEAR) --n;
+    line.resize(std::max<size_t>(n, 1));
+    line.push_back(p);
+    if (front) std::reverse(line.begin(), line.end());
+    return line;
+}
+
+PR::ExternalHoldStats PR::place_and_hold(const ExternalGraph& eg, double step, const std::vector<std::pair<int, SegmentPtr>>& used,
+                                         const std::vector<std::pair<int, VertexPtr>>& held, Facade::Cluster& cluster, TrackFitting& tf,
+                                         IDetectorVolumes::pointer dv, ExternalPathStats& stats)
+{
+    std::map<int, SegmentPtr> seg;
+    for (const auto& [id, s] : used) seg[id] = s;
+    std::map<int, VertexPtr> vtx;
+    for (const auto& [id, v] : held) vtx[id] = v;
+    std::map<int, int> uses;    // in the whole file
+    for (const auto& s : eg.segments) {
+        ++uses[s.v0];
+        ++uses[s.v1];
+    }
+    ExternalGraph mine;
+    mine.vertices = eg.vertices;
+    for (auto& v : mine.vertices) v.hold = v.hold && uses[v.id] == 1;
+    for (const auto& s : eg.segments) {
+        if (seg.count(s.id)) mine.segments.push_back(s);
+    }
+    auto line = [&](int id) {
+        Line p;
+        for (const auto& f : seg.at(id)->fits()) p.push_back(f.point);
+        return p;
+    };
+    const auto moved = place_held_ends(mine, step, line, stats);
+
+    std::map<int, const ExternalGraph::Vtx*> at;
+    for (const auto& v : moved.vertices) at[v.id] = &v;
+    for (const auto& s : moved.segments) {
+        const bool h[2] = {at.at(s.v0)->hold, at.at(s.v1)->hold};
+        if (!h[0] && !h[1]) continue;
+        auto& sg = *seg.at(s.id);
+        Line p = line(s.id);
+        if (p.size() < 2) p = s.pts;
+        const bool own = std::find(stats.not_across.begin(), stats.not_across.end(), s.id) != stats.not_across.end();
+        const Point ends[2] = {h[0] ? s.pts.front() : p.front(), h[1] ? s.pts.back() : p.back()};
+        if (own) p = s.pts;
+        if (own || h[0]) p = end_line_at(p, true, ends[0]);
+        if (own || h[1]) p = end_line_at(p, false, ends[1]);
+        std::vector<Fit> fits;
+        for (const auto& x : p) {
+            Fit f;
+            f.point = x;
+            fits.push_back(f);
+        }
+        std::vector<WCPoint> w;
+        for (const auto& x : s.pts) {
+            WCPoint c;
+            c.point = x;
+            w.push_back(c);
+        }
+        sg.fits(fits).wcpts(w);
+        create_segment_point_cloud(seg.at(s.id), s.pts, dv, "main");
+        for (int k : {0, 1}) {
+            if (h[k]) vtx.at(k ? s.v1 : s.v0)->wcpt().point = ends[k];
+        }
+    }
+    return hold_external_vertices(held, cluster, tf, dv);
 }

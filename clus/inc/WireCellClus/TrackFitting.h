@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <array>
+#include <functional>
 #include <cstdint>
 
 
@@ -1100,6 +1101,11 @@ namespace WireCell::Clus {
         std::string m_path_debug_tag{"-"};
         void do_multi_tracking(bool flag_dQ_dx_fit_reg= true, bool flag_dQ_dx_fit= true, bool flag_force_load_data = false, bool flag_exclusion =false, bool flag_hack = false, Facade::Cluster* cluster_filter = nullptr);
 
+        /// pr_ml doc 119 (pr_external_path = "extra_round"): the NEXT do_multi_tracking calls `change` once, after the fit of its
+        /// second round, and then does the second round once more.  `change` may move and hold vertices and set the segments' points.
+        /// Never called => no code path.
+        void set_extra_round(std::function<void()> change) { m_extra_round = std::move(change); }
+
 
         
 
@@ -1378,6 +1384,8 @@ namespace WireCell::Clus {
         // m_examine_record is on, read by the TRAJTIE line of multi_trajectory_fit; no result depends on it.
         bool m_examine_record{false};
         std::vector<char> m_examine_put_back;
+
+        std::function<void()> m_extra_round;   // pr_ml doc 119: set_extra_round; empty = legacy
 
         // pr_ml O310 vertex dump (debug only, env WCT_VTX_DUMP=<path>; unset => no code path): every vertex's fit point and
         // original point, and every segment's end vertices and end fit points, with graph indices, at the start of
