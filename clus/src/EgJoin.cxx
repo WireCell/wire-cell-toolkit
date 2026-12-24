@@ -3,11 +3,14 @@
 
 #include "EgPrivate.h"
 
+#include "WireCellUtil/Exceptions.h"
+
 #include <algorithm>
 #include <numeric>
 #include <queue>
 #include <tuple>
 
+using namespace WireCell;
 using namespace WireCell::Clus;
 using namespace WireCell::Clus::Eg;
 
@@ -103,7 +106,7 @@ namespace {
             }
             for (int k : cand) {
                 bool good = true;
-                for (int p = 0; p < 3 && good; ++p) good = t[p].nearest({ev.X[rows[k]].x, view.c[p][rows[k]], 0}).first <= R_2D;
+                for (int p = 0; p < 3 && good; ++p) good = !above(t[p].nearest({ev.X[rows[k]].x, view.c[p][rows[k]], 0}).first, R_2D);
                 if (good) found.push_back(k);
             }
         }
@@ -193,7 +196,7 @@ namespace {
             int f = -1;
             double far = -1;
             for (int m : mem) {
-                if (std::isfinite(reach.d[m]) && near[m] > far) {
+                if (std::isfinite(reach.d[m]) && above(near[m], far)) {
                     far = near[m];
                     f = m;
                 }
@@ -201,7 +204,7 @@ namespace {
             std::vector<int> q;
             if (f >= 0) {
                 q = reach.walk(f);
-                if (!(dist(X[f], X[q.back()]) >= R_EXP + L_SEG)) q.clear();   // b2_branch_ok
+                if (!(!below(dist(X[f], X[q.back()]), R_EXP + L_SEG))) q.clear();   // b2_branch_ok
             }
             if (q.empty()) {   // refused: the group is left as it is
                 for (int m : mem) expl[m] = 1;
@@ -235,7 +238,7 @@ namespace {
         std::set<int> seen;
         for (const auto& x : resample(P, 2.0)) {
             const auto [d, j] = t.nearest(x);
-            if (d <= R_OWN && seen.insert(rows[j]).second) out.push_back(rows[j]);
+            if (!above(d, R_OWN) && seen.insert(rows[j]).second) out.push_back(rows[j]);
         }
         return out;
     }
@@ -285,7 +288,7 @@ namespace {
                 for (const auto& u : parts) {
                     if (pc.of[u[0]] != s.piece || static_cast<int>(u.size()) < BS_MINPTS) continue;
                     int near = 0;
-                    for (double d : to_line(take(ev.X, u), s.P)) near += d <= R_OWN;
+                    for (double d : to_line(take(ev.X, u), s.P)) near += !above(d, R_OWN);
                     if (near > most) {
                         most = near;
                         rows_ = &u;
@@ -311,7 +314,7 @@ namespace {
             const Tree tfine(fine);
             std::vector<char> guard(ev.X.size(), 0);
             const auto dtr = to_line(Xu, trunk);
-            for (size_t i = 0; i < rows.size(); ++i) guard[rows[i]] = sfine[tfine.nearest(Xu[i]).second] < BS_GUARD && dtr[i] <= R_OWN;
+            for (size_t i = 0; i < rows.size(); ++i) guard[rows[i]] = below(sfine[tfine.nearest(Xu[i]).second], BS_GUARD) && !above(dtr[i], R_OWN);
             const double Lt = arc(trunk).back();
 
             auto ways = body_ways(rows, all.part(rows), ev, view, pc.of, sd, guard);
@@ -380,7 +383,7 @@ namespace {
                 std::vector<Vec3> x;
                 std::vector<double> q;
                 for (size_t i = 0; i < Xu.size(); ++i) {
-                    if (t.nearest(Xu[i]).first > R_OWN) {
+                    if (above(t.nearest(Xu[i]).first, R_OWN)) {
                         x.push_back(Xu[i]);
                         q.push_back(qu[i]);
                     }
@@ -430,8 +433,8 @@ namespace {
             bool any = false;
             int last = -1;
             for (size_t i = 0; i < P.size(); ++i) {
-                if (!(tin.nearest(P[i]).first <= 6.0)) continue;
-                if (last >= 0 && static_cast<int>(i) - last > 1 && c[i] - c[last] > 10.0) {
+                if (above(tin.nearest(P[i]).first, 6.0)) continue;
+                if (last >= 0 && static_cast<int>(i) - last > 1 && above(c[i] - c[last], 10.0)) {
                     std::fill(cut.begin() + last + 1, cut.begin() + i, 1);
                     any = true;
                 }
@@ -460,7 +463,7 @@ namespace {
         for (size_t i = 0; i < out.size(); ++i) {
             if (type(out[i]) != LE) continue;
             const auto it = best.find(out[i].piece);
-            if (it == best.end() || length(out[i].P) > length(out[it->second].P)) best[out[i].piece] = i;
+            if (it == best.end() || above(length(out[i].P), length(out[it->second].P))) best[out[i].piece] = i;
         }
         segs.clear();
         for (size_t i = 0; i < out.size(); ++i) {
@@ -476,10 +479,10 @@ namespace {
         const auto c = arc(P);
         if (P.size() < 2 || c.back() <= 1e-9) return {};
         if (at_end) {
-            const int k = static_cast<int>(std::upper_bound(c.begin(), c.end(), c.back() - std::min(20.0, c.back())) - c.begin()) - 1;
+            const int k = static_cast<int>(std::upper_bound(c.begin(), c.end(), c.back() - std::min(20.0, c.back()) + tie()) - c.begin()) - 1;
             return unit(P.back() - P[std::max(k, 0)]);
         }
-        const size_t k = std::lower_bound(c.begin(), c.end(), std::min(20.0, c.back())) - c.begin();
+        const size_t k = std::lower_bound(c.begin(), c.end(), std::min(20.0, c.back()) - tie()) - c.begin();
         return unit(P[0] - P[std::min(k, P.size() - 1)]);
     }
 
@@ -611,7 +614,7 @@ namespace {
             const int a = loc[ev.a[k]], b = loc[ev.b[k]];
             if (a < 0 || b < 0 || a == b) continue;
             const double w = dist(g.X[a], g.X[b]);
-            if (w > 10.0) continue;
+            if (above(w, 10.0)) continue;
             g.nb[a].emplace_back(b, w);
             g.nb[b].emplace_back(a, w);
         }
@@ -640,10 +643,18 @@ namespace {
             const auto [d, u] = h.top();
             h.pop();
             if (!done.insert(u).second) continue;
+            if (tie() > 0 && r.from[u] >= 0) {   // of all ways that are as short: straight from the end, else over the lowest number
+                int& f = r.from[u];
+                for (const auto& [v, w] : g.nb[u]) {
+                    if (v < f && done.count(v) && r.d[v] + w <= d + tie()) f = v;
+                }
+                const double straight = dist(g.X[u], x);
+                if (!above(straight, 6.0) && straight <= d + tie()) f = -1;
+            }
             for (const auto& [v, w] : g.nb[u]) {
                 const double nd = d + w;
                 const auto it = r.d.find(v);
-                if (nd <= 30.0 && (it == r.d.end() || nd < it->second)) {
+                if (!above(nd, 30.0) && (it == r.d.end() || nd < it->second)) {
                     r.d[v] = nd;
                     r.from[v] = u;
                     h.emplace(nd, v);
@@ -708,7 +719,11 @@ namespace {
             struct Cand {
                 double T;
                 int i, e, j, p;
-                bool operator<(const Cand& o) const { return std::tie(T, i, e, j, p) < std::tie(o.T, o.i, o.e, o.j, o.p); }
+                bool operator<(const Cand& o) const
+                {
+                    if (below(T, o.T)) return true;
+                    return !below(o.T, T) && std::tie(i, e, j, p) < std::tie(o.i, o.e, o.j, o.p);
+                }
             };
             Cand best{INF, 0, 0, 0, 0};
             const Reach* way = nullptr;
@@ -727,7 +742,7 @@ namespace {
                             if (segs[i].piece >= 0 && segs[i].piece == segs[j].piece) continue;   // "samepiece"
                             if (segs[i].kind == SHOWER && segs[j].kind == SHOWER) continue;        // "emem"
                             const Cand c{d + dist(g.X[p], ap[m]), i, e, j, p};
-                            if (c.T <= 30.0 && c < best) {
+                            if (!above(c.T, 30.0) && c < best) {
                                 best = c;
                                 way = &it->second;
                             }
@@ -774,6 +789,17 @@ namespace {
 
 }  // namespace
 
+namespace {
+    File build_as_is(const Event& ev, bool spread)
+    {
+        const Places pl = places(ev, spread);
+        const Pieces pc = pieces(ev);
+        File f = write(joined(first_graph(ev, pl, pc), ev, pl, pc), ev);
+        mark_fit(f);
+        return f;
+    }
+}  // namespace
+
 // fx_fix
 Graph Eg::joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc)
 {
@@ -789,11 +815,61 @@ Graph Eg::joined(const Graph& g0, const Event& ev, const Places& pl, const Piece
     return G;
 }
 
-Eg::File Eg::build(const Event& ev)
+Eg::File Eg::build(const Event& ev, const Steady& steady)
 {
-    const Places pl = places(ev);
-    const Pieces pc = pieces(ev);
-    File f = write(joined(first_graph(ev, pl, pc), ev, pl, pc), ev);
-    mark_fit(f);
-    return f;
+    if (!(steady.tie >= 0)) raise<ValueError>("external graph builder: a tie of %f mm", steady.tie);
+    const Tie tie(steady.tie);
+    return steady.tie > 0 ? build_as_is(ordered(ev, steady.tie), steady.places) : build_as_is(ev, steady.places);
+}
+
+Eg::File Eg::build(const Event& ev) { return build(ev, Steady{}); }
+
+// the points' own order; along each axis the positions are numbered, those within `mm` of the one before share a number
+Eg::Event Eg::ordered(const Event& ev, double mm, std::vector<int>* was)
+{
+    const size_t n = ev.X.size();
+    std::vector<int> o(n);
+    std::iota(o.begin(), o.end(), 0);
+    std::array<std::vector<int>, 3> at;
+    for (int k = 0; k < 3; ++k) {
+        auto x = [&](int i) { return k == 0 ? ev.X[i].x : k == 1 ? ev.X[i].y : ev.X[i].z; };
+        auto by = o;
+        std::sort(by.begin(), by.end(), [&](int i, int j) { return x(i) < x(j); });
+        at[k].resize(n);
+        for (size_t i = 0, num = 0; i < n; ++i) {
+            if (i > 0 && x(by[i]) - x(by[i - 1]) > mm) ++num;
+            at[k][by[i]] = static_cast<int>(num);
+        }
+    }
+    auto key = [&](int i) {
+        return std::make_tuple(at[0][i], at[1][i], at[2][i], ev.cluster[i], ev.wpid[i], ev.wire[0][i], ev.wire[1][i], ev.wire[2][i], ev.q[i], ev.score[i]);
+    };
+    std::stable_sort(o.begin(), o.end(), [&](int i, int j) { return key(i) < key(j); });
+    std::vector<int> to(n);
+    for (size_t i = 0; i < n; ++i) to[o[i]] = static_cast<int>(i);
+    Event r;
+    r.X = take(ev.X, o);
+    r.in = take(ev.in, o);
+    r.cluster = take(ev.cluster, o);
+    r.cls = take(ev.cls, o);
+    r.piece = take(ev.piece, o);
+    r.score = take(ev.score, o);
+    r.away = take(ev.away, o);
+    r.q = take(ev.q, o);
+    r.wpid = take(ev.wpid, o);
+    for (int k = 0; k < 3; ++k) r.wire[k] = take(ev.wire[k], o);
+    std::map<int, int> num;
+    for (size_t i = 0; i < n; ++i) {
+        if (r.in[i] && r.piece[i] >= 0) r.piece[i] = num.emplace(r.piece[i], static_cast<int>(num.size())).first->second;
+    }
+    std::vector<std::pair<int, int>> e;
+    e.reserve(ev.a.size());
+    for (size_t k = 0; k < ev.a.size(); ++k) e.push_back(std::minmax(to[ev.a[k]], to[ev.b[k]]));
+    std::sort(e.begin(), e.end());
+    for (const auto& [a, b] : e) {
+        r.a.push_back(a);
+        r.b.push_back(b);
+    }
+    if (was) *was = std::move(o);
+    return r;
 }

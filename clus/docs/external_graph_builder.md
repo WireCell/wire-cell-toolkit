@@ -29,11 +29,22 @@ Numbers below: wcp-porting-validation, pr_ml/docs, 117_results (d117_egbuild_RES
 | file | vertices, segments, clumps of shower charge, and the marks | `EgWrite.cxx` |
 
 - The marks: `"fit"` on a vertex that the vertex fit should place, `"hold"` on a free track end 30 mm and more from the other end (`hold_ends`).
-- **It has no other options.** It is the port of a frozen Python program with its adopted choices, the start rule S1 among them.
+- It is the port of a frozen Python program with its adopted choices, the start rule S1 among them. Its only options are the steady rules below.
 - **Ties:** of two equally short ways, or two equally near points, the lower number wins. Python takes what its library gives. That is the only difference in the code.
 - It uses the wire numbers that the toolkit stored with each point, and computes no wire position.
 
 **Agreement:** with the same rule for ties in Python every step gives Python's result on 199 of 199 events. The places come from a small fit that two libraries stop at slightly different points (below 0.001 mm mostly). On 800 validation events the final reading does not change: 1 event of 800 differs in one of five rows.
+
+## Steady rules (`steady: true` in the set `eg_build`; off by default)
+
+The image points stand on a lattice, so equal lengths are common. Without these rules the last digit, or the order in which the points come, decides which of two equal ways is taken.
+
+| option of `ClusteringEgBuild` | value of `steady` | what it does |
+|---|---|---|
+| `tie` | 0.001 mm | lengths this near count as equal. The points are first put in an order of their own, by position; at a tie the first one wins. A length within `tie` of a limit counts as inside |
+| `spread_places` | true | a key point's place is fitted only along the directions in which the points around it spread by more than 0.1 mm. Often they stand on one line, and the distances then fix no more than a circle around it |
+
+Share of the graphs' length that ends up more than 1 mm elsewhere, 199 events: points in another order 13.5 % to 0.00 %; last digits changed 0.80 % to 0.01 %. **On changes the graphs:** 16 % of the length moves once. The final reading on 800 validation events has no row worse beyond its limit (117_results/d117_steady_RESULT_r1.md). Off: the 800 graphs are byte for byte those of before.
 
 ## The path of held track ends (`pr_external_path`)
 
@@ -67,6 +78,6 @@ A held end goes a fixed step back along its track (`pr_external_path_step`, one 
 ## Known issues
 
 - Charge is lost where the path puts an end farther out (about 0.04 of the measured charge on 519 protons); the cause was not found.
-- The places of key points move by up to about 1 mm in rare events when the last digits of the input change.
+- The places of key points move by up to about 1 mm in rare events when the last digits of the input change. The steady rules cure it.
 - `flag_shower` is 0 in every row of the fit file: the external path stops before any particle typing. The type of a segment stands in the graph file.
 - The log line `EXTGRAPH` counts the segments of the main cluster only, although all clusters are fitted. Count the lines `EXTSEG` instead, or add `used` of `EXTGRAPH` (main cluster) and `segments_used` of `EXTALL` (all other clusters): the sum is the whole event.

@@ -72,7 +72,8 @@ namespace WireCell::Clus::Eg {
         std::vector<Line> clumps;
     };
 
-    Places places(const Event& ev);
+    /// spread: a place moves only along the directions in which the points around the peak spread (Steady::places)
+    Places places(const Event& ev, bool spread = false);
     /// throws ValueError for a graph point without a piece, or a piece over two clusters or class groups
     Pieces pieces(const Event& ev);
     /// tracks, objects and their joins (the reference's G0)
@@ -88,8 +89,19 @@ namespace WireCell::Clus::Eg {
     /// the text of the graph file (ExternalGraph.h, version 1)
     std::string to_json(const File& f);
 
+    /// Rules for the cases that the last digit or the order of the points decides (Xin's O803).  Off = the reference
+    struct Steady {
+        double tie{0};      // mm; > 0: lengths this near count as equal (Eg::Tie), and the points are put in an order of their own first
+        bool places{false}; // a key point's place is fitted only along the directions in which its points spread
+    };
+    /// The same event with its points and edges in an order that does not depend on the one they came in, nor on the last digits: by x, y, z,
+    /// where positions within `mm` along an axis are one; then by cluster number.  Pieces are renumbered by their first point.
+    /// was: gets the old number of every point
+    Event ordered(const Event& ev, double mm, std::vector<int>* was = nullptr);
+
     /// all of it
     File build(const Event& ev);
+    File build(const Event& ev, const Steady& steady);
 
 }  // namespace WireCell::Clus::Eg
 

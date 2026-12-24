@@ -44,7 +44,7 @@ namespace {
         double best = -INF;
         for (size_t i = 0; i < d.size(); ++i) {
             const double v = std::isfinite(d[i]) && (!allowed || (*allowed)[i]) ? d[i] : -1.0;
-            if (v > best) {
+            if (above(v, best)) {
                 best = v;
                 k = static_cast<int>(i);
             }
@@ -63,14 +63,14 @@ namespace {
             if (std::isfinite(d)) fin.push_back(d);
         }
         const double ext = dist(X[farthest(dd, nullptr)], X[f0]);
-        const int nb = static_cast<int>(std::max(2.0, std::min(static_cast<double>(fin.size() / 3), ext / 10.0)));
+        const int nb = static_cast<int>(std::max(2.0, std::min(static_cast<double>(fin.size() / 3), (ext + tie()) / 10.0)));
         std::vector<double> qs;
         for (int k = 0; k <= nb; ++k) qs.push_back(quantile(fin, k == nb ? 1.0 : k * (1.0 / nb)));
         std::vector<Vec3> sum(nb);
         std::vector<int> num(nb, 0);
         for (size_t i = 0; i < X.size(); ++i) {
             if (!std::isfinite(dd[i])) continue;
-            const int b = std::clamp(static_cast<int>(std::upper_bound(qs.begin(), qs.end(), dd[i]) - qs.begin()) - 1, 0, nb - 1);
+            const int b = std::clamp(static_cast<int>(std::upper_bound(qs.begin(), qs.end(), dd[i] + tie()) - qs.begin()) - 1, 0, nb - 1);
             sum[b] = sum[b] + X[i];
             ++num[b];
         }
@@ -122,15 +122,15 @@ namespace {
             double val = 0;
             for (const auto& [v, s] : snap) {
                 const double d = dist(X[e], PL[v]);
-                if (v != skip && d <= 15.0 && (best < 0 || d < val)) {
+                if (v != skip && !above(d, 15.0) && (best < 0 || below(d, val))) {
                     best = v;
                     val = d;
                 }
             }
             if (best >= 0) return best;
             for (const auto& [v, s] : snap) {
-                if (v == skip || !(dist(X[e], PL[v]) <= 45.0) || !std::isfinite(D[s]) || !(D[s] >= D[e])) continue;
-                if (best < 0 || D[s] > val) {
+                if (v == skip || above(dist(X[e], PL[v]), 45.0) || !std::isfinite(D[s]) || below(D[s], D[e])) continue;
+                if (best < 0 || above(D[s], val)) {
                     best = v;
                     val = D[s];
                 }
@@ -153,7 +153,7 @@ namespace {
         for (const auto& [v, s] : snap) {
             if (v == v0 || v == v1) continue;
             const auto [d, j] = pt.nearest(PL[v]);
-            if (d <= 10.0) vn.add(p[j], v);
+            if (!above(d, 10.0)) vn.add(p[j], v);
             else off.push_back(v);
         }
         for (int v : off) {
@@ -166,7 +166,7 @@ namespace {
                 const auto s = arc(take(X, p));
                 size_t cut = 1;
                 while (cut < p.size() && vn.get(p[cut]) < 0) ++cut;
-                if (cut + 1 < p.size() && s[cut] <= 15.0) p.erase(p.begin(), p.begin() + cut);
+                if (cut + 1 < p.size() && !above(s[cut], 15.0)) p.erase(p.begin(), p.begin() + cut);
             }
             if (side) std::reverse(p.begin(), p.end());
         }
@@ -184,7 +184,7 @@ namespace {
             const Vec3 d = p[i + 1] - p[i];
             const double t = std::clamp(dot(x - p[i], d) / std::max(dot(d, d), 1e-12), 0.0, 1.0);
             const Vec3 q = p[i] + t * d;
-            if (dist(q, x) < best) {
+            if (below(dist(q, x), best)) {
                 best = dist(q, x);
                 k = i;
                 tk = t;
@@ -203,10 +203,10 @@ namespace {
     Vec3 before_end(const Line& p, const std::vector<double>& c, bool at_end, double mm)
     {
         if (at_end) {
-            const int k = static_cast<int>(std::upper_bound(c.begin(), c.end(), c.back() - std::min(mm, c.back())) - c.begin()) - 1;
+            const int k = static_cast<int>(std::upper_bound(c.begin(), c.end(), c.back() - std::min(mm, c.back()) + tie()) - c.begin()) - 1;
             return p[std::min<size_t>(std::max(k, 0), p.size() - 1)];
         }
-        const size_t k = std::lower_bound(c.begin(), c.end(), std::min(mm, c.back())) - c.begin();
+        const size_t k = std::lower_bound(c.begin(), c.end(), std::min(mm, c.back()) - tie()) - c.begin();
         return p[std::min(k, p.size() - 1)];
     }
 
@@ -274,12 +274,12 @@ namespace {
             if (out[i].v0 >= 0 || out[i].v1 >= 0) continue;
             Line oth;
             for (size_t j = 0; j < out.size(); ++j) {
-                if (j != i && !drop[j] && out[j].piece == out[i].piece && L[j] > L[i]) append(oth, S[j]);
+                if (j != i && !drop[j] && out[j].piece == out[i].piece && above(L[j], L[i])) append(oth, S[j]);
             }
             if (oth.empty()) continue;
             const Tree t(oth);
             int near = 0;
-            for (const auto& x : S[i]) near += t.nearest(x).first <= 6;
+            for (const auto& x : S[i]) near += !above(t.nearest(x).first, 6);
             if (static_cast<double>(near) / S[i].size() >= 0.9) drop[i] = 1;
         }
         std::vector<Segment> keep;
@@ -305,7 +305,7 @@ namespace {
                 int& key = at_end ? s.v1 : s.v0;
                 if (key >= 0 || te.ball(x, 1.0).size() > 1) continue;
                 const auto [d, j] = tu.nearest(x);
-                if (d > 15) continue;
+                if (above(d, 15)) continue;
                 const Vec3 u = x - before_end(P, arc(P), at_end, 20.0), w = VP[uv[j]] - x;
                 const double nu = norm(u);
                 if (d > 5.0 && (nu < 1e-6 || dot(u, w) / (nu * d) < 0.5)) continue;
@@ -445,28 +445,28 @@ namespace {
             size_t k = 0, j = 0;
             for (size_t i = 0; i < X.size(); ++i) {
                 const auto [d, m] = tt.nearest(X[i]);
-                if (d < best) {
+                if (below(d, best)) {
                     best = d;
                     k = i;
                     j = m;
                 }
             }
-            if (best <= R_ATT) {
+            if (!above(best, R_ATT)) {
                 V = tpts[j];
                 start = X[k];
             }
         }
         Line path;
         if (t == STUB || t == DELTA || t == MICHEL) {
-            if (ext >= L_SEG && V) path = slab_path(X, q, start, X[far_from(start)], 1e9, 0);
-            else if (ext >= L_SEG && t != MICHEL) path = slab_path(X, q, X[e0], X[e1], 1e9, 0);
+            if (!below(ext, L_SEG) && V) path = slab_path(X, q, start, X[far_from(start)], 1e9, 0);
+            else if (!below(ext, L_SEG) && t != MICHEL) path = slab_path(X, q, X[e0], X[e1], 1e9, 0);
         }
-        else if (rows.size() >= 20 && ext >= 30.0) {   // a shower, or a piece of low energy
-            if (!V) start = near_place[rows[e0]] >= near_place[rows[e1]] ? X[e0] : X[e1];
+        else if (rows.size() >= 20 && !below(ext, 30.0)) {   // a shower, or a piece of low energy
+            if (!V) start = !below(near_place[rows[e0]], near_place[rows[e1]]) ? X[e0] : X[e1];
             std::vector<char> near;
             int n = 0;
             for (const auto& x : X) {
-                near.push_back(dist(x, start) <= TRUNK);
+                near.push_back(!above(dist(x, start), TRUNK));
                 n += near.back();
             }
             if (n >= 3) path = slab_path(X, q, start, weighted_mean(X, q, near), TRUNK, 0);
@@ -480,7 +480,7 @@ namespace {
         std::vector<Vec3> rest;
         std::vector<double> qr;
         for (size_t i = 0; i < X.size(); ++i) {
-            if (d[i] > R_OWN) {
+            if (above(d[i], R_OWN)) {
                 rest.push_back(X[i]);
                 qr.push_back(q[i]);
             }
@@ -543,7 +543,7 @@ Graph Eg::first_graph(const Event& ev, const Places& places, const Pieces& pc)
                 int best = -1;
                 for (int i : cnd) {
                     if (core && !(dc[i] <= 5.0)) continue;
-                    if (best < 0 || dist(X[i], PL[v]) < dist(X[best], PL[v])) best = i;
+                    if (best < 0 || below(dist(X[i], PL[v]), dist(X[best], PL[v]))) best = i;
                 }
                 inc[u][static_cast<int>(v)] = best;
             }
@@ -632,7 +632,7 @@ Graph Eg::first_graph(const Event& ev, const Places& places, const Pieces& pc)
         }
         Line path;
         int v = -1;
-        if (!vs.empty() && (t == STUB || t == DELTA || t == MICHEL) && ext >= L_SEG) {
+        if (!vs.empty() && (t == STUB || t == DELTA || t == MICHEL) && !below(ext, L_SEG)) {
             std::tuple<bool, double> best;
             for (int w : vs) {   // a place at a track first, then the nearest
                 double d = INF;
@@ -645,7 +645,7 @@ Graph Eg::first_graph(const Event& ev, const Places& places, const Pieces& pc)
             }
             path = slab_path(Xu, qu, PL[v], Xu[far_from(PL[v])], INF, 24);
         }
-        else if (!vs.empty() && t == SHOWER && rows.size() >= 20 && ext >= 30.0) {
+        else if (!vs.empty() && t == SHOWER && rows.size() >= 20 && !below(ext, 30.0)) {
             std::tuple<bool, double, double, int> best;
             for (int w : vs) {   // be_bsc_pick, the start rule S1: a place at a track, then the highest score, then the nearest to an end
                 const std::tuple<bool, double, double, int> key{!at_track.count(w), -places.score[w], std::min(dist(Xu[e0], PL[w]), dist(Xu[e1], PL[w])), w};
@@ -665,7 +665,7 @@ Graph Eg::first_graph(const Event& ev, const Places& places, const Pieces& pc)
         std::vector<Vec3> rest;
         std::vector<double> qr;
         for (size_t i = 0; i < Xu.size(); ++i) {
-            if (d[i] > R_OWN) {
+            if (above(d[i], R_OWN)) {
                 rest.push_back(Xu[i]);
                 qr.push_back(qu[i]);
             }
@@ -690,7 +690,7 @@ Graph Eg::first_graph(const Event& ev, const Places& places, const Pieces& pc)
         if (ends.count(x) || at_track.count(v) || n_used(v) < 1) continue;
         const double d = dist(X[x], PL[v]);
         const auto it = best.find(v);
-        if (it == best.end() || d < it->second.first) best[v] = {d, x};
+        if (it == best.end() || below(d, it->second.first)) best[v] = {d, x};
     }
     std::set<int> br = ends;
     std::map<int, int> soft;   // node -> place
@@ -768,7 +768,7 @@ Graph Eg::first_graph(const Event& ev, const Places& places, const Pieces& pc)
     }
     std::vector<int> far;   // points of track pieces more than 20 mm from every track
     for (int r : rt) {
-        if (!is_small[r] && (tt.empty() || tt.nearest(X[r]).first > 20)) far.push_back(r);
+        if (!is_small[r] && (tt.empty() || above(tt.nearest(X[r]).first, 20))) far.push_back(r);
     }
     append(G.clumps, clump_centres(take(X, far), take(ev.q, far)));
 

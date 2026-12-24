@@ -56,8 +56,76 @@ namespace {
         }
     };
 
+    // The same, but the place moves only along the directions in which the points spread by more than 0.1 mm.  Around a peak on a thin track
+    // the points often stand on one line: the distances then fix no more than a circle around it, and the last digit chose the point on it.
+    struct Spread {
+        using Scalar = double;
+        enum { InputsAtCompileTime = Eigen::Dynamic, ValuesAtCompileTime = Eigen::Dynamic };
+        using InputType = Eigen::VectorXd;
+        using ValueType = Eigen::VectorXd;
+        using JacobianType = Eigen::MatrixXd;
+
+        const Rings& f;
+        Vec3 a;               // the peak
+        Eigen::MatrixXd B;    // the directions, as columns
+
+        int inputs() const { return static_cast<int>(B.cols()); }
+        int values() const { return f.values(); }
+        Vec3 at(const InputType& u) const
+        {
+            const Eigen::Vector3d x = B * u;
+            return a + Vec3{x[0], x[1], x[2]};
+        }
+        int operator()(const InputType& u, ValueType& r) const
+        {
+            const Vec3 y = at(u);
+            Eigen::VectorXd x(3);
+            x << y.x, y.y, y.z;
+            return f(x, r);
+        }
+        int df(const InputType& u, JacobianType& J) const
+        {
+            const Vec3 y = at(u);
+            for (size_t i = 0; i < f.p.size(); ++i) {
+                const Vec3 v = y - f.p[i];
+                const double n = norm(v);
+                for (int j = 0; j < B.cols(); ++j) {
+                    J(i, j) = n > 1e-9 ? f.w[i] * (v.x * B(0, j) + v.y * B(1, j) + v.z * B(2, j)) / n : 0.0;
+                }
+            }
+            return 1;
+        }
+    };
+    // false: no direction, or the solver did not end well
+    bool spread_place(const Rings& f, const Vec3& a, Vec3& y)
+    {
+        Eigen::Vector3d m = Eigen::Vector3d::Zero();
+        for (const auto& p : f.p) m += Eigen::Vector3d(p.x, p.y, p.z);
+        m /= static_cast<double>(f.p.size());
+        Eigen::Matrix3d C = Eigen::Matrix3d::Zero();
+        for (const auto& p : f.p) {
+            const Eigen::Vector3d v = Eigen::Vector3d(p.x, p.y, p.z) - m;
+            C += v * v.transpose();
+        }
+        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(Eigen::Matrix3d(C / static_cast<double>(f.p.size())));
+        std::vector<int> use;
+        for (int k = 2; k >= 0; --k) {
+            if (es.eigenvalues()[k] > 0.1 * 0.1) use.push_back(k);
+        }
+        if (use.empty()) return false;
+        Spread s{f, a, Eigen::MatrixXd(3, use.size())};
+        for (size_t j = 0; j < use.size(); ++j) s.B.col(j) = es.eigenvectors().col(use[j]);
+        Eigen::VectorXd u = Eigen::VectorXd::Zero(use.size());
+        Eigen::LevenbergMarquardt<Spread> lm(s);
+        lm.parameters.ftol = lm.parameters.xtol = lm.parameters.gtol = 1e-10;
+        lm.parameters.maxfev = 1000;
+        const int info = lm.minimize(u);
+        y = s.at(u);
+        return info > 0 && info != Eigen::LevenbergMarquardtSpace::TooManyFunctionEvaluation;
+    }
+
     // tb_tri
-    Line pointed_places(const Event& ev, const std::vector<int>& rows, const std::vector<int>& peaks)
+    Line pointed_places(const Event& ev, const std::vector<int>& rows, const std::vector<int>& peaks, bool spread)
     {
         Line out = take(ev.X, peaks);
         std::vector<int> cand;
@@ -68,7 +136,7 @@ namespace {
         const Tree t(take(ev.X, cand));
         for (size_t j = 0; j < peaks.size(); ++j) {
             const Vec3 a = ev.X[peaks[j]];
-            const auto nb = t.ball(a, 8.0);
+            const auto nb = t.ball(a, spread ? 8.01 : 8.0);   // on the lattice points at just 8 mm are common
             if (nb.size() < 3) continue;
             Rings f;
             for (int k : nb) {
@@ -76,6 +144,11 @@ namespace {
                 f.p.push_back(ev.X[cand[k]]);
                 f.d.push_back(5.0 * std::sqrt(-2.0 * std::log(s)));
                 f.w.push_back(std::sqrt(s));
+            }
+            if (spread) {
+                Vec3 y;
+                if (spread_place(f, a, y) && dist(y, a) <= 12.0) out[j] = y;
+                continue;
             }
             Eigen::VectorXd x(3);
             x << a.x, a.y, a.z;
@@ -96,7 +169,7 @@ namespace {
 }  // namespace
 
 // ks_decode, t_nms, tb_merge
-Places Eg::places(const Event& ev)
+Places Eg::places(const Event& ev, bool spread)
 {
     std::vector<int> rows, high;
     for (size_t i = 0; i < ev.X.size(); ++i) {
@@ -116,7 +189,7 @@ Places Eg::places(const Event& ev)
     }
     Places out;
     if (peaks.empty()) return out;
-    const Line loc = pointed_places(ev, rows, peaks);
+    const Line loc = pointed_places(ev, rows, peaks, spread);
     // places within 10 mm become one: that of the highest score
     std::vector<int> a, b;
     for (const auto& [i, j] : Tree(loc).pairs(10.0)) {
@@ -254,7 +327,7 @@ std::vector<Vec3> Eg::clump_centres(const std::vector<Vec3>& X, const std::vecto
 {
     std::map<std::array<long, 3>, std::pair<Vec3, double>> cells;
     for (size_t i = 0; i < X.size(); ++i) {
-        auto& [s, W] = cells[{std::lround(std::floor(X[i].x / GRID)), std::lround(std::floor(X[i].y / GRID)), std::lround(std::floor(X[i].z / GRID))}];
+        auto& [s, W] = cells[{cell_number(X[i].x, GRID), cell_number(X[i].y, GRID), cell_number(X[i].z, GRID)}];
         const double w = std::max(q[i], 1.0);
         s = s + w * X[i];
         W += w;
@@ -288,8 +361,8 @@ Line Eg::slab_path(const std::vector<Vec3>& X, const std::vector<double>& q, con
     for (size_t i = 0; i < X.size(); ++i) {
         const Vec3 v = X[i] - start;
         const double t = dot(v, ax);
-        if (!(t > 3.0 && t <= lmax && norm(v - t * ax) <= R_CORE)) continue;
-        auto& [s, W] = slabs[std::lround(std::floor(t / 6.0))];
+        if (!(above(t, 3.0) && !above(t, lmax) && !above(norm(v - t * ax), R_CORE))) continue;
+        auto& [s, W] = slabs[cell_number(t, 6.0)];
         const double w = std::max(q[i], 1.0);
         s = s + w * X[i];
         W += w;
@@ -311,7 +384,7 @@ Line Eg::trunk_path(const std::vector<Vec3>& X, const std::vector<double>& q, co
     std::vector<char> near(X.size(), 0);
     int n = 0;
     for (size_t i = 0; i < X.size(); ++i) {
-        near[i] = dist(X[i], pl) <= TRUNK;
+        near[i] = !above(dist(X[i], pl), TRUNK);
         n += near[i];
     }
     if (n < 3) return {};
@@ -331,7 +404,7 @@ Line Eg::trunk_path(const std::vector<Vec3>& X, const std::vector<double>& q, co
 Line Eg::with_start(const Line& p, const Vec3& x)
 {
     size_t i = 0;
-    while (i + 1 < p.size() && dist(p[i], x) <= 3.0) ++i;
+    while (i + 1 < p.size() && !above(dist(p[i], x), 3.0)) ++i;
     if (i + 1 == p.size() && dist(p[i], x) <= 1e-6) return Line(p.begin() + i, p.end());
     Line out{x};
     out.insert(out.end(), p.begin() + i, p.end());
