@@ -35,7 +35,7 @@ Numbers below: wcp-porting-validation, pr_ml/docs, 117_results (d117_egbuild_RES
 
 **Agreement:** with the same rule for ties in Python every step gives Python's result on 199 of 199 events. The places come from a small fit that two libraries stop at slightly different points (below 0.001 mm mostly). On 800 validation events the final reading does not change: 1 event of 800 differs in one of five rows.
 
-## Steady rules (`steady: true` in the set `eg_build`; off by default)
+## Steady rules (on by default in the set `eg_build` since 24 December 2026; `steady: false` switches them off)
 
 The image points stand on a lattice, so equal lengths are common. Without these rules the last digit, or the order in which the points come, decides which of two equal ways is taken.
 

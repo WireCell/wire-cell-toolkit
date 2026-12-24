@@ -317,6 +317,7 @@ void TaggerCheckNeutrino::configure(const WireCell::Configuration& config)
     m_pr_external_path_step = get(config, "pr_external_path_step", m_pr_external_path_step);   // mm
     m_pr_external_path_low_charge = get(config, "pr_external_path_low_charge", m_pr_external_path_low_charge);   // electrons per mm
     m_pr_external_path_low_step   = get(config, "pr_external_path_low_step",   m_pr_external_path_low_step);     // mm
+    m_pr_external_steady = get(config, "pr_external_steady", m_pr_external_steady);
     m_pr_external_whole_event = get(config, "pr_external_whole_event", m_pr_external_whole_event);
     m_pr_external_selected_only = get(config, "pr_external_selected_only", m_pr_external_selected_only);
     if (m_pr_external_whole_event && m_pr_external_selected_only) {
@@ -893,6 +894,9 @@ void TaggerCheckNeutrino::configure(const WireCell::Configuration& config)
     if (!m_trackfitting_config_file.empty()) {
         load_trackfitting_config(m_trackfitting_config_file);
     }
+    if (m_pr_external_steady && m_pr_fit_only == "external") {
+        m_track_fitter->set_parameter("steady", 1.0);   // pr_ml doc 117 (O821): after the file, so that the file need not name it
+    }
 
     NeedDV::configure(config);
     NeedPCTS::configure(config);
@@ -1054,6 +1058,7 @@ Configuration TaggerCheckNeutrino::default_configuration() const
     cfg["pr_external_path_step"]    = m_pr_external_path_step;     // mm
     cfg["pr_external_path_low_charge"] = m_pr_external_path_low_charge;   // pr_ml doc 119: electrons per mm; 0 = every end takes the step
     cfg["pr_external_path_low_step"]   = m_pr_external_path_low_step;     // mm
+    cfg["pr_external_steady"]       = m_pr_external_steady;        // pr_ml doc 117 (O821): false = the track fit's parameter file decides
     cfg["pr_external_whole_event"]  = m_pr_external_whole_event;   // pr_ml doc 117: false = the candidates selected by flash, as before
     cfg["pr_external_selected_only"] = m_pr_external_selected_only;   // pr_ml doc 117 (O780): false = every cluster, as before
     cfg["pr_external_vertex_hold"]  = m_pr_external_vertex_hold;   // pr_ml doc 110: false = legacy ("hold" marks in the file have no effect)
