@@ -260,6 +260,43 @@ TEST_CASE("eg build: with a tie width the graph depends neither on the order of 
     CHECK_THROWS_AS(Eg::build(e, Eg::Steady{-1, false}), ValueError);
 }
 
+TEST_CASE("eg build: a large shower without a start gets side branches only with body_any")
+{
+    // a slab of shower points on a lattice of 5 mm, 400 x 200 mm, one piece
+    auto slab = [](bool start) {
+        std::vector<std::pair<Eg::Vec3, Eg::Vec3>> lines;
+        for (int k = 0; k <= 40; ++k) lines.push_back({{0, 5.0 * k, 0}, {400, 5.0 * k, 0}});
+        auto e = event(lines, std::vector<int>(lines.size(), 3));
+        std::fill(e.piece.begin(), e.piece.end(), 0);
+        std::fill(e.away.begin(), e.away.end(), 1.0f);
+        if (start) key(e, {0, 100, 0});
+        return e;
+    };
+    auto worst = [](const Eg::Event& e, const Eg::File& f) {    // the farthest a point lies from a line
+        Eg::Line l;
+        for (const auto& s : f.segments) {
+            for (const auto& x : Eg::resample(s.pts, 1)) l.push_back(x);
+        }
+        REQUIRE(!l.empty());
+        const Eg::Tree t(l);
+        double w = 0;
+        for (const auto& x : e.X) w = std::max(w, t.nearest(x).first);
+        return w;
+    };
+    const auto e = slab(false), s = slab(true);
+    const int n = static_cast<int>(e.X.size());
+    Eg::Steady off{1e-3, true}, on{1e-3, true}, large{1e-3, true};
+    CHECK(off.body_any == 0);
+    on.body_any = n;
+    large.body_any = n + 1;
+    const auto a = Eg::build(e, off), b = Eg::build(e, on);
+    CHECK(worst(e, a) > 100);    // one short line
+    CHECK(worst(e, b) < 100);
+    CHECK(b.segments.size() > a.segments.size());
+    CHECK(Eg::to_json(Eg::build(e, large)) == Eg::to_json(a));    // the part is too small
+    CHECK(Eg::to_json(Eg::build(s, on)) == Eg::to_json(Eg::build(s, off)));    // with a start: as before
+}
+
 TEST_CASE("eg build: points outside the graph take no part, an empty event gives an empty graph")
 {
     auto e = event({{{0, 0, 0}, {300, 0, 0}}}, {1});

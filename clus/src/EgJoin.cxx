@@ -267,7 +267,7 @@ namespace {
         return out;
     }
 
-    void shower_bodies(Graph& G, const Event& ev, const Places& places, const Pieces& pc)
+    void shower_bodies(Graph& G, const Event& ev, const Places& places, const Pieces& pc, int body_any)
     {
         const auto tp = point_types(pc);
         const View view = view_of(ev);
@@ -283,10 +283,11 @@ namespace {
         std::set<int> done;
         for (const auto& s : G.segs) {
             const std::vector<int>* rows_ = nullptr;
-            if (shower(s) && s.v0 >= 0 && s.P.size() >= 2) {   // a trunk: its part is the one with the most points within 8 mm
+            if (shower(s) && (s.v0 >= 0 || body_any > 0) && s.P.size() >= 2) {   // a trunk: its part is the one with the most points within 8 mm
+                const int least = s.v0 >= 0 ? BS_MINPTS : std::max(BS_MINPTS, body_any);
                 int most = -1;
                 for (const auto& u : parts) {
-                    if (pc.of[u[0]] != s.piece || static_cast<int>(u.size()) < BS_MINPTS) continue;
+                    if (pc.of[u[0]] != s.piece || static_cast<int>(u.size()) < least) continue;
                     int near = 0;
                     for (double d : to_line(take(ev.X, u), s.P)) near += !above(d, R_OWN);
                     if (near > most) {
@@ -374,7 +375,7 @@ namespace {
                 }
             }
             // the shower's old clumps (points off the trunk as it was first made) make way for those off all its lines
-            const Line g = s.v0 < static_cast<int>(places.p.size()) ? trunk_path(Xu, qu, places.p[s.v0]) : Line{};
+            const Line g = s.v0 < 0 ? trunk : s.v0 < static_cast<int>(places.p.size()) ? trunk_path(Xu, qu, places.p[s.v0]) : Line{};
             if (g.size() < 2) continue;
             auto left_over = [&](const std::vector<Line>& L) {
                 Line pts;
@@ -790,21 +791,21 @@ namespace {
 }  // namespace
 
 namespace {
-    File build_as_is(const Event& ev, bool spread)
+    File build_as_is(const Event& ev, bool spread, int body_any)
     {
         const Places pl = places(ev, spread);
         const Pieces pc = pieces(ev);
-        File f = write(joined(first_graph(ev, pl, pc), ev, pl, pc), ev);
+        File f = write(joined(first_graph(ev, pl, pc), ev, pl, pc, body_any), ev);
         mark_fit(f);
         return f;
     }
 }  // namespace
 
 // fx_fix
-Graph Eg::joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc)
+Graph Eg::joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc, int body_any)
 {
     Graph G = g0;
-    shower_bodies(G, ev, pl, pc);
+    shower_bodies(G, ev, pl, pc, body_any);
     std::vector<Vec3> in;
     for (size_t i = 0; i < ev.X.size(); ++i) {
         if (ev.in[i]) in.push_back(ev.X[i]);
@@ -819,7 +820,7 @@ Eg::File Eg::build(const Event& ev, const Steady& steady)
 {
     if (!(steady.tie >= 0)) raise<ValueError>("external graph builder: a tie of %f mm", steady.tie);
     const Tie tie(steady.tie);
-    return steady.tie > 0 ? build_as_is(ordered(ev, steady.tie), steady.places) : build_as_is(ev, steady.places);
+    return steady.tie > 0 ? build_as_is(ordered(ev, steady.tie), steady.places, steady.body_any) : build_as_is(ev, steady.places, steady.body_any);
 }
 
 Eg::File Eg::build(const Event& ev) { return build(ev, Steady{}); }

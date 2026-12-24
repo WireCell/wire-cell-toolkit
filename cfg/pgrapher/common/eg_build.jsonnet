@@ -7,6 +7,8 @@
 //   path         where a free track end stands: 'two_passes' (default) or 'extra_round' (ExternalPath.h); '' = at the network's key point
 //   select       which clusters are fitted.  'event' (default): all, in one fit.  'flash': those whose matched flash lies in the job's beam
 //                window (TaggerCheckNeutrino's own selection), for SBND on data (Xin's O780).  Not tested with two bundles in the window
+//   bodies       'all': a shower part of 1000 points and more gets side branches also when the network's start score stayed below the cut;
+//                default '' = only parts with a start
 //   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm; far detectors);
 //                default '' = every end takes the detector's step
 //   steady       true: of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
@@ -24,8 +26,9 @@ local wc = import 'wirecell.jsonnet';
 
     checked(set)::
         assert std.isObject(set) && std.objectHas(set, 'graph') : "the step 'eg_build' needs eg_build={graph:}";
-        assert std.length(std.setDiff(std.objectFields(set), ['ends', 'graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
+        assert std.length(std.setDiff(std.objectFields(set), ['bodies', 'ends', 'graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
         assert std.member(['event', 'flash'], std.get(set, 'select', 'event')) : "eg_build: select is 'event' or 'flash'";
+        assert std.member(['', 'all'], std.get(set, 'bodies', '')) : "eg_build: bodies is '' or 'all'";
         assert std.member(['', 'charge'], std.get(set, 'ends', '')) : "eg_build: ends is '' or 'charge'";
         assert std.get(set, 'ends', '') == '' || std.get(set, 'path', 'two_passes') == 'two_passes' : "eg_build: ends='charge' needs path='two_passes'";
         set,
@@ -33,7 +36,8 @@ local wc = import 'wirecell.jsonnet';
     step(set, name='pr'):: {
         type: 'ClusteringEgBuild',
         name: name,
-        data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', false) then { tie: 0.001 * wc.mm, spread_places: true } else {}),
+        data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', false) then { tie: 0.001 * wc.mm, spread_places: true } else {})
+              + (if std.get(set, 'bodies', '') == 'all' then { body_any: 1000 } else {}),
     },
 
     // added to the data of TaggerCheckNeutrino: the settings of the reference fits (d119_reffit_r3_page.md).  The parameters of the track fit
