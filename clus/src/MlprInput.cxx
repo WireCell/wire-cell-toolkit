@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace WireCell;
 using namespace WireCell::Clus;
@@ -24,6 +25,24 @@ double Mlpr::median_of(std::vector<double> v)
     return (*std::max_element(v.begin(), mid) + *mid) / 2.0;
 }
 
+// The positions for the cells, counted from a fixed place of the detector near the median, and one row more: a point far outside, on a corner
+// of the coarsest cells.  The network counts its cells from the lowest one, which is this one now.  It lies out of reach of all points.
+static void fix_grid(Mlpr::NetworkInput& in, const std::array<std::vector<double>, 3>& pos, const Mlpr::FixedGrid& grid)
+{
+    const size_t n = in.size();
+    const int far = 16;    // coarsest cells between it and the lowest point
+    in.f.resize((n + 1) * Mlpr::n_columns, 0.0f);
+    in.x.resize((n + 1) * 3);
+    in.extra = 1;
+    for (int a = 0; a < 3; ++a) {
+        const double from = std::floor(in.median[a] / grid.coarsest) * grid.coarsest + grid.offset;
+        float low = std::numeric_limits<float>::max();
+        for (size_t i = 0; i < n; ++i) low = std::min(low, in.x[3 * i + a] = static_cast<float>((pos[a][i] - from) / 1000.0));
+        const double corner = (std::floor(low * 1000.0 / grid.coarsest) - far) * grid.coarsest;
+        in.x[3 * n + a] = static_cast<float>((corner + 0.5 * grid.cell) / 1000.0);    // the middle of the cell: no rounding can move it
+    }
+}
+
 Mlpr::NetworkInput Mlpr::network_input(const InputPoints& pts, const InputSettings& cfg)
 {
     const size_t n = pts.size();
@@ -35,6 +54,9 @@ Mlpr::NetworkInput Mlpr::network_input(const InputPoints& pts, const InputSettin
     for (const auto& f : cfg.frames) moving = moving && f.speed > 0;
     if (!(moving && cfg.lifetime > 0 && cfg.unit > 0) || cfg.volumes.empty()) {
         raise<ValueError>("Mlpr::network_input: speed, lifetime, unit and the drift volumes must be given");
+    }
+    if (cfg.grid.on() && !(cfg.grid.cell > 0 && cfg.grid.coarsest >= cfg.grid.cell)) {
+        raise<ValueError>("Mlpr::network_input: a fixed grid needs its cell, not larger than the coarsest one");
     }
     NetworkInput out;
     if (n == 0) return out;
@@ -96,5 +118,6 @@ Mlpr::NetworkInput Mlpr::network_input(const InputPoints& pts, const InputSettin
         f[13] = static_cast<float>(pts.dirx[i]);
         f[14 + static_cast<int>(cfg.detector)] = 1.0f;
     }
+    if (cfg.grid.on()) fix_grid(out, pos, cfg.grid);
     return out;
 }
