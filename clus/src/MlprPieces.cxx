@@ -335,34 +335,115 @@ Mlpr::PairNet::PairNet(std::array<Layer, 3> layers, int dim)
     if (nin != 1) raise<ValueError>("Mlpr::PairNet: %d outputs, not 1", nin);
 }
 
+// Two short loops hold most of the pair network's time.  On x86 they are compiled a second time for AVX2 and the processor chooses.  Without
+// fused multiply-add (AVX2 alone does not switch it on) both versions round alike, so the numbers do not depend on the machine.
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#define MLPR_CLONES __attribute__((target_clones("avx2", "default"), optimize("O3")))
+#else
+#define MLPR_CLONES
+#endif
+#ifdef __clang__
+#define MLPR_PICK(a, b, i, j, k, l) __builtin_shufflevector(a, b, i, j, k, l)
+#else
+#define MLPR_PICK(a, b, i, j, k, l) __builtin_shuffle(a, b, Four_l{i, j, k, l})
+#endif
+
 namespace {
     // The exact GELU, x * Phi(x), about eight times faster than through std::erf: Phi from a table with step 1/64 and its Taylor series to the
     // sixth power.  The series' error is below 1e-17; Phi differs from 0.5 * (1 + erf(x / sqrt 2)) by its rounding only (2e-16).
-    class Gelu {
-      public:
-        Gelu()
-          : m_c(2 * n_half + 1)
-        {
-            for (int a = -n_half; a <= n_half; ++a) {
-                const double t = a / 64.0, p = std::exp(-0.5 * t * t) / std::sqrt(2.0 * M_PI), t2 = t * t;
-                m_c[a + n_half] = {0.5 * std::erfc(-t / std::sqrt(2.0)), p,         -p * t / 2.0, p * (t2 - 1.0) / 6.0, -p * t * (t2 - 3.0) / 24.0,
-                                   p * (t2 * (t2 - 6.0) + 3.0) / 120.0,  -p * t * (t2 * (t2 - 10.0) + 15.0) / 720.0};
+    constexpr int gelu_half = 545;    // 8.5 * 64 + 1
+    std::vector<double> gelu_table()
+    {
+        std::vector<double> c;
+        for (int a = -gelu_half; a <= gelu_half; ++a) {
+            const double t = a / 64.0, p = std::exp(-0.5 * t * t) / std::sqrt(2.0 * M_PI), t2 = t * t;
+            for (double v : {0.5 * std::erfc(-t / std::sqrt(2.0)), p, -p * t / 2.0, p * (t2 - 1.0) / 6.0, -p * t * (t2 - 3.0) / 24.0,
+                             p * (t2 * (t2 - 6.0) + 3.0) / 120.0, -p * t * (t2 * (t2 - 10.0) + 15.0) / 720.0, 0.0}) {
+                c.push_back(v);
             }
         }
-        double operator()(double x) const
-        {
-            if (!(x > -8.5)) return x < -8.5 ? 0.0 * x : x;    // not a number stays one
-            if (x > 8.5) return x;
-            const int a = static_cast<int>(x * 64.0 + n_half + 0.5);
-            const auto& c = m_c[a];
-            const double d = x - (a - n_half) / 64.0;
-            return x * (c[0] + d * (c[1] + d * (c[2] + d * (c[3] + d * (c[4] + d * (c[5] + d * c[6]))))));
-        }
+        return c;
+    }
 
-      private:
-        static constexpr int n_half = 545;    // 8.5 * 64 + 1
-        std::vector<std::array<double, 7>> m_c;
-    };
+    typedef double Four __attribute__((vector_size(32), aligned(8)));    // four numbers at a time
+    typedef long long Four_l __attribute__((vector_size(32)));
+    typedef int Four_i __attribute__((vector_size(16)));
+
+    inline double gelu_one(double x, const double* table)
+    {
+        if (!(x > -8.5)) return x < -8.5 ? 0.0 * x : x;    // not a number stays one
+        if (x > 8.5) return x;
+        const int a = static_cast<int>(x * 64.0 + gelu_half + 0.5);
+        const double* c = table + 8L * a;
+        const double d = x - (a - gelu_half) / 64.0;
+        return x * (c[0] + d * (c[1] + d * (c[2] + d * (c[3] + d * (c[4] + d * (c[5] + d * c[6]))))));
+    }
+
+    MLPR_CLONES void gelu(double* v, long n, const double* table)
+    {
+        long i = 0;
+        for (; i + 4 <= n; i += 4) {
+            Four& y = *reinterpret_cast<Four*>(v + i);
+            const Four x = y, lo = {-8.5, -8.5, -8.5, -8.5}, hi = {8.5, 8.5, 8.5, 8.5};
+            y = x > lo ? x : lo;    // inside the table; not a number becomes -8.5 here and is put back below
+            y = y < hi ? y : hi;
+            const Four_i a = __builtin_convertvector(y * 64.0 + (gelu_half + 0.5), Four_i);
+            const Four d = y - (__builtin_convertvector(a, Four) - double(gelu_half)) * 0.015625;
+            const double* t[4] = {table + 8L * a[0], table + 8L * a[1], table + 8L * a[2], table + 8L * a[3]};
+            Four c[8];    // c[k] = coefficient k of the four numbers: two 4 x 4 blocks turned
+            for (int h = 0; h < 8; h += 4) {
+                const Four r0 = *reinterpret_cast<const Four*>(t[0] + h), r1 = *reinterpret_cast<const Four*>(t[1] + h);
+                const Four r2 = *reinterpret_cast<const Four*>(t[2] + h), r3 = *reinterpret_cast<const Four*>(t[3] + h);
+                const Four a0 = MLPR_PICK(r0, r1, 0, 4, 2, 6), a1 = MLPR_PICK(r0, r1, 1, 5, 3, 7);
+                const Four b0 = MLPR_PICK(r2, r3, 0, 4, 2, 6), b1 = MLPR_PICK(r2, r3, 1, 5, 3, 7);
+                c[h] = MLPR_PICK(a0, b0, 0, 1, 4, 5);
+                c[h + 1] = MLPR_PICK(a1, b1, 0, 1, 4, 5);
+                c[h + 2] = MLPR_PICK(a0, b0, 2, 3, 6, 7);
+                c[h + 3] = MLPR_PICK(a1, b1, 2, 3, 6, 7);
+            }
+            const Four z = x * (c[0] + d * (c[1] + d * (c[2] + d * (c[3] + d * (c[4] + d * (c[5] + d * c[6]))))));
+            const Four low = x < lo ? 0.0 * x : x;    // x itself above 8.5 and if it is not a number, a zero below -8.5
+            y = ((x >= lo) & (x <= hi)) ? z : low;
+        }
+        for (; i < n; ++i) v[i] = gelu_one(v[i], table);
+    }
+
+    // out[r][o] = sum over k of a[r][k] * w[k][o] + b[o], the sum taken with rising k.  Eight outputs of four
+    // rows run at a time; the last one to three rows one by one, the last outputs beyond a multiple of 8 too.
+    template <int Rows>
+    inline __attribute__((always_inline)) void times_rows(const double* a, long n_in, const double* w, long n_out, const double* b, double* out)
+    {
+        long o = 0;
+        for (; o + 8 <= n_out; o += 8) {
+            Four s[Rows][2] = {};
+            const double* v = w + o;
+            for (long k = 0; k < n_in; ++k, v += n_out) {
+                const Four w0 = *reinterpret_cast<const Four*>(v), w1 = *reinterpret_cast<const Four*>(v + 4);
+                for (int r = 0; r < Rows; ++r) {
+                    const double t = a[r * n_in + k];
+                    const Four x = {t, t, t, t};
+                    s[r][0] += x * w0;
+                    s[r][1] += x * w1;
+                }
+            }
+            for (int r = 0; r < Rows; ++r) {
+                for (int q = 0; q < 8; ++q) out[r * n_out + o + q] = s[r][q / 4][q % 4] + b[o + q];
+            }
+        }
+        for (; o < n_out; ++o) {
+            for (int r = 0; r < Rows; ++r) {
+                double t = 0;
+                for (long k = 0; k < n_in; ++k) t += a[r * n_in + k] * w[k * n_out + o];
+                out[r * n_out + o] = t + b[o];
+            }
+        }
+    }
+    MLPR_CLONES void times(const double* a, long rows, long n_in, const double* w, long n_out, const double* b, double* out)
+    {
+        long r = 0;
+        for (; r + 4 <= rows; r += 4) times_rows<4>(a + r * n_in, n_in, w, n_out, b, out + r * n_out);
+        for (; r < rows; ++r) times_rows<1>(a + r * n_in, n_in, w, n_out, b, out + r * n_out);
+    }
 }  // namespace
 
 // The first layer's input of a pair is (p_i, p_j, p_i - p_j, p_i * p_j, s).  With its weights (A, B, C, D, S) the layer gives
@@ -374,7 +455,7 @@ std::vector<double> Mlpr::PairNet::p_cut(const std::vector<double>& pp, const st
     using Matrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
     using MapM = Eigen::Map<const Matrix>;
     using MapV = Eigen::Map<const Eigen::RowVectorXd>;
-    static const Gelu gelu;
+    static const std::vector<double> table = gelu_table();
     clear_wide_registers();
     if (pp.size() != xnet.size() * m_dim) raise<ValueError>("Mlpr::PairNet: %d pair numbers for %d points", pp.size(), xnet.size());
     std::vector<double> out(links.size());
@@ -390,26 +471,54 @@ std::vector<double> Mlpr::PairNet::p_cut(const std::vector<double>& pp, const st
     const size_t chunk = 1024;
     const MapM points(pp.data(), xnet.size(), dim);
     const Matrix as_first = points * first, as_second = points * second;
-    Matrix product(chunk, dim), ds(chunk, 3), h(2 * chunk, h0);    // rows 0 .. m-1: (i, j), rows m .. 2m-1: (j, i)
-    for (size_t c = 0; c < links.size(); c += chunk) {
-        const Eigen::Index m = std::min(chunk, links.size() - c);
+    // Near links stand in the list in both directions; the second one takes the number of the first.
+    std::vector<int> only, twin(links.size(), -1);
+    {
+        std::vector<int> start(xnet.size() + 1, 0), at;
+        for (int i : links.i) ++start[i + 1];
+        std::partial_sum(start.begin(), start.end(), start.begin());
+        at = start;
+        std::vector<int> by(links.size());
+        for (size_t e = 0; e < links.size(); ++e) by[at[links.i[e]]++] = e;
+        for (size_t e = 0; e < links.size(); ++e) {
+            const int i = links.i[e], j = links.j[e];
+            if (i > j) {
+                for (int q = start[j]; q < start[j + 1]; ++q) {
+                    if (links.j[by[q]] == i) {
+                        twin[e] = by[q];
+                        break;
+                    }
+                }
+            }
+            if (twin[e] < 0) only.push_back(e);
+        }
+    }
+    const std::vector<double> none(h0, 0.0);
+    Matrix product(chunk, dim), ds(chunk, 3), same(chunk, h0), other(chunk, h0), h(2 * chunk, h0), g(2 * chunk, w1.cols());    // rows 0 .. m-1: (i, j), rows m .. 2m-1: (j, i)
+    for (size_t c = 0; c < only.size(); c += chunk) {
+        const Eigen::Index m = std::min(chunk, only.size() - c);
         for (Eigen::Index a = 0; a < m; ++a) {
-            const int i = links.i[c + a], j = links.j[c + a];
+            const int i = links.i[only[c + a]], j = links.j[only[c + a]];
             product.row(a) = points.row(i).cwiseProduct(points.row(j));
             for (int k = 0; k < 3; ++k) ds(a, k) = (xnet[j][k] - xnet[i][k]) / 10.0;
         }
-        const Matrix same = (product.topRows(m) * both).rowwise() + bias(0), other = ds.topRows(m) * step;
+        times(product.data(), m, dim, both.data(), h0, m_layers[0].bias.data(), same.data());
+        times(ds.data(), m, 3, step.data(), h0, none.data(), other.data());
         h.resize(2 * m, h0);
         for (Eigen::Index a = 0; a < m; ++a) {
-            const int i = links.i[c + a], j = links.j[c + a];
+            const int i = links.i[only[c + a]], j = links.j[only[c + a]];
             h.row(a) = (as_first.row(i) + as_second.row(j)) + (same.row(a) + other.row(a));
             h.row(m + a) = (as_first.row(j) + as_second.row(i)) + (same.row(a) - other.row(a));
         }
-        for (Eigen::Index a = 0; a < h.size(); ++a) h.data()[a] = gelu(h.data()[a]);
-        Matrix g = (h * w1).rowwise() + bias(1);
-        for (Eigen::Index a = 0; a < g.size(); ++a) g.data()[a] = gelu(g.data()[a]);
+        gelu(h.data(), h.size(), table.data());
+        g.resize(2 * m, w1.cols());
+        times(h.data(), 2 * m, h0, w1.data(), w1.cols(), m_layers[1].bias.data(), g.data());
+        gelu(g.data(), g.size(), table.data());
         const Matrix last = (g * w2).rowwise() + bias(2);
-        for (Eigen::Index a = 0; a < m; ++a) out[c + a] = 1.0 / (1.0 + std::exp(-0.5 * (last(a, 0) + last(m + a, 0))));
+        for (Eigen::Index a = 0; a < m; ++a) out[only[c + a]] = 1.0 / (1.0 + std::exp(-0.5 * (last(a, 0) + last(m + a, 0))));
+    }
+    for (size_t e = 0; e < links.size(); ++e) {
+        if (twin[e] >= 0) out[e] = out[twin[e]];
     }
     return out;
 }

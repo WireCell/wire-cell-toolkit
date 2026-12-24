@@ -2400,13 +2400,14 @@ Cluster::PCA& Cluster::get_pca() const
     pcaptr->axis.resize(3);
     pcaptr->values.resize(3,0);
 
-    int nsum = 0;
+    // The points of all blobs, asked for once: the sums below run over them in the same order.
+    std::vector<geo_point_t> points;
     for (const Blob* blob : children()) {
-        for (const geo_point_t& p : blob->points(pcname, coords)) {
-            pcaptr->center += p;
-            nsum++;
-        }
+        const auto& own = blob->points(pcname, coords);
+        points.insert(points.end(), own.begin(), own.end());
     }
+    for (const geo_point_t& p : points) pcaptr->center += p;
+    const int nsum = points.size();
 
     // Not enough points to perform PCA.
     if (nsum < 3) {
@@ -2419,12 +2420,11 @@ Cluster::PCA& Cluster::get_pca() const
 
     for (int i = 0; i != 3; i++) {
         for (int j = i; j != 3; j++) {
-            cov_matrix(i, j) = 0;
-            for (const Blob* blob : children()) {
-                for (const geo_point_t& p : blob->points(pcname, coords)) {
-                    cov_matrix(i, j) += (p[i] - pcaptr->center[i]) * (p[j] - pcaptr->center[j]);
-                }
+            double sum = 0;
+            for (const geo_point_t& p : points) {
+                sum += (p[i] - pcaptr->center[i]) * (p[j] - pcaptr->center[j]);
             }
+            cov_matrix(i, j) = sum;
         }
     }
     cov_matrix(1, 0) = cov_matrix(0, 1);

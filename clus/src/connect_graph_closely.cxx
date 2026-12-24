@@ -524,7 +524,7 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
     int num_edges = 0;
 
     // Reusable candidate buffers for the Phase 1 / Phase 3 point loops.
-    std::vector<int> wcps_set1, wcps_set2, common_set;
+    std::vector<int> common_set;
 
     // Phase 1: Create graph for points inside the same mcell (blob)
     for (const Facade::Blob* mcell : cluster.children()) {
@@ -534,7 +534,6 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
 
         // Get appropriate wire index maps based on wire types
         std::map<int, std::vector<int>>* map_max_index_wcps;
-        std::map<int, std::vector<int>>* map_min_index_wcps;
 
         if (mcell->get_max_wire_type() == 0) {
             map_max_index_wcps = &map_mcell_uindex_wcps[mcell];
@@ -544,13 +543,7 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
             map_max_index_wcps = &map_mcell_windex_wcps[mcell];
         }
 
-        if (mcell->get_min_wire_type() == 0) {
-            map_min_index_wcps = &map_mcell_uindex_wcps[mcell];
-        } else if (mcell->get_min_wire_type() == 1) {
-            map_min_index_wcps = &map_mcell_vindex_wcps[mcell];
-        } else {
-            map_min_index_wcps = &map_mcell_windex_wcps[mcell];
-        }
+        const auto& min_winds = winds[mcell->get_min_wire_type() == 0 ? 0 : mcell->get_min_wire_type() == 1 ? 1 : 2];
 
         for (const int pind1 : pinds) {
             int index_max_wire, index_min_wire;
@@ -572,29 +565,19 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
                 index_min_wire = winds[2][pind1];
             }
 
-            // Gather candidate points within wire intervals.  Buckets are
-            // disjoint, so concatenate+sort reproduces the former std::set
-            // union's sorted-unique order exactly.
-            wcps_set1.clear();
+            // The candidates: points in both wire intervals, in rising order.  An edge to a point before this one exists already: that point
+            // has seen this one, the intervals being those of the same blob, and the points of a blob come in rising order.
+            common_set.clear();
             {
                 auto lo = map_max_index_wcps->lower_bound(index_max_wire - max_wire_interval);
                 auto hi = map_max_index_wcps->upper_bound(index_max_wire + max_wire_interval);
-                for (auto it2 = lo; it2 != hi; ++it2) wcps_set1.insert(wcps_set1.end(), it2->second.begin(), it2->second.end());
+                for (auto it2 = lo; it2 != hi; ++it2) {
+                    for (const int pind2 : it2->second) {
+                        if (pind2 > pind1 && std::abs(min_winds[pind2] - index_min_wire) <= min_wire_interval) common_set.push_back(pind2);
+                    }
+                }
             }
-            wcps_set2.clear();
-            {
-                auto lo = map_min_index_wcps->lower_bound(index_min_wire - min_wire_interval);
-                auto hi = map_min_index_wcps->upper_bound(index_min_wire + min_wire_interval);
-                for (auto it2 = lo; it2 != hi; ++it2) wcps_set2.insert(wcps_set2.end(), it2->second.begin(), it2->second.end());
-            }
-            std::sort(wcps_set1.begin(), wcps_set1.end());
-            std::sort(wcps_set2.begin(), wcps_set2.end());
-
-            // Find intersection of candidate sets
-            common_set.clear();
-            std::set_intersection(wcps_set1.begin(), wcps_set1.end(),
-                                wcps_set2.begin(), wcps_set2.end(),
-                                std::back_inserter(common_set));
+            std::sort(common_set.begin(), common_set.end());
 
             // Connect to all valid points in the same mcell
             for (const int pind2 : common_set) {
@@ -697,7 +680,13 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
     // std::cout << "Connected mcells across time slices: " << connected_mcells.size() << std::endl;
 
     // Phase 3: Establish cross-mcell connections using PID-specific logic
-    std::map<std::pair<int, int>, std::set<std::pair<double, int>>> closest_index;
+    // Per point: the target time slices (a few) and in each the max_num_nodes smallest (distance, point), sorted, each pair once.
+    struct Nearest {
+        int time_slice;
+        int n;
+        std::pair<double, int> best[max_num_nodes];
+    };
+    std::vector<std::vector<Nearest>> closest_index(points[0].size());
     
     for (const auto& mcell_pair : connected_mcells) {
         const Facade::Blob* mcell1 = mcell_pair.first;
@@ -718,7 +707,6 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
             int min_wire_interval = source_mcell->get_min_wire_interval();
             
             std::map<int, std::vector<int>>* map_max_index_wcps;
-            std::map<int, std::vector<int>>* map_min_index_wcps;
 
             // Select appropriate wire index maps based on source mcell's wire types
             if (source_mcell->get_max_wire_type() == 0) {
@@ -729,14 +717,8 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
                 map_max_index_wcps = &map_mcell_windex_wcps.at(target_mcell);
             }
             
-            if (source_mcell->get_min_wire_type() == 0) {
-                map_min_index_wcps = &map_mcell_uindex_wcps.at(target_mcell);
-            } else if (source_mcell->get_min_wire_type() == 1) {
-                map_min_index_wcps = &map_mcell_vindex_wcps.at(target_mcell);
-            } else {
-                map_min_index_wcps = &map_mcell_windex_wcps.at(target_mcell);
-            }
-            
+            const auto& min_winds = winds[source_mcell->get_min_wire_type() == 0 ? 0 : source_mcell->get_min_wire_type() == 1 ? 1 : 2];
+
             for (const int pind1 : source_pinds) {
                 int index_max_wire, index_min_wire;
                 
@@ -757,29 +739,18 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
                     index_min_wire = winds[2][pind1];
                 }
                 
-                // Gather candidate points within wire intervals (see Phase 1
-                // note: buckets are disjoint, concatenate+sort == set union).
-                wcps_set1.clear();
+                // The candidates: points in both wire intervals (their order plays no role below)
+                common_set.clear();
                 {
                     auto lo = map_max_index_wcps->lower_bound(index_max_wire - max_wire_interval);
                     auto hi = map_max_index_wcps->upper_bound(index_max_wire + max_wire_interval);
-                    for (auto it2 = lo; it2 != hi; ++it2) wcps_set1.insert(wcps_set1.end(), it2->second.begin(), it2->second.end());
+                    for (auto it2 = lo; it2 != hi; ++it2) {
+                        for (const int pind2 : it2->second) {
+                            if (std::abs(min_winds[pind2] - index_min_wire) <= min_wire_interval) common_set.push_back(pind2);
+                        }
+                    }
                 }
-                wcps_set2.clear();
-                {
-                    auto lo = map_min_index_wcps->lower_bound(index_min_wire - min_wire_interval);
-                    auto hi = map_min_index_wcps->upper_bound(index_min_wire + min_wire_interval);
-                    for (auto it2 = lo; it2 != hi; ++it2) wcps_set2.insert(wcps_set2.end(), it2->second.begin(), it2->second.end());
-                }
-                std::sort(wcps_set1.begin(), wcps_set1.end());
-                std::sort(wcps_set2.begin(), wcps_set2.end());
 
-                // Find intersection
-                common_set.clear();
-                std::set_intersection(wcps_set1.begin(), wcps_set1.end(),
-                                    wcps_set2.begin(), wcps_set2.end(),
-                                    std::back_inserter(common_set));
-                
                 // Build closest index map for PID-specific connection limiting
                 for (const int pind2 : common_set) {
                     if (pind2 != pind1) {
@@ -791,22 +762,19 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
                         
                         // Use target mcell's time slice as key
                         int target_time_slice = target_mcell->slice_index_min();
-                        auto key = std::make_pair(pind1, target_time_slice);
-                        
-                        auto it = closest_index.find(key);
-                        if (it == closest_index.end()) {
-                            std::set<std::pair<double, int>> temp_set;
-                            temp_set.insert(std::make_pair(distance, pind2));
-                            closest_index[key] = temp_set;
-                        } else {
-                            it->second.insert(std::make_pair(distance, pind2));
-                            // Keep only the closest max_num_nodes connections
-                            if (it->second.size() > static_cast<size_t>(max_num_nodes)) {
-                                auto erase_it = it->second.begin();
-                                std::advance(erase_it, max_num_nodes);
-                                it->second.erase(erase_it, it->second.end());
-                            }
+                        auto& slices = closest_index[pind1];
+                        auto it = std::find_if(slices.begin(), slices.end(), [&](const Nearest& q) { return q.time_slice >= target_time_slice; });
+                        if (it == slices.end() || it->time_slice != target_time_slice) {
+                            it = slices.insert(it, Nearest{target_time_slice, 0, {}});
                         }
+                        const auto item = std::make_pair(distance, pind2);
+                        auto* end = it->best + it->n;
+                        auto* at = std::lower_bound(it->best, end, item);
+                        if (at == it->best + max_num_nodes || (at != end && *at == item)) continue;    // too far, or there already
+                        if (it->n < max_num_nodes) ++it->n;
+                        else --end;
+                        std::move_backward(at, end, end + 1);
+                        *at = item;
                     }
                 }
             }
@@ -815,27 +783,16 @@ void Graphs::connect_graph_closely_pid(const Facade::Cluster& cluster, Weighted:
     // std::cout << closest_index.size() << " closest index entries created" << std::endl;
 
     // Phase 4: Add the selected edges from closest_index map
-    for (const auto& closest_pair : closest_index) {
-        int pind1 = closest_pair.first.first;
-        
-        for (const auto& distance_pair : closest_pair.second) {
-            int pind2 = distance_pair.second;
-            double distance = distance_pair.first;
-            
-            if (!boost::edge(pind1, pind2, graph).second) {
-                auto edge_result = add_edge(pind1, pind2, distance, graph);
-
-                // std::cout << "Adding edge " << pind1 << " " << pind2 << " " << distance << " " << edge_result.second << std::endl;
-
-
-                if (edge_result.second) {
-                    num_edges++;
+    for (size_t point = 0; point < closest_index.size(); ++point) {
+        const int pind1 = point;
+        for (const auto& slice : closest_index[point]) {
+            for (int q = 0; q < slice.n; ++q) {
+                const auto [distance, pind2] = slice.best[q];
+                if (!boost::edge(pind1, pind2, graph).second) {
+                    if (add_edge(pind1, pind2, distance, graph).second) num_edges++;
                 }
-            }
-            
-            // PID-specific protection: break if first connection is too far
-            if (distance_pair == *closest_pair.second.begin() && distance > protection_distance) {
-                break;
+                // PID-specific protection: break if first connection is too far
+                if (q == 0 && distance > protection_distance) break;
             }
         }
     }
