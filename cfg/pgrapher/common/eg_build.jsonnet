@@ -13,6 +13,8 @@
 //                Default since Xin's O822 for the detectors of low_step_mm (SBND, FD-HD, FD-VD) with path 'two_passes'; '' = every end takes
 //                the detector's step, as on ProtoDUNE.  Tested on simulation.  low_charge is an absolute charge: compare it
 //                with a detector's data before using it there (done for SBND, data 1.10 times simulation: the cut stays)
+//   end_charge   'flat': the charge of a track's last 20 mm is solved with errors that do not grow with the charge (pr_ml doc 119, O807);
+//                '' (default) = the errors of the rest of the track.  Clean tracks do not change; the end of a stopping proton gets its charge
 //   steady       true (default since Xin's O821): of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
 //                places a key point only where its points can fix it (EgBuild.h, Steady); the track fit chooses between equal cases by a
 //                fixed rule (its parameter steady).  false: other graphs and fits; the state before O821 is
@@ -28,13 +30,18 @@ local wc = import 'wirecell.jsonnet';
     low_charge: 8000,
     low_step_mm: { sbnd: -3, fdhd: -1, fdvd: -1 },
 
+    // charge at a track's end: default '' ; end_err_len in mm.  C++ default 0 = off; the key is left out when off
+    end_charge: '',
+    end_err_len: 20,
+
     ends(det, set):: std.get(set, 'ends', if std.objectHas($.low_step_mm, det) && std.get(set, 'path', 'two_passes') == 'two_passes' then 'charge' else ''),
 
     checked(set)::
         assert std.isObject(set) && std.objectHas(set, 'graph') : "the step 'eg_build' needs eg_build={graph:}";
-        assert std.length(std.setDiff(std.objectFields(set), ['bodies', 'ends', 'graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
+        assert std.length(std.setDiff(std.objectFields(set), ['bodies', 'end_charge', 'ends', 'graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
         assert std.member(['event', 'flash'], std.get(set, 'select', 'event')) : "eg_build: select is 'event' or 'flash'";
         assert std.member(['', 'all'], std.get(set, 'bodies', 'all')) : "eg_build: bodies is '' or 'all'";
+        assert std.member(['', 'flat'], std.get(set, 'end_charge', $.end_charge)) : "eg_build: end_charge is '' or 'flat'";
         assert std.member(['', 'charge'], std.get(set, 'ends', '')) : "eg_build: ends is '' or 'charge'";
         assert std.get(set, 'ends', '') == '' || std.get(set, 'path', 'two_passes') == 'two_passes' : "eg_build: ends='charge' needs path='two_passes'";
         set,
@@ -60,6 +67,7 @@ local wc = import 'wirecell.jsonnet';
         pr_external_vertex_fit: 'keep',
         pr_external_vertex_hold: true,
         [if std.get(set, 'steady', true) then 'pr_external_steady']: true,
+        [if std.get(set, 'end_charge', $.end_charge) == 'flat' then 'pr_external_end_err_len']: $.end_err_len,
         [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path']: std.get(set, 'path', 'two_passes'),
         [if std.get(set, 'path', 'two_passes') != '' then 'pr_external_path_step']: $.step_mm[det],
         [if $.ends(det, set) == 'charge' then 'pr_external_path_low_charge']: $.low_charge,

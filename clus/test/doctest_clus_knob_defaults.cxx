@@ -103,6 +103,7 @@ TEST_CASE("clus knob defaults: TaggerCheckNeutrino switches are all OFF")
     CHECK_KNOB_BOOL(cfg, "iso_endpoint", false);             // doc pr/25 isochronous trunk
     CHECK_KNOB_BOOL(cfg, "pr_alias_invalidate_old", false);  // pr_ml doc 26 sec 7.3
     CHECK_KNOB_BOOL(cfg, "pr_kine_skip_nonfinite", false);   // pr_ml doc 26 sec 7.3
+    CHECK_KNOB_NUM(cfg, "pr_external_end_err_len", 0.0);     // pr_ml doc 119 (O807)
     CHECK_KNOB_BOOL(cfg, "pr_external_steady", false);       // pr_ml doc 117 (O821): the set eg_build switches it on
     CHECK_KNOB_BOOL(cfg, "v3_extension_guard", false);       // doc pr/24 sec 18 round 5
     CHECK_KNOB_BOOL(cfg, "sp_dedx_use_recomb_model", false); // doc pr/2 2e(i)

@@ -4,6 +4,7 @@
 #include "WireCellUtil/doctest.h"
 
 #include <algorithm>
+#include <cmath>
 #include <random>
 
 using namespace WireCell;
@@ -66,4 +67,19 @@ TEST_CASE("track fit, steady: the nearest of a lattice, asked at places halfway 
     }
     CHECK(today > 50);    // what the parameter is for
     CHECK(steady == 0);
+}
+
+TEST_CASE("clus track fitting flat error scale")
+{
+    using WireCell::Clus::TrackFitting;
+    // an error without parts that grow stays as it is
+    CHECK(TrackFitting::flat_error_scale(20000, 600, 0, 600, 0, 300, 300) == doctest::Approx(1.0));
+    // charge 10000: 600 and 10 % in the cell's own error, 5 % and 300 of the plane: 1303.8 over 670.8
+    const double own = std::sqrt(600. * 600 + 1000. * 1000);
+    CHECK(TrackFitting::flat_error_scale(10000, own, 0.1, 600, 0.05, 300, 300) == doctest::Approx(1.94365).epsilon(1e-4));
+    // it rises with the charge: a bright cell counts more than before, compared with a faint one
+    const double bright = std::sqrt(600. * 600 + 4000. * 4000);
+    CHECK(TrackFitting::flat_error_scale(40000, bright, 0.1, 600, 0.05, 300, 300) > TrackFitting::flat_error_scale(10000, own, 0.1, 600, 0.05, 300, 300));
+    // a charge error smaller than its growing part cannot give an error of zero
+    CHECK(TrackFitting::flat_error_scale(10000, 100, 0.1, 600, 0.05, 300, 300) < 2);
 }

@@ -1255,6 +1255,11 @@ namespace WireCell::Clus {
         /// Identical to the former branch order whenever i+1 exists.
         static int dqdx_path_point_role(int i, int n, const std::vector<std::pair<int, int>>& paf);
 
+        // pr_ml doc 119 (O807), for dqdx_end_err_len: today's error of a measured charge over the error without the parts that grow with
+        // the charge.  charge_err holds rel_charge * charge and add_charge already; rel and add are the plane's; add_flat is the constant
+        // part that every plane gets.  1 or more for a charge that is not small.
+        static double flat_error_scale(double charge, double charge_err, double rel_charge, double add_charge, double rel, double add, double add_flat);
+
         /// icarus/docs/04: the electron-lifetime charge factor exp(t_d/tau),
         /// t_d = |drift_distance| / drift_speed.  1 when tau <= 0 (knob off) or
         /// the drift speed is not positive.  Pure; see Parameters::electron_lifetime.

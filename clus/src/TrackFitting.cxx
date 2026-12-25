@@ -9597,9 +9597,7 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
             for (const auto& [coord_key, result] : plane_map) {
                 const auto& m = result.first;
                 if (at_end[row] && m.charge > 0 && m.flag != 0) {
-                    const double grow = m.charge * m_params.rel_charge_uncer;
-                    const double own = std::max(m.charge_err * m.charge_err - grow * grow, m_params.add_charge_uncer * m_params.add_charge_uncer);
-                    scale[row] = std::sqrt((m.charge_err * m.charge_err + (m.charge * rel) * (m.charge * rel) + add * add) / (own + add_flat * add_flat));
+                    scale[row] = flat_error_scale(m.charge, m.charge_err, m_params.rel_charge_uncer, m_params.add_charge_uncer, rel, add, add_flat);
                     data(row) *= scale[row];
                     ++n_scaled;
                 }
@@ -9988,6 +9986,13 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
     }
 }
 
+
+double Clus::TrackFitting::flat_error_scale(double charge, double charge_err, double rel_charge, double add_charge, double rel, double add, double add_flat)
+{
+    const double grow = charge * rel_charge;
+    const double own = std::max(charge_err * charge_err - grow * grow, add_charge * add_charge);
+    return std::sqrt((charge_err * charge_err + (charge * rel) * (charge * rel) + add * add) / (own + add_flat * add_flat));
+}
 
 double Clus::TrackFitting::electron_lifetime_factor(double drift_distance, double drift_speed, double lifetime)
 {

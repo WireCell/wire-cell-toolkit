@@ -330,6 +330,10 @@ public:
         // two equal cases do not hang on the last digit (TrackFitting.h).  false (default) = as the file says.  Acts only with
         // pr_fit_only = "external".
         bool m_pr_external_steady{false};
+        // pr_ml doc 119 (O807): mm; the track fit's parameter "dqdx_end_err_len" after its parameter file is read: the charge of a track's
+        // last stretch is solved with errors that do not grow with the charge (TrackFitting.h).  0 (default) = as the file says.  Acts only
+        // with pr_fit_only = "external".
+        double m_pr_external_end_err_len{0.0};
         // pr_ml doc 117: true = the external graph is fitted once, for all clusters of the event: one candidate, its main the longest
         // cluster, whatever the flashes say.  false (default) = one fit per selected candidate.  Acts only with pr_fit_only = "external".
         bool m_pr_external_whole_event{false};
