@@ -11,8 +11,8 @@
 //                network's start score (body_any); '' = only parts with a start
 //   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm).
 //                Default since Xin's O822 for the detectors of low_step_mm (SBND, FD-HD, FD-VD) with path 'two_passes'; '' = every end takes
-//                the detector's step, as on ProtoDUNE.  Tested on simulation: before it is used on data, low_charge is to be
-//                compared with the data's charge scale; until then the job gives '' there (sbnd/wct-ext-graph-perevt.jsonnet)
+//                the detector's step, as on ProtoDUNE.  Tested on simulation.  low_charge is an absolute charge: compare it
+//                with a detector's data before using it there (done for SBND, data 1.10 times simulation: the cut stays)
 //   steady       true (default since Xin's O821): of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
 //                places a key point only where its points can fix it (EgBuild.h, Steady); the track fit chooses between equal cases by a
 //                fixed rule (its parameter steady).  false: other graphs and fits; the state before O821 is

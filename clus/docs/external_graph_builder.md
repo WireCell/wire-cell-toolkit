@@ -85,7 +85,7 @@ The step back was measured on stopping protons. Other free ends then stand too e
 
 - Price on FD-HD: ends more than 3 mm too far out rise from 6 to 14 %.
 - A place outside the sensitive volume is not held; the fit then places that end.
-- The cut is an absolute charge. Compare it with the charge scale of the data before using it there; SBND's job keeps the rule off for `reality='data'` until that is done.
+- The cut is an absolute charge. Compare it with the charge scale of a detector's data before using it there. Done for SBND: data has 1.10 times the charge per mm of simulation (48 events), the cut stays.
 - Sources: pr_ml 119_results/d119_farends_RESULT_r1.md, d119_nearends_RESULT_r1.md.
 
 ## Which clusters are fitted
