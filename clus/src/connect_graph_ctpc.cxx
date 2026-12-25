@@ -3,6 +3,7 @@
 #include "WireCellClus/Facade_Blob.h"
 #include "WireCellClus/Facade_Grouping.h"
 
+#include "WireCellClus/ShortLinks.h"
 #include "connect_graphs.h"
 
 #include "WireCellUtil/Logging.h"
@@ -618,17 +619,29 @@ void Graphs::connect_graph_ctpc_with_reference(
     const double cluster_t0 = needs_transform ? cluster.get_cluster_t0() : 0.0;
 
     // DISTANCE CALCULATION AND CTPC PATH VALIDATION
-    for (size_t j = 0; j != nlive; j++) {
-        for (size_t k = j + 1; k != nlive; k++) {
-            // (pairs with a component emptied by the reference filtering were skipped here; those components are gone)
-
-            // Find closest points between components
+    // pr_ml doc 92 O851: a pair of pieces is measured (closest points), and the line between its closest points followed through the charge,
+    // only where it can matter: pairs that may be closer than 3 cm, pairs of two large pieces (their directions), and what the minimum
+    // spanning tree needs (ShortLinks.h).  At a tie all pairs are done, as before.
+    auto both_large = [&](size_t j, size_t k) {
+        const auto nj = pt_clouds.at(j)->get_num_points(), nk = pt_clouds.at(k)->get_num_points();
+        return (num < 100 && nj > 100 && nk > 100 && nj + nk > 400) || (nj > 500 && nk > 500);
+    };
+    enum : char { kNothing = 0, kMeasured = 1, kFollowed = 2 };
+    std::vector<char> state(nlive * nlive, kNothing);
+    auto measure = [&](size_t j, size_t k) {   // not after follow: a refused pair has lost its distance
+        if (state[j * nlive + k] == kNothing) {
             index_index_dis[j][k] = pt_clouds.at(j)->get_closest_points(*pt_clouds.at(k));
+            state[j * nlive + k] = kMeasured;
+        }
+    };
+    // directions of two large pieces, and the walks through the charge
+    auto follow = [&](size_t j, size_t k) {
+            measure(j, k);
+            if (state[j * nlive + k] == kFollowed) return;
+            state[j * nlive + k] = kFollowed;
 
             // Enhanced directional analysis for large components (from prototype logic)
-            if ((num < 100 && pt_clouds.at(j)->get_num_points() > 100 && pt_clouds.at(k)->get_num_points() > 100 &&
-                 (pt_clouds.at(j)->get_num_points() + pt_clouds.at(k)->get_num_points()) > 400) ||
-                (pt_clouds.at(j)->get_num_points() > 500 && pt_clouds.at(k)->get_num_points() > 500)) {
+            if (both_large(j, k)) {
                 
                 geo_point_t p1 = pt_clouds.at(j)->point(std::get<0>(index_index_dis[j][k]));
                 geo_point_t p2 = pt_clouds.at(k)->point(std::get<1>(index_index_dis[j][k]));
@@ -820,11 +833,48 @@ void Graphs::connect_graph_ctpc_with_reference(
                     index_index_dis_dir2[j][k] = std::make_tuple(-1, -1, 1e9);
                 }
             }
+    };
+    std::vector<double> length(nlive * nlive, 0);   // as measured, also of pairs that are refused later
+    auto length_of = [&](size_t j, size_t k) {
+        if (state[j * nlive + k] == kNothing) {
+            measure(j, k);
+            length[j * nlive + k] = std::get<2>(index_index_dis[j][k]);
+        }
+        return length[j * nlive + k];
+    };
+    std::vector<PieceBox> boxes;
+    boxes.reserve(nlive);
+    for (const auto& c : pt_clouds) boxes.emplace_back(c->points());
+    for (size_t j = 0; j != nlive; j++) {
+        for (size_t k = j + 1; k != nlive; k++) {
+            if (both_large(j, k) || boxes[j].least_distance(boxes[k]) < 3 * units::cm) {
+                length_of(j, k);
+                follow(j, k);
+            }
+        }
+    }
+    std::vector<std::pair<size_t, size_t>> links;
+    const bool one_tree = short_links(boxes, length_of, [&](size_t j, size_t k) {
+        follow(j, k);
+        return std::get<0>(index_index_dis[j][k]) >= 0;
+    }, links);
+    if (nlive > 100) {
+        SPDLOG_LOGGER_DEBUG(WireCell::Log::logger("clus"), "ctpc_with_reference: cluster {} one tree {}, pairs measured {}, followed {}",
+                            cluster.ident(), one_tree ? 1 : 0, nlive * (nlive - 1) / 2 - (std::count(state.begin(), state.end(), kNothing) - nlive * (nlive + 1) / 2),
+                            std::count(state.begin(), state.end(), kFollowed));
+    }
+    for (size_t j = 0; j != nlive; j++) {
+        for (size_t k = j + 1; k != nlive; k++) {
+            if (!one_tree) follow(j, k);
+            else if (state[j * nlive + k] != kFollowed) index_index_dis[j][k] = std::make_tuple(-1, -1, 1e9);   // not needed
         }
     }
 
     // Build MST for basic distances
-    {
+    if (one_tree) {
+        for (const auto& [j, k] : links) index_index_dis_mst[j][k] = index_index_dis[j][k];
+    }
+    else {
         Weighted::Graph temp_graph(nlive);
         for (size_t j = 0; j != nlive; j++) {
             for (size_t k = j + 1; k != nlive; k++) {

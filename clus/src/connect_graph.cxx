@@ -4,6 +4,7 @@
 #include "WireCellClus/Facade_Grouping.h"
 #include "WireCellUtil/Logging.h"
 
+#include "WireCellClus/ShortLinks.h"
 #include "connect_graphs.h"
 #include <sstream>
 
@@ -384,24 +385,35 @@ void Graphs::connect_graph_with_reference(
     }
 
     // Distance calculation (same as baseline)
-    Weighted::Graph temp_graph(nlive);
-
-    for (size_t j=0;j!=nlive;j++){
-      for (size_t k=j+1;k!=nlive;k++){
-            // Skip pairs where reference filtering emptied a component
-            if (pt_clouds[j]->get_num_points() == 0 || pt_clouds[k]->get_num_points() == 0) continue;
-
-            index_index_dis[j][k] = pt_clouds.at(j)->get_closest_points(*pt_clouds.at(k));
-
-            int index1 = j;
-            int index2 = k;
-
-            if (!boost::edge(index1, index2, temp_graph).second) 
-            /*auto edge =*/ add_edge(index1,index2, std::get<2>(index_index_dis[j][k]), temp_graph);
-      }
+    // pr_ml doc 92 O851: the closest points are looked for only where they can matter: pairs that may be closer than 3 cm, pairs of two large
+    // pieces (the directions below), and what the minimum spanning tree needs (ShortLinks.h).  At a tie all pairs are measured, as before.
+    auto both_large = [&](size_t j, size_t k) {
+        return num < 100 && pt_clouds.at(j)->get_num_points() > 100 && pt_clouds.at(k)->get_num_points() > 100 &&
+               (pt_clouds.at(j)->get_num_points() + pt_clouds.at(k)->get_num_points()) > 400;
+    };
+    auto measure = [&](size_t j, size_t k) {
+        if (std::get<0>(index_index_dis[j][k]) < 0) index_index_dis[j][k] = pt_clouds.at(j)->get_closest_points(*pt_clouds.at(k));
+        return std::get<2>(index_index_dis[j][k]);
+    };
+    std::vector<PieceBox> boxes;
+    boxes.reserve(nlive);
+    for (const auto& c : pt_clouds) boxes.emplace_back(c->points());
+    for (size_t j = 0; j != nlive; j++) {
+        for (size_t k = j + 1; k != nlive; k++) {
+            if (both_large(j, k) || boxes[j].least_distance(boxes[k]) < 3 * units::cm) measure(j, k);
+        }
     }
-
-    process_mst_deterministically(temp_graph, index_index_dis, index_index_dis_mst);
+    std::vector<std::pair<size_t, size_t>> links;
+    if (short_links(boxes, measure, [](size_t, size_t) { return true; }, links)) {
+        for (const auto& [j, k] : links) index_index_dis_mst[j][k] = index_index_dis[j][k];
+    }
+    else {
+        Weighted::Graph temp_graph(nlive);
+        for (size_t j = 0; j != nlive; j++) {
+            for (size_t k = j + 1; k != nlive; k++) add_edge(j, k, measure(j, k), temp_graph);
+        }
+        process_mst_deterministically(temp_graph, index_index_dis, index_index_dis_mst);
+    }
 
     for (size_t j = 0; j != nlive; j++) {
         for (size_t k = j + 1; k != nlive; k++) {
