@@ -65,17 +65,22 @@ namespace {
     // ================================================================ shower bodies (fx_bs)
 
     // the points explained by a way: within 15 mm and of the way's piece, within 6 mm, or within 40 mm of the piece and within 12 mm in all three views
+    // fresh: gets the points that were not explained before
     void explain(const std::vector<int>& way, const std::vector<int>& rows, const std::vector<Vec3>& X, const Tree& tree, const Event& ev,
-                 const View& view, const std::vector<int>& piece, std::vector<char>& expl)
+                 const View& view, const std::vector<int>& piece, std::vector<char>& expl, std::vector<int>& fresh)
     {
+        auto mark = [&](int k) {
+            if (!expl[k]) fresh.push_back(k);
+            expl[k] = 1;
+        };
         std::set<int> wide;
         for (int v : way) {
             for (int k : tree.ball(X[v], R_EXP)) {
-                if (piece[rows[k]] == piece[rows[v]]) expl[k] = 1;
+                if (piece[rows[k]] == piece[rows[v]]) mark(k);
             }
         }
         for (int v : way) {
-            for (int k : tree.ball(X[v], 6.0)) expl[k] = 1;
+            for (int k : tree.ball(X[v], 6.0)) mark(k);
         }
         for (int v : way) {
             for (int k : tree.ball(X[v], R_2DCAP)) {
@@ -110,7 +115,7 @@ namespace {
                 if (good) found.push_back(k);
             }
         }
-        for (int k : found) expl[k] = 1;
+        for (int k : found) mark(k);
     }
 
     // fx_explain_bs for one part of a shower: ways that explain the part's points, the seed (the trunk) first.  Each new way starts at the
@@ -131,33 +136,48 @@ namespace {
             any = any || gl[i];
         }
         // The reference searches the whole part anew for every way.  Here only what changed is done again, with the same result: distances
-        // only fall as ways are added, and only a group that lost points can fall apart.
+        // only fall as ways are added, and only a group that lost points can fall apart.  The distance to the ways is asked for one group at a
+        // time, so a group gets it for all ways added since its last turn at once, and a group that is never asked does not get it.
         Reach reach(any ? g.without(gl) : g);
-        std::vector<double> near(c, INF);   // to the ways so far; kept for points that are not explained
+        std::vector<double> near(c, INF);   // to the ways so far, as far as the point's group has seen them
+        std::vector<Vec3> added;            // the points of all ways so far that count for that distance
+        std::vector<int> fresh;             // points explained since the groups were last brought up to date
+        struct Group {
+            std::vector<int> m;             // rising
+            size_t seen;                    // so many of the added points are in near
+        };
         auto add = [&](const std::vector<int>& way) {
             std::vector<int> src;
             for (int v : way) {
                 if (!gl[v]) src.push_back(v);
             }
-            explain(way, rows, X, tree, ev, view, piece, expl);
+            explain(way, rows, X, tree, ev, view, piece, expl, fresh);
             if (src.empty()) return;
             reach.add(src);
-            const Tree t(take(X, src));
-            for (size_t i = 0; i < c; ++i) {
-                if (!expl[i]) near[i] = t.nearest_within(X[i], near[i]);
-            }
+            for (int v : src) added.push_back(X[v]);
         };
-        std::vector<std::vector<int>> loc{p}, groups;   // groups: the connected ones of points that are not explained
+        auto look = [&](Group& o) {
+            if (o.seen == added.size()) return;
+            const Tree t(std::vector<Vec3>(added.begin() + o.seen, added.end()));
+            for (int i : o.m) near[i] = t.nearest_within(X[i], near[i]);
+            o.seen = added.size();
+        };
+        std::vector<std::vector<int>> loc{p};
+        std::vector<Group> groups;          // the connected ones of points that are not explained
+        std::vector<int> in(c, -1);         // point -> its group
         add(p);
         // the connected groups of the nodes (rising numbers), in the order of their lowest node: components(g.part(nodes)), walked on g itself
         std::vector<int> label(c, -1), todo;   // -1: not among the nodes
-        auto regroup = [&](const std::vector<int>& nodes) {
+        {
+            std::vector<int> nodes;
+            for (size_t i = 0; i < c; ++i) {
+                if (!expl[i]) nodes.push_back(static_cast<int>(i));
+            }
             for (int v : nodes) label[v] = 0;
-            const size_t at = groups.size();
             for (int s : nodes) {
                 if (label[s] > 0) continue;
-                groups.emplace_back();
-                const int num = static_cast<int>(groups.size() - at);   // 1, 2, ...
+                groups.push_back({{}, 0});
+                const int num = static_cast<int>(groups.size());   // 1, 2, ...
                 label[s] = num;
                 todo.push_back(s);
                 while (!todo.empty()) {
@@ -173,27 +193,96 @@ namespace {
                 }
             }
             for (int v : nodes) {
-                groups[at + label[v] - 1].push_back(v);
+                groups[label[v] - 1].m.push_back(v);
+                in[v] = label[v] - 1;
                 label[v] = -1;
             }
+            fresh.clear();
+        }
+        // group i lost the points gone: what is left of it, in connected groups.  Each of these touches a lost point, for the group was connected.
+        // So searches start at the neighbours of the lost points and go on in turn, one point each; two that meet are one.  When all but one have
+        // come to their end, the last one is the rest of the group, and nobody has to walk through it.
+        std::vector<int> up;                    // search -> the search it was joined to
+        std::vector<std::vector<int>> open, all;   // per search: points still to look around, and all its points
+        auto root = [&](int k) {
+            while (up[k] != k) k = up[k] = up[up[k]];
+            return k;
         };
-        auto left = [&](const std::vector<int>& nodes) {
-            std::vector<int> un;
-            for (int i : nodes) {
-                if (!expl[i]) un.push_back(i);
+        auto fall_apart = [&](int i, const std::vector<int>& gone) {
+            up.clear();
+            open.clear();
+            all.clear();
+            auto inside = [&](int u) { return in[u] == i && !expl[u]; };
+            for (int v : gone) {
+                for (size_t k = g.ptr()[v]; k < g.ptr()[v + 1]; ++k) {
+                    const int u = g.to()[k];
+                    if (!inside(u) || label[u] >= 0) continue;
+                    label[u] = static_cast<int>(up.size());
+                    up.push_back(label[u]);
+                    open.push_back({u});
+                    all.push_back({u});
+                }
             }
-            return un;
+            std::vector<int> turn(up), next, listed(up.size(), -1);   // turn: the searches that are not at their end
+            int lap = 0;
+            while (turn.size() > 1) {
+                next.clear();
+                for (int k : turn) {
+                    if (root(k) != k || open[k].empty()) continue;   // joined to another one, or a whole group
+                    const int v = open[k].back();
+                    open[k].pop_back();
+                    int a = k;
+                    for (size_t e = g.ptr()[v]; e < g.ptr()[v + 1]; ++e) {
+                        const int u = g.to()[e];
+                        if (!inside(u)) continue;
+                        if (label[u] < 0) {
+                            label[u] = a;
+                            open[a].push_back(u);
+                            all[a].push_back(u);
+                            continue;
+                        }
+                        int b = root(label[u]);
+                        if (a == b) continue;
+                        if (all[a].size() < all[b].size()) std::swap(a, b);
+                        up[b] = a;
+                        append(open[a], open[b]);
+                        append(all[a], all[b]);
+                        open[b].clear();
+                        all[b].clear();
+                    }
+                    next.push_back(a);
+                }
+                turn.clear();
+                for (int k : next) {
+                    if (root(k) != k || open[k].empty() || listed[k] == lap) continue;
+                    listed[k] = lap;
+                    turn.push_back(k);
+                }
+                ++lap;
+            }
+            for (const auto& a : all) {
+                for (int v : a) label[v] = -1;
+            }
+            const int rest = turn.empty() ? -1 : turn[0];
+            const size_t seen = groups[i].seen;
+            for (size_t k = 0; k < all.size(); ++k) {
+                if (all[k].empty() || static_cast<int>(k) == rest) continue;
+                std::sort(all[k].begin(), all[k].end());
+                for (int v : all[k]) in[v] = static_cast<int>(groups.size());
+                groups.push_back({all[k], seen});
+            }
+            auto& m = groups[i].m;              // the rest keeps the group's place
+            m.erase(std::remove_if(m.begin(), m.end(), [&](int v) { return !inside(v); }), m.end());
         };
-        std::vector<int> every(c);
-        std::iota(every.begin(), every.end(), 0);
-        regroup(left(every));
         for (int round = 0; round < 400; ++round) {
             size_t big = groups.size();   // the largest group, at a tie the one with the lowest point
             for (size_t i = 0; i < groups.size(); ++i) {
-                if (big == groups.size() || groups[i].size() > groups[big].size() || (groups[i].size() == groups[big].size() && groups[i][0] < groups[big][0])) big = i;
+                if (groups[i].m.empty()) continue;   // given up or used up
+                if (big == groups.size() || groups[i].m.size() > groups[big].m.size() || (groups[i].m.size() == groups[big].m.size() && groups[i].m[0] < groups[big].m[0])) big = i;
             }
-            if (big == groups.size() || static_cast<int>(groups[big].size()) < NMIN) break;
-            const auto mem = groups[big];
+            if (big == groups.size() || static_cast<int>(groups[big].m.size()) < NMIN) break;
+            look(groups[big]);
+            const auto mem = groups[big].m;
             int f = -1;
             double far = -1;
             for (int m : mem) {
@@ -209,20 +298,22 @@ namespace {
             }
             if (q.empty()) {   // refused: the group is left as it is
                 for (int m : mem) expl[m] = 1;
-                groups.erase(groups.begin() + big);
+                groups[big].m.clear();
                 continue;
             }
             add(q);
             for (int m : mem) {
-                if (dist(X[m], X[f]) < 1e-6) expl[m] = 1;
+                if (dist(X[m], X[f]) < 1e-6 && !expl[m]) {
+                    expl[m] = 1;
+                    fresh.push_back(m);
+                }
             }
-            auto old = std::move(groups);
-            groups.clear();
-            for (auto& o : old) {
-                auto un = left(o);
-                if (un.size() == o.size()) groups.push_back(std::move(o));
-                else if (!un.empty()) regroup(un);
+            std::map<int, std::vector<int>> lost;   // group -> the points it lost
+            for (int v : fresh) {
+                if (in[v] >= 0) lost[in[v]].push_back(v);
             }
+            fresh.clear();
+            for (const auto& [i, gone] : lost) fall_apart(i, gone);
             loc.push_back(std::move(q));
         }
         for (auto& w : loc) {
