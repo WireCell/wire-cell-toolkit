@@ -19,6 +19,9 @@
  * A vertex may carry "fit": [segment ids] (pr_ml doc 110): the segments through which TaggerCheckNeutrino's
  * pr_external_vertex_fit (default "") fits this vertex, chosen by the program that wrote the file.  Each id must name a segment
  * of the file that ends at the vertex; at least two.  A vertex cannot carry both a true "hold" and "fit".
+ *
+ * After "clumps" the file may carry "bodies" and "trunks" (pr_ml docs 92 O825 and 109): the dense cores of showers and their trunks.
+ * The fit does not use them; ExternalShower.h carries them to the fit file.  A library without them ignores the keys.
  */
 #ifndef WIRECELLCLUS_EXTERNALGRAPH
 #define WIRECELLCLUS_EXTERNALGRAPH
@@ -42,6 +45,24 @@ namespace WireCell::Clus::PR {
         std::vector<Vtx> vertices;
         std::vector<Seg> segments;
         std::vector<Clump> clumps;
+        // pr_ml docs 92 (O825) and 109; lengths in WCT units, charge in electrons; segments = numbers of segments of the file
+        struct Body {
+            int id{-1}, cluster{-1}, trunk{-1}, n_points{0}, charge_plane{2};
+            WireCell::Point start, axis;
+            double length{0}, width{0}, profile_step{0};
+            double charge[3]{0, 0, 0};
+            std::vector<double> profile;
+            std::vector<int> segments;   // the segments that are not reliable: more than half of them inside
+        };
+        struct Trunk {
+            int id{-1}, cluster{-1}, body{-1}, n_points{0};
+            bool found{false};           // false: the network gave no start, the first end may be either
+            WireCell::Point start, axis;
+            double length{0}, to_core{-1};   // to_core: from the start to its body, -1 = meets none
+            std::vector<int> segments;   // in order from the start
+        };
+        std::vector<Body> bodies;
+        std::vector<Trunk> trunks;
     };
 
     /// Parse and check a version-1 file (see the header comment).  Positions are returned in WCT units.

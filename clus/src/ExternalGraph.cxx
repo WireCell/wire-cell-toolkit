@@ -17,6 +17,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <set>
 
 using namespace WireCell;
 using namespace WireCell::Clus;
@@ -100,6 +101,42 @@ PR::ExternalGraph PR::read_external_graph(const std::string& path)
         if (c.pts.empty()) raise<ValueError>("external graph %s: clump %d has no point", path, c.id);
         c.type = jc.get("type", "").asString();
         eg.clumps.push_back(c);
+    }
+    // pr_ml docs 92 (O825) and 109: read when they are there; a wrong segment number is an error, as for "fit" above
+    std::set<int> sids;
+    for (const auto& s : eg.segments) sids.insert(s.id);
+    auto segments_of = [&](const Json::Value& j, const std::string& what) {
+        std::vector<int> out;
+        for (const auto& k : j["segments"]) {
+            if (!k.isInt() || !sids.count(k.asInt())) raise<ValueError>("external graph %s: %s names a segment that is not in the file", path, what);
+            out.push_back(k.asInt());
+        }
+        return out;
+    };
+    for (const auto& jb : top["bodies"]) {
+        ExternalGraph::Body b;
+        b.id = jb["id"].asInt();
+        const std::string what = "body " + std::to_string(b.id);
+        b.cluster = jb["cluster"].asInt(); b.trunk = jb.get("trunk", -1).asInt(); b.n_points = jb["n_points"].asInt(); b.charge_plane = jb["charge_plane"].asInt();
+        b.start = point_of(jb["start"], what); b.axis = point_of(jb["axis"], what) * (1 / units::mm);
+        b.length = jb["length"].asDouble() * units::mm; b.width = jb["width"].asDouble() * units::mm; b.profile_step = jb["profile_step"].asDouble() * units::mm;
+        if (!jb["charge"].isArray() || jb["charge"].size() != 3) raise<ValueError>("external graph %s: %s needs a charge per plane", path, what);
+        for (int k = 0; k < 3; ++k) b.charge[k] = jb["charge"][k].asDouble();
+        for (const auto& q : jb["profile"]) b.profile.push_back(q.asDouble());
+        b.segments = segments_of(jb, what);
+        eg.bodies.push_back(b);
+    }
+    for (const auto& jt : top["trunks"]) {
+        ExternalGraph::Trunk t;
+        t.id = jt["id"].asInt();
+        const std::string what = "trunk " + std::to_string(t.id);
+        t.cluster = jt["cluster"].asInt(); t.body = jt.get("body", -1).asInt(); t.n_points = jt["n_points"].asInt(); t.found = jt["found"].asBool();
+        t.start = point_of(jt["start"], what); t.axis = point_of(jt["axis"], what) * (1 / units::mm);
+        t.length = jt["length"].asDouble() * units::mm;
+        const double to = jt.get("to_core", -1).asDouble();
+        t.to_core = to < 0 ? -1 : to * units::mm;
+        t.segments = segments_of(jt, what);
+        eg.trunks.push_back(t);
     }
     return eg;
 }

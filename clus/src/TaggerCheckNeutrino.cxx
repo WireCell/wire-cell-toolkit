@@ -6,6 +6,7 @@
 #include "WireCellClus/ExternalCloseMerge.h"  // pr_ml doc 92 O346: pr_external_close_merge
 #include "WireCellClus/ExternalVertex.h"      // pr_ml doc 110: pr_external_vertex_hold, pr_external_vertex_fit
 #include "WireCellClus/ExternalPath.h"        // pr_ml doc 119: pr_external_path
+#include "WireCellClus/ExternalShower.h"      // pr_ml doc 92 O825: bodies and trunks of showers, only when the graph file has them
 
 #include "WireCellUtil/Persist.h"
 #include <algorithm>  // doc pr/94: stable_sort of the per-bundle candidate list
@@ -4022,6 +4023,14 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                                                eg.segments[i].id, why, cid, (ci == 0 || (ci < 0 && ni == 0)) ? 1 : 0, gidx,
                                                std::isfinite(as.seg_md[i]) ? as.seg_md[i] / units::mm : -1.0);
                         }
+                    }
+                    if (!eg.bodies.empty() || !eg.trunks.empty()) {   // pr_ml doc 92 O825: a graph file without these keys changes nothing
+                        std::map<int, PR::SegmentPtr> by_file;
+                        for (const auto& [i, m] : made) by_file[eg.segments[i].id] = m.second;
+                        std::vector<Facade::Cluster*> cl;
+                        for (const auto* c : allc) cl.push_back(const_cast<Facade::Cluster*>(c));
+                        const auto [nb, nt] = PR::shower_tables(eg, by_file, *pr_graph, cl);
+                        SPDLOG_LOGGER_INFO(log, "EXTSHOWER bodies {} of {} trunks {} of {}", nb, eg.bodies.size(), nt, eg.trunks.size());
                     }
                     if (m_pr_external_clustering_points) {
                         for (auto* c : fitted) pattern_algos.clustering_points(*pr_graph, *c, m_dv);
