@@ -109,7 +109,7 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
     // dump              npz file; empty = none
     // cluster_times     file {"<ident of a cluster>": time in us}: these clusters stand at that time in the network's input, as after a
     //                   perfect light matching; nothing else is moved.  For simulated trees whose clusters carry no time; every cluster
-    //                   with points must be named; empty = none
+    //                   with points must be named; a tree whose clusters carry times is refused; empty = none
     virtual void configure(const Configuration& cfg)
     {
         NeedDV::configure(cfg);
@@ -311,8 +311,24 @@ class ClusteringMlpr : public Aux::Logger, public IConfigurable, public Clus::IE
         return it->second;
     }
 
+    // A cluster with a time of its own stands at its corrected place already; the file would move it a second time (Xin's O881)
+    void refuse_doubled_times(const Grouping& grouping) const
+    {
+        if (m_times.empty()) return;
+        for (const Cluster* cluster : grouping.children()) {
+            const double own = cluster->get_cluster_t0();
+            if (own == 0.0) continue;
+            const int id = cluster->get_cluster_id();
+            const auto it = m_times.find(id);
+            raise<ValueError>("ClusteringMlpr: cluster_times is given (%s us for cluster %d), but the cluster carries a time of its own, %s us; "
+                              "event refused: the tree's times are used without a file",
+                              it == m_times.end() ? std::string("no time") : fmt::format("{}", it->second), id, fmt::format("{}", own / units::us));
+        }
+    }
+
     void read(Grouping& grouping, Event& ev) const
     {
+        refuse_doubled_times(grouping);
         std::map<int, int> directions;    // wpid -> dirx
         const auto direction = [&](int ident) {
             auto it = directions.find(ident);

@@ -88,6 +88,8 @@ They are part of the trained method:
 
 A point whose wire plane id is in no detector volume stops the job, on purpose: a default would shift points unnoticed.
 
+`cluster_times` (a file with the time of every cluster) is for simulated trees whose clusters carry no time. If any cluster of the event has a time of its own (`cluster_t0` not 0), the event is refused, and the message names the cluster and both times: its positions are corrected already, and the file would move them a second time. Run such a tree without the file. There is no switch; until 25 December 2026 such a job ran and gave a wrong input without a word. Test: `doctest_mlpr_times_guard.cxx`.
+
 ## Agreement with the Python reference
 
 | test | result |
