@@ -297,6 +297,45 @@ TEST_CASE("eg build: a large shower without a start gets side branches only with
     CHECK(Eg::to_json(Eg::build(s, on)) == Eg::to_json(Eg::build(s, off)));    // with a start: as before
 }
 
+TEST_CASE("eg build: with body_follow the side branches of large showers start near the network's track line, or near a track")
+{
+    // a shower: a trunk along x, a bar that leaves it, and beyond the bar's end stray points far from the network's track line
+    std::vector<std::pair<Eg::Vec3, Eg::Vec3>> lines{{{0, 0, 0}, {300, 0, 0}}, {{150, 0, 0}, {150, 150, 0}}, {{150, 150, 0}, {150, 190, 0}}};
+    auto shower = [&](bool track) {
+        auto l = lines;
+        if (track) l.push_back({{60, 200, 0}, {240, 200, 0}});   // a track 10 mm from the last stray point
+        std::vector<int> cls(l.size(), 3);
+        if (track) cls.back() = 1;
+        auto e = event(l, cls);
+        for (size_t i = 0; i < e.X.size(); ++i) {
+            const bool t = track && e.X[i].y > 195;
+            e.piece[i] = t ? 1 : 0;
+            e.away[i] = !t && e.X[i].y > 150 ? 1.0f : 0.05f;
+        }
+        key(e, {0, 0, 0});
+        return e;
+    };
+    auto top = [](const Eg::File& f) {
+        double y = 0;
+        for (const auto& s : f.segments) {
+            if (s.track) continue;
+            for (const auto& x : s.pts) y = std::max(y, x.y);
+        }
+        return y;
+    };
+    const auto e = shower(false), t = shower(true);
+    const int n = static_cast<int>(e.X.size());
+    Eg::Steady off{1e-3, true}, on{1e-3, true}, large{1e-3, true};
+    CHECK(off.body_follow == 0);
+    on.body_follow = n / 2;
+    large.body_follow = 10 * n;
+    CHECK(top(Eg::build(e, off)) > 180);    // the branch starts at the farthest point
+    CHECK(top(Eg::build(e, on)) > 130);     // the bar still has its branch ...
+    CHECK(top(Eg::build(e, on)) < 160);     // ... which starts where the network sees its line
+    CHECK(top(Eg::build(t, on)) > 180);     // near a track also a stray point starts one
+    CHECK(Eg::to_json(Eg::build(e, large)) == Eg::to_json(Eg::build(e, off)));    // a small part stays as it is
+}
+
 TEST_CASE("eg build: points outside the graph take no part, an empty event gives an empty graph")
 {
     auto e = event({{{0, 0, 0}, {300, 0, 0}}}, {1});

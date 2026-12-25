@@ -9,6 +9,8 @@
 //                window (TaggerCheckNeutrino's own selection), for SBND on data (Xin's O780).  Not tested with two bundles in the window
 //   bodies       'all' (default since Xin's O823): a shower part of 1000 points and more gets side branches also when no point of it reached the
 //                network's start score (body_any); '' = only parts with a start
+//   branches     'line': in shower parts of 1000 points and more the side branches keep nearer to the network's track line (body_follow).
+//                Default since Xin's O830; '' = off
 //   core         'body': the graph file also names every shower's trunk and describes its dense core as a body, with the charge of the image and
 //                the segments in it that are not reliable (EgBody.h); no line changes.  Default '' = off
 //   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm).
@@ -20,7 +22,7 @@
 //   steady       true (default since Xin's O821): of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
 //                places a key point only where its points can fix it (EgBuild.h, Steady); the track fit chooses between equal cases by a
 //                fixed rule (its parameter steady).  false: other graphs and fits; the state before O821 is
-//                steady=false, ends='', bodies=''
+//                steady=false, ends='', bodies='', branches=''
 // A key that is not known stops the compilation.
 local wc = import 'wirecell.jsonnet';
 {
@@ -44,11 +46,12 @@ local wc = import 'wirecell.jsonnet';
 
     checked(set)::
         assert std.isObject(set) && std.objectHas(set, 'graph') : "the step 'eg_build' needs eg_build={graph:}";
-        assert std.length(std.setDiff(std.objectFields(set), ['bodies', 'core', 'end_charge', 'ends', 'graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
+        assert std.length(std.setDiff(std.objectFields(set), ['bodies', 'branches', 'core', 'end_charge', 'ends', 'graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
         assert std.member(['event', 'flash'], std.get(set, 'select', 'event')) : "eg_build: select is 'event' or 'flash'";
         assert std.member(['', 'all'], std.get(set, 'bodies', 'all')) : "eg_build: bodies is '' or 'all'";
         assert std.member(['', 'flat'], std.get(set, 'end_charge', $.end_charge)) : "eg_build: end_charge is '' or 'flat'";
         assert std.member(['', 'body'], std.get(set, 'core', '')) : "eg_build: core is '' or 'body'";
+        assert std.member(['', 'line'], std.get(set, 'branches', 'line')) : "eg_build: branches is '' or 'line'";
         assert std.member(['', 'charge'], std.get(set, 'ends', '')) : "eg_build: ends is '' or 'charge'";
         assert std.get(set, 'ends', '') == '' || std.get(set, 'path', 'two_passes') == 'two_passes' : "eg_build: ends='charge' needs path='two_passes'";
         set,
@@ -59,7 +62,8 @@ local wc = import 'wirecell.jsonnet';
         name: name,
         data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', true) then { tie: 0.001 * wc.mm, spread_places: true } else {})
               + (if std.get(set, 'bodies', 'all') == 'all' then { body_any: 1000 } else {})
-              + (if std.get(set, 'core', '') == 'body' then { core_cells: if det == null then error "eg_build: core='body' needs step(set, det=...)" else $.core_cells[det] } else {}),
+              + (if std.get(set, 'core', '') == 'body' then { core_cells: if det == null then error "eg_build: core='body' needs step(set, det=...)" else $.core_cells[det] } else {})
+              + (if std.get(set, 'branches', 'line') == 'line' then { body_follow: 1000 } else {}),
     },
 
     // added to the data of TaggerCheckNeutrino: the settings of the reference fits (d119_reffit_r3_page.md).  The parameters of the track fit

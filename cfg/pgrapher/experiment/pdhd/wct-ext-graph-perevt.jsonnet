@@ -12,7 +12,7 @@
 // 'tracking_visitor'] with eg_build={ graph: '<file to write>' } (more keys in pgrapher/common/eg_build.jsonnet) and trackfitting_config,
 // pdhd_track_fitting_ext_graph_sim.json of this folder for simulated events, ..._data.json for data (the detector's own diffusion and widths, Xin's
 // O787); no default, and the wrong one of the two is refused.
-// steady  true (default): the steady rules of network, graph builder and track fit (Xin's O821).  false: those rules off (the whole state before 24 December 2026 also needs eg_build={..., ends:'', bodies:''})
+// steady  true (default): the steady rules of network, graph builder and track fit (Xin's O821).  false: those rules off (the whole state before 24 December 2026 also needs eg_build={..., ends:'', bodies:'', branches:''})
 // A new file: no existing job changes.
 //
 // wcsonnet -A input=<tree> -A image=<folder> -A model=<e1.ts> -A pairs=<pairs.json> -A reality=data -A output_dir=<dir> -S run=.. -S subrun=..

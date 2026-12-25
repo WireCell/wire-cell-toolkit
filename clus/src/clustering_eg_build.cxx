@@ -75,6 +75,7 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
         cfg["core_cells"] = m_core.cells;
         cfg["core_part"] = m_core.part;
         cfg["core_least"] = m_core.least;
+        cfg["body_follow"] = m_steady.body_follow;
         return cfg;
     }
 
@@ -88,6 +89,7 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
     // core_cells  > 0: write "bodies" and "trunks"; a point belongs to a shower's core if so many cells of a 5 mm grid hold a point within 30 mm of
     //            it.  A number per detector, 1.5 times that of its straight tracks.  Default 0 = off, the file is then as without the option
     // core_part, core_least  the points that a shower part and a body need; default 1000 and 200
+    // body_follow  > 0: in a shower part of at least so many points the side branches keep nearer to the network's track line; default 0 = off
     virtual void configure(const Configuration& cfg)
     {
         m_grouping = get(cfg, "grouping", m_grouping);
@@ -101,6 +103,8 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
         m_core.part = get(cfg, "core_part", m_core.part);
         m_core.least = get(cfg, "core_least", m_core.least);
         if (m_core.cells < 0 || m_core.part < 1 || m_core.least < 1) raise<ValueError>("ClusteringEgBuild: core_cells below 0, or core_part or core_least below 1");
+        m_steady.body_follow = get(cfg, "body_follow", m_steady.body_follow);
+        if (m_steady.body_follow < 0) raise<ValueError>("ClusteringEgBuild: body_follow below 0");
         if (m_steady.body_any < 0) raise<ValueError>("ClusteringEgBuild: body_any below 0");
         if (!(m_steady.tie >= 0)) raise<ValueError>("ClusteringEgBuild: tie below 0");
         if (m_output.empty()) raise<ValueError>("ClusteringEgBuild: no output file");

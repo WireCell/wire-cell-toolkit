@@ -114,9 +114,10 @@ namespace {
     }
 
     // fx_explain_bs for one part of a shower: ways that explain the part's points, the seed (the trunk) first.  Each new way starts at the
-    // farthest point of the largest unexplained group and runs to the ways so far, not to the guarded points near the shower's start
+    // farthest point of the largest unexplained group and runs to the ways so far, not to the guarded points near the shower's start.
+    // no_start: points at which no way starts (empty = none)
     std::vector<std::vector<int>> body_ways(const std::vector<int>& rows, const Links& g, const Event& ev, const View& view, const std::vector<int>& piece,
-                                            const std::vector<int>& seed, const std::vector<char>& guarded)
+                                            const std::vector<int>& seed, const std::vector<char>& guarded, const std::vector<char>& no_start)
     {
         const auto X = take(ev.X, rows);
         const Tree tree(X);
@@ -196,7 +197,7 @@ namespace {
             int f = -1;
             double far = -1;
             for (int m : mem) {
-                if (std::isfinite(reach.d[m]) && above(near[m], far)) {
+                if (std::isfinite(reach.d[m]) && above(near[m], far) && (no_start.empty() || !no_start[m])) {
                     far = near[m];
                     f = m;
                 }
@@ -267,7 +268,27 @@ namespace {
         return out;
     }
 
-    void shower_bodies(Graph& G, const Event& ev, const Places& places, const Pieces& pc, int body_any)
+    // body_follow: the true charge of a shower lies near the network's track line (Event::away), stray points of the image do not.  So in large parts
+    // the detour that keeps a way near the line counts twice (its factor squared), and the half of a part's points farthest from the line starts no
+    // way.  Points within 20 mm of a track may always start one: they tie the shower to the track
+    const double FOLLOW_SHARE = 0.5, FOLLOW_TRACK = 20;
+    Links follow_line(const Event& ev)
+    {
+        Cost cost = edge_cost(ev);
+        for (size_t k = 0; k < cost.w.size(); ++k) cost.w[k] *= cost.w[k] / (dist(ev.X[cost.a[k]], ev.X[cost.b[k]]) + 1e-6);
+        return Links(ev.X.size(), cost.a, cost.b, cost.w);
+    }
+    std::vector<char> off_line(const std::vector<int>& rows, const Event& ev, const Tree& tracks)
+    {
+        std::vector<float> away = take(ev.away, rows);
+        std::sort(away.begin(), away.end());
+        const float cut = away[std::min(away.size() - 1, static_cast<size_t>((1 - FOLLOW_SHARE) * away.size()))];
+        std::vector<char> off(rows.size(), 0);
+        for (size_t i = 0; i < rows.size(); ++i) off[i] = ev.away[rows[i]] > cut && !(tracks.nearest(ev.X[rows[i]]).first <= FOLLOW_TRACK);
+        return off;
+    }
+
+    void shower_bodies(Graph& G, const Event& ev, const Places& places, const Pieces& pc, int body_any, int body_follow)
     {
         const auto tp = point_types(pc);
         const View view = view_of(ev);
@@ -277,6 +298,12 @@ namespace {
         }
         const Cost cost = edge_cost(ev);
         const Links all(ev.X.size(), cost.a, cost.b, cost.w);
+        const Links line = body_follow > 0 ? follow_line(ev) : Links{};
+        Line on_track;
+        for (size_t i = 0; i < ev.X.size() && body_follow > 0; ++i) {
+            if (ev.in[i] && tp[i] == TRACK) on_track.push_back(ev.X[i]);
+        }
+        const Tree tracks(on_track);
         std::vector<char> taken(G.clumps.size(), 0);
         std::vector<Vec3> add_cl;
         std::vector<Segment> out;
@@ -318,7 +345,8 @@ namespace {
             for (size_t i = 0; i < rows.size(); ++i) guard[rows[i]] = below(sfine[tfine.nearest(Xu[i]).second], BS_GUARD) && !above(dtr[i], R_OWN);
             const double Lt = arc(trunk).back();
 
-            auto ways = body_ways(rows, all.part(rows), ev, view, pc.of, sd, guard);
+            const bool follow = body_follow > 0 && static_cast<int>(rows.size()) >= body_follow;
+            auto ways = body_ways(rows, (follow ? line : all).part(rows), ev, view, pc.of, sd, guard, follow ? off_line(rows, ev, tracks) : std::vector<char>{});
             const std::set<int> sset(sd.begin(), sd.end());
             std::vector<std::vector<int>> br;
             for (auto& w : ways) {
@@ -791,21 +819,21 @@ namespace {
 }  // namespace
 
 namespace {
-    File build_as_is(const Event& ev, bool spread, int body_any)
+    File build_as_is(const Event& ev, const Steady& steady)
     {
-        const Places pl = places(ev, spread);
+        const Places pl = places(ev, steady.places);
         const Pieces pc = pieces(ev);
-        File f = write(joined(first_graph(ev, pl, pc), ev, pl, pc, body_any), ev);
+        File f = write(joined(first_graph(ev, pl, pc), ev, pl, pc, steady.body_any, steady.body_follow), ev);
         mark_fit(f);
         return f;
     }
 }  // namespace
 
 // fx_fix
-Graph Eg::joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc, int body_any)
+Graph Eg::joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc, int body_any, int body_follow)
 {
     Graph G = g0;
-    shower_bodies(G, ev, pl, pc, body_any);
+    shower_bodies(G, ev, pl, pc, body_any, body_follow);
     std::vector<Vec3> in;
     for (size_t i = 0; i < ev.X.size(); ++i) {
         if (ev.in[i]) in.push_back(ev.X[i]);
@@ -820,7 +848,7 @@ Eg::File Eg::build(const Event& ev, const Steady& steady)
 {
     if (!(steady.tie >= 0)) raise<ValueError>("external graph builder: a tie of %f mm", steady.tie);
     const Tie tie(steady.tie);
-    return steady.tie > 0 ? build_as_is(ordered(ev, steady.tie), steady.places, steady.body_any) : build_as_is(ev, steady.places, steady.body_any);
+    return build_as_is(steady.tie > 0 ? ordered(ev, steady.tie) : ev, steady);
 }
 
 Eg::File Eg::build(const Event& ev) { return build(ev, Steady{}); }
