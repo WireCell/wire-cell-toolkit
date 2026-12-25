@@ -4,6 +4,7 @@
 #include "WireCellClus/DqdxSolveWarning.h"   // pr_ml doc 110: a charge solve that stopped before it converged
 #include "WireCellClus/TrackFitting_Util.h"
 #include "WireCellClus/PRSegmentFunctions.h"
+#include "WireCellClus/FastIncompleteCholesky.h"
 #include "WireCellClus/SparseInsertReplay.h"   // pr_ml O349 (P): dQ_dx_multi_fit R-matrix fill
 #include "WireCellClus/TrajectoryTie.h"        // pr_ml doc 110: traj_tie_len_2nd
 
@@ -1958,8 +1959,7 @@ bool TrackFitting::spd_cg_ic_solve(const Eigen::SparseMatrix<double>& A, const E
     Eigen::SparseMatrix<double> As = A;
     for (Eigen::Index i = 0; i < As.rows(); ++i) As.coeffRef(i, i) += 0.0;
     As.makeCompressed();
-    Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower | Eigen::Upper,
-                             Eigen::IncompleteCholesky<double, Eigen::Lower, Eigen::AMDOrdering<int>>> cg;
+    Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower | Eigen::Upper, FastIncompleteCholesky> cg;   // pr_ml doc 92 O851
     cg.setTolerance(tol);
     cg.compute(As);
     if (cg.info() != Eigen::Success) return false;
@@ -3237,7 +3237,93 @@ std::tuple<int, int> TrackFitting::tick_and_wire(const WireCell::Point& p_raw, i
             static_cast<int>(std::round(m_grouping->convert_3Dpoint_wire_cont(p_raw, apa, face, plane) + steady_frac()))};
 }
 
- void TrackFitting::form_point_association(std::shared_ptr<PR::Segment> segment,WireCell::Point &p, PlaneData& temp_2dut, PlaneData& temp_2dvt, PlaneData& temp_2dwt, double dis_cut, int nlevel, double time_tick_cut ){
+// pr_ml doc 92 O851: PointMemory (see the header)
+const std::vector<std::pair<int, int>>& TrackFitting::PointMemory::covered_wires(const Facade::Cluster* cluster, int apa, int face, int plane, int time,
+                                                                                int nticks_per_slice)
+{
+    if (m_last && m_last_key.cluster == cluster && m_last_key.time == time && m_last_key.apa == apa && m_last_key.face == face &&
+        m_last_key.plane == plane && m_last_key.nticks == nticks_per_slice) {
+        return *m_last;
+    }
+    const CoverKey key{cluster, apa, face, plane, time, nticks_per_slice};
+    auto [it, made] = m_cover.try_emplace(key);
+    if (made) {   // the blobs that is_cell_covered_by_own_blobs looks at with no tolerance, their wire ranges put together
+        std::vector<std::pair<int, int>> all;
+        const auto& tbm = cluster->time_blob_map();
+        const auto ait = tbm.find(apa);
+        if (ait != tbm.end()) {
+            const auto fit = ait->second.find(face);
+            if (fit != ait->second.end()) {
+                const auto end = fit->second.upper_bound(time);
+                for (auto s = fit->second.lower_bound(time - nticks_per_slice + 1); s != end; ++s) {
+                    for (const auto* blob : s->second) {
+                        if (time < blob->slice_index_min() || time >= blob->slice_index_max()) continue;
+                        const int lo = plane == 0 ? blob->u_wire_index_min() : plane == 1 ? blob->v_wire_index_min() : blob->w_wire_index_min();
+                        const int hi = plane == 0 ? blob->u_wire_index_max() : plane == 1 ? blob->v_wire_index_max() : blob->w_wire_index_max();
+                        if (lo < hi) all.emplace_back(lo, hi);
+                    }
+                }
+            }
+        }
+        std::sort(all.begin(), all.end());
+        for (const auto& r : all) {
+            if (!it->second.empty() && r.first <= it->second.back().second) it->second.back().second = std::max(it->second.back().second, r.second);
+            else it->second.push_back(r);
+        }
+    }
+    m_last_key = key;
+    m_last = &it->second;   // an unordered_map's elements stay in their place
+    return *m_last;
+}
+
+bool TrackFitting::cell_in_own_blobs(const Facade::Cluster* cluster, int apa, int face, int plane, int wire, int time, int tol_cells, int nticks_per_slice) const
+{
+    if (!m_point_memory || tol_cells != 0) return is_cell_covered_by_own_blobs(cluster, apa, face, plane, wire, time, tol_cells, nticks_per_slice);
+    const auto& r = m_point_memory->covered_wires(cluster, apa, face, plane, time, nticks_per_slice);
+    auto it = std::upper_bound(r.begin(), r.end(), wire, [](int w, const std::pair<int, int>& x) { return w < x.first; });
+    return it != r.begin() && wire < std::prev(it)->second;
+}
+
+void TrackFitting::form_point_association(std::shared_ptr<PR::Segment> segment, WireCell::Point& p, PlaneData& temp_2dut, PlaneData& temp_2dvt, PlaneData& temp_2dwt,
+                                          double dis_cut, int nlevel, double time_tick_cut)
+{
+    if (!m_point_memory) {
+        find_point_association(segment, p, temp_2dut, temp_2dvt, temp_2dwt, dis_cut, nlevel, time_tick_cut);
+        return;
+    }
+    auto& memory = *m_point_memory;
+    PlaneData* planes[3] = {&temp_2dut, &temp_2dvt, &temp_2dwt};
+    const WirePlaneLayer_t layers[3] = {WirePlaneLayer_t::kUlayer, WirePlaneLayer_t::kVlayer, WirePlaneLayer_t::kWlayer};
+    const PointMemory::PointKey key{segment->cluster(), {p.x(), p.y(), p.z(), dis_cut, time_tick_cut}, nlevel};
+    const auto known = memory.points.find(key);
+    if (known != memory.points.end()) {
+        const PointMemory::Cell* c = known->second.cells.data();
+        for (int q = 0; q < 3; ++q) {
+            auto& cells = planes[q]->associated_2d_points;
+            cells.clear();
+            planes[q]->deweighted_2d_points.clear();
+            for (int i = 0; i < known->second.count[q]; ++i, ++c) {
+                cells.emplace_hint(cells.end(), c->apa, c->face, c->time, c->wire, c->channel, layers[q]);   // they were stored in the set's order
+            }
+        }
+        return;
+    }
+    find_point_association(segment, p, temp_2dut, temp_2dvt, temp_2dwt, dis_cut, nlevel, time_tick_cut);
+    const size_t n = temp_2dut.associated_2d_points.size() + temp_2dvt.associated_2d_points.size() + temp_2dwt.associated_2d_points.size();
+    if (memory.ncells + n > PointMemory::max_cells) return;
+    PointMemory::PointCells store;
+    store.cells.reserve(n);
+    for (int q = 0; q < 3; ++q) {
+        store.count[q] = static_cast<int>(planes[q]->associated_2d_points.size());
+        for (const auto& c : planes[q]->associated_2d_points) {
+            store.cells.push_back({c.time, c.wire, c.channel, static_cast<short>(c.apa), static_cast<short>(c.face)});
+        }
+    }
+    memory.ncells += n;
+    memory.points.emplace(key, std::move(store));
+}
+
+ void TrackFitting::find_point_association(std::shared_ptr<PR::Segment> segment,WireCell::Point &p, PlaneData& temp_2dut, PlaneData& temp_2dvt, PlaneData& temp_2dwt, double dis_cut, int nlevel, double time_tick_cut ){
 
      // Clear previous associations
     temp_2dut.associated_2d_points.clear();
@@ -4472,7 +4558,7 @@ void TrackFitting::rebuild_cov_fit_scope(const std::shared_ptr<PR::Segment>& seg
         auto charge_it = m_charge_data.find(coord_key);
         if (charge_it != m_charge_data.end() && charge_it->second.charge > charge_cut) {
             if (cov_on && charge_it->second.flag == 1 &&
-                !is_cell_covered_by_own_blobs(cluster, it->apa, it->face, 0, it->wire, it->time, cov_tol, cur_ntime_ticks)) {
+                !cell_in_own_blobs(cluster, it->apa, it->face, 0, it->wire, it->time, cov_tol, cur_ntime_ticks)) {
                 const Facade::Cluster* clmt = nullptr;
                 if (is_cell_covered_by_foreign_blobs(m_grouping, cluster, p, cov_gdis, it->apa, it->face, 0, it->wire, it->time, cov_tol, cur_ntime_ticks, &clmt)) {
                     dw_2dut.insert(*it);
@@ -4495,7 +4581,7 @@ void TrackFitting::rebuild_cov_fit_scope(const std::shared_ptr<PR::Segment>& seg
         // std::cout << "V: " << it->time/4 << " " << it->channel << " " << charge_it->second.charge << " " << charge_cut << std::endl;
 
             if (cov_on && charge_it->second.flag == 1 &&
-                !is_cell_covered_by_own_blobs(cluster, it->apa, it->face, 1, it->wire, it->time, cov_tol, cur_ntime_ticks)) {
+                !cell_in_own_blobs(cluster, it->apa, it->face, 1, it->wire, it->time, cov_tol, cur_ntime_ticks)) {
                 const Facade::Cluster* clmt = nullptr;
                 if (is_cell_covered_by_foreign_blobs(m_grouping, cluster, p, cov_gdis, it->apa, it->face, 1, it->wire, it->time, cov_tol, cur_ntime_ticks, &clmt)) {
                     dw_2dvt.insert(*it);
@@ -4515,7 +4601,7 @@ void TrackFitting::rebuild_cov_fit_scope(const std::shared_ptr<PR::Segment>& seg
         auto charge_it = m_charge_data.find(coord_key);
         if (charge_it != m_charge_data.end() && charge_it->second.charge > charge_cut) {
             if (cov_on && charge_it->second.flag == 1 &&
-                !is_cell_covered_by_own_blobs(cluster, it->apa, it->face, 2, it->wire, it->time, cov_tol, cur_ntime_ticks)) {
+                !cell_in_own_blobs(cluster, it->apa, it->face, 2, it->wire, it->time, cov_tol, cur_ntime_ticks)) {
                 const Facade::Cluster* clmt = nullptr;
                 if (is_cell_covered_by_foreign_blobs(m_grouping, cluster, p, cov_gdis, it->apa, it->face, 2, it->wire, it->time, cov_tol, cur_ntime_ticks, &clmt)) {
                     dw_2dwt.insert(*it);
@@ -8359,12 +8445,30 @@ void TrackFitting::dQ_dx_fill(double dis_end_point_ext) {
 
 void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit_reg){
     if (!m_graph) return;
-    
-    // Clear output vectors
-    dQ.clear();
-    dx.clear();
-    reduced_chi2.clear();
+    dqdx_mark_shared_cells();
+    dqdx_multi_solve(dis_end_point_ext, flag_dQ_dx_fit_reg);
+}
 
+// pr_ml doc 92 O851: the charge fits that wait (set_defer_dqdx).  See the header.
+void TrackFitting::set_defer_dqdx(bool on)
+{
+    if (!on) finish_dqdx();
+    m_defer_dqdx = on;
+}
+
+void TrackFitting::finish_dqdx()
+{
+    if (!m_waiting_dqdx.cluster) return;
+    const auto w = m_waiting_dqdx;
+    m_waiting_dqdx = {};
+    m_cluster_filter = w.cluster;
+    build_cluster_edges();
+    dqdx_multi_solve(w.dis_end_point_ext, w.flag_reg);
+    m_cluster_filter = nullptr;
+}
+
+void TrackFitting::dqdx_mark_shared_cells()
+{
     // Update charge data for shared wires
     update_dQ_dx_data();
 
@@ -8378,6 +8482,15 @@ void TrackFitting::dQ_dx_multi_fit(double dis_end_point_ext, bool flag_dQ_dx_fit
             }
         }
     }
+}
+
+void TrackFitting::dqdx_multi_solve(double dis_end_point_ext, bool flag_dQ_dx_fit_reg)
+{
+    // Clear output vectors
+    dQ.clear();
+    dx.clear();
+    reduced_chi2.clear();
+
     // Use per-cluster charge data when filter is set (avoids iterating full m_charge_data)
     const auto* p_charge_source = &m_charge_data;
     if (m_cluster_filter) {
@@ -10961,6 +11074,9 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
     // auto t_dst = DST_Clock::now();
     // m_perf = true;
 
+    // pr_ml doc 92 O851: a charge fit still waiting for this cluster is never read; one of another cluster is done first
+    if (m_waiting_dqdx.cluster && m_waiting_dqdx.cluster == cluster_filter) m_waiting_dqdx = {};
+    else finish_dqdx();
     m_cluster_filter = cluster_filter;
 
     // Temporary determinism-debug: content hash of all fit points (see det_dbg()).
@@ -11629,7 +11745,11 @@ void TrackFitting::do_multi_tracking(bool flag_dQ_dx_fit_reg, bool flag_dQ_dx_fi
 
 
 
-        dQ_dx_multi_fit(end_point_limit, flag_dQ_dx_fit_reg);
+        if (m_defer_dqdx && m_cluster_filter) {   // pr_ml doc 92 O851 (set_defer_dqdx): only the charge cells now, the fit when it is known to be the last
+            dqdx_mark_shared_cells();
+            m_waiting_dqdx = {m_cluster_filter, end_point_limit, flag_dQ_dx_fit_reg};
+        }
+        else dQ_dx_multi_fit(end_point_limit, flag_dQ_dx_fit_reg);
         traj_dump_fits("fit3");
         vtx_dump("fit3");
         // doc sbnd_xin/docs/pr/108 Test A -- DEBUG-ONLY self-check, enabled by

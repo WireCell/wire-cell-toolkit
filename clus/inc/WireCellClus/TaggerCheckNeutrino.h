@@ -1263,6 +1263,12 @@ public:
                                      const std::vector<Facade::Cluster*>& other_clusters_in,
                                      bool cov_defer_active,
                                      PR::DualChainHint& hint) const;
+        // pr_ml doc 92 O851 -- may the charge fits between the merges and the vertex fit wait (TrackFitting::set_defer_dqdx)?  Yes where
+        // nothing in between reads a charge: the merges in passes and the vertex modes "keep" and "refit" read positions only.
+        bool defer_dqdx() const
+        {
+            return (!m_pr_external_close_merge || m_pr_external_close_merge_mode == "passes") && m_pr_external_vertex_fit != "steiner";
+        }
         // pr_ml doc 119 -- the free fit of pr_external_path = "two_passes": the external graph fitted with every end free, as without
         // pr_external_vertex_hold.  Own graph, own fitter; publishes nothing.  Gives the fitted points of every segment of the file
         // that is in the graph at the end.

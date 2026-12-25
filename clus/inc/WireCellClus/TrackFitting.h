@@ -10,6 +10,7 @@
 #include "WireCellClus/PRDlVtxDump.h"
 #include "WireCellClus/TrajectoryTie.h"   // pr_ml doc 110: PR::TieGeom in fit_point_normal
 
+#include <cstring>
 #include <Eigen/IterativeLinearSolvers>
 #include <map>
 #include <unordered_map>
@@ -970,7 +971,56 @@ namespace WireCell::Clus {
         /// tick and wire of a raw point: Grouping::convert_3Dpoint_time_ch, with Parameters::steady on its rounding
         std::tuple<int, int> tick_and_wire(const WireCell::Point& p_raw, int apa, int face, int plane) const;
 
+        /// pr_ml doc 92 O851: what the fits of ONE event find again and again.  The fits of an external graph run in rounds, twice per event,
+        /// and about four of five points (place and cut length, bit by bit) are the same as in an earlier round.  Kept are
+        /// - the charge cells of a point (form_point_association): they depend on the point, the lengths and the cluster only;
+        /// - the wires of a time slice that the cluster's own blobs cover (is_cell_covered_by_own_blobs without tolerance).
+        /// Two fitters of the same event may share one memory (same clusters, detector and parameters).  It must not outlive the event:
+        /// it knows clusters by their address.  No memory set (the default) = everything is worked out anew.  Same output.
+        struct PointMemory {
+            static constexpr size_t max_cells = 24000000;   // about 0.4 GB; what comes later is not kept
+            struct Cell { int time, wire, channel; short apa, face; };
+            struct PointCells { std::vector<Cell> cells; int count[3]{0, 0, 0}; };
+            struct PointKey {
+                const Facade::Cluster* cluster; double d[5]; int nlevel;
+                bool operator==(const PointKey& o) const { return cluster == o.cluster && nlevel == o.nlevel && std::memcmp(d, o.d, sizeof d) == 0; }
+            };
+            struct CoverKey {
+                const Facade::Cluster* cluster{nullptr}; int apa{0}, face{0}, plane{0}, time{0}, nticks{0};
+                bool operator==(const CoverKey& o) const
+                {
+                    return cluster == o.cluster && apa == o.apa && face == o.face && plane == o.plane && time == o.time && nticks == o.nticks;
+                }
+            };
+            struct Hash {
+                static size_t mix(size_t h, size_t v) { h = (h ^ v) * 0x9e3779b97f4a7c15ULL; return h ^ (h >> 29); }
+                size_t operator()(const PointKey& k) const
+                {
+                    size_t h = mix(std::hash<const void*>{}(k.cluster), static_cast<size_t>(k.nlevel));
+                    for (double x : k.d) { unsigned long long b; std::memcpy(&b, &x, sizeof b); h = mix(h, b); }
+                    return h;
+                }
+                size_t operator()(const CoverKey& k) const
+                {
+                    return mix(mix(mix(mix(mix(std::hash<const void*>{}(k.cluster), k.apa), k.face), k.plane), k.time), k.nticks);
+                }
+            };
+            std::unordered_map<PointKey, PointCells, Hash> points;
+            size_t ncells{0};
+            /// the wire ranges [first, second), rising and apart from each other
+            const std::vector<std::pair<int, int>>& covered_wires(const Facade::Cluster* cluster, int apa, int face, int plane, int time, int nticks_per_slice);
+
+        private:
+            std::unordered_map<CoverKey, std::vector<std::pair<int, int>>, Hash> m_cover;
+            CoverKey m_last_key;
+            const std::vector<std::pair<int, int>>* m_last{nullptr};
+        };
+        void set_point_memory(std::shared_ptr<PointMemory> memory) { m_point_memory = std::move(memory); }
+        std::shared_ptr<PointMemory> get_point_memory() const { return m_point_memory; }
+
         void form_point_association(std::shared_ptr<PR::Segment> segment, WireCell::Point &p, PlaneData& temp_2dut, PlaneData& temp_2dvt, PlaneData& temp_2dwt, double dis_cut, int nlevel, double time_tick_cut );
+        void find_point_association(std::shared_ptr<PR::Segment> segment, WireCell::Point &p, PlaneData& temp_2dut, PlaneData& temp_2dvt, PlaneData& temp_2dwt, double dis_cut, int nlevel, double time_tick_cut );
+        bool cell_in_own_blobs(const Facade::Cluster* cluster, int apa, int face, int plane, int wire, int time, int tol_cells, int nticks_per_slice) const;
 
         void examine_point_association(std::shared_ptr<PR::Segment> segment, WireCell::Point &p, PlaneData& temp_2dut, PlaneData& temp_2dvt, PlaneData& temp_2dwt, bool flag_end_point = false, double charge_cut = 2000);
 
@@ -1133,6 +1183,15 @@ namespace WireCell::Clus {
         /// second round, and then does the second round once more.  `change` may move and hold vertices and set the segments' points.
         /// Never called => no code path.
         void set_extra_round(std::function<void()> change) { m_extra_round = std::move(change); }
+
+        /// pr_ml doc 92 O851: a cluster of an external graph is fitted several times in a row (after every round of merges, after the
+        /// vertex fit), and only the charges of the last fit are read.  While this is on, do_multi_tracking (with a cluster) does
+        /// everything but the charge fit itself, which waits; finish_dqdx() does it, on the graph as the last do_multi_tracking left it.
+        /// The next do_multi_tracking of the same cluster drops a waiting fit.  The caller must not read dQ, dx, reduced_chi2 or a
+        /// fitted cell charge before finish_dqdx(), nor change the graph between the last fit and it.  Same output as without.
+        /// Turning it off does a waiting fit.
+        void set_defer_dqdx(bool on);
+        void finish_dqdx();
 
 
         
@@ -1422,6 +1481,12 @@ namespace WireCell::Clus {
         std::vector<char> m_examine_put_back;
 
         std::function<void()> m_extra_round;   // pr_ml doc 119: set_extra_round; empty = legacy
+        struct WaitingDqdx { Facade::Cluster* cluster{nullptr}; double dis_end_point_ext{0}; bool flag_reg{true}; };
+        WaitingDqdx m_waiting_dqdx;            // pr_ml doc 92 O851
+        std::shared_ptr<PointMemory> m_point_memory;   // pr_ml doc 92 O851; empty = everything worked out anew
+        bool m_defer_dqdx{false};
+        void dqdx_mark_shared_cells();         // the two halves of dQ_dx_multi_fit
+        void dqdx_multi_solve(double dis_end_point_ext, bool flag_dQ_dx_fit_reg);
 
         // pr_ml O310 vertex dump (debug only, env WCT_VTX_DUMP=<path>; unset => no code path): every vertex's fit point and
         // original point, and every segment's end vertices and end fit points, with graph indices, at the start of

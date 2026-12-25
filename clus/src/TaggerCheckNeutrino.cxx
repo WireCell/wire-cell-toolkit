@@ -3799,6 +3799,12 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                 cov_defer_restore();
             } else {
                 auto eg = PR::read_external_graph(m_pr_external_graph);
+                // pr_ml doc 92 O851: the rounds of both passes meet mostly the same points; forgotten at the end of this branch
+                struct MemoryScope {
+                    TrackFitting& tf;
+                    explicit MemoryScope(TrackFitting& f) : tf(f) { tf.set_point_memory(std::make_shared<TrackFitting::PointMemory>()); }
+                    ~MemoryScope() { tf.set_point_memory(nullptr); }
+                } memory_scope(*track_fitter);
                 if (m_pr_external_path == "two_passes") {   // pr_ml doc 119 (default "" => skipped)
                     const auto tp0 = Clock::now();
                     const auto lines = external_free_fit(pattern_algos, *track_fitter, grouping, main_cluster, other_clusters, eg);
@@ -3861,6 +3867,7 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                 if (extra_round) hold_inside(*main_cluster, st, 1);
                 else if (m_pr_external_vertex_hold) hold_marked(*main_cluster, st.held, 1);
                 if (st.seg_used > 0) {
+                    track_fitter->set_defer_dqdx(defer_dqdx());   // pr_ml doc 92 O851: only the last charge fit is read
                     track_fitter->do_multi_tracking(true, true, false, m_fit_exclusion, false, main_cluster);
                 }
                 // pr_ml doc 92 O346 (pr_external_close_merge, default false): the traditional Type II merge
@@ -3901,6 +3908,7 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                                        fs.outside, fs.accepted, fs.refused, fs.segments, fs.refitted ? 1 : 0);
                 };
                 if (!m_pr_external_vertex_fit.empty() && st.seg_used > 0) fit_marked(*main_cluster, st, 1);
+                track_fitter->set_defer_dqdx(false);
                 int seg_nocharge = 0, pts_nocharge = 0, pts_total = 0;
                 for (auto ed : PR::ordered_edges(*pr_graph)) {
                     auto seg = (*pr_graph)[ed].segment;
@@ -3971,12 +3979,14 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                             if (extra_round) hold_inside(*c, sto, 0);   // pr_ml doc 119
                             else if (m_pr_external_vertex_hold) hold_marked(*c, sto.held, 0);   // pr_ml doc 110
                             if (sto.seg_used > 0) {
+                                track_fitter->set_defer_dqdx(defer_dqdx());
                                 track_fitter->do_multi_tracking(true, true, false, m_fit_exclusion, false, c);
                                 fitted.push_back(c);
                                 ++n_fit;
                             }
                             if (m_pr_external_close_merge && sto.seg_used > 0) close_merge(*c, sto.used, 0);   // pr_ml doc 92 O346
                             if (!m_pr_external_vertex_fit.empty() && sto.seg_used > 0) fit_marked(*c, sto, 0);   // pr_ml doc 110
+                            track_fitter->set_defer_dqdx(false);
                             segs_used += sto.seg_used;
                             clumps_used += sto.clump_used;
                             for (const auto& [sid, seg] : sto.used) made[static_cast<int>(id2idx.at(sid))] = {(int) k, seg};
@@ -5369,6 +5379,7 @@ std::map<int, std::vector<PR::Fit>> TaggerCheckNeutrino::external_free_fit(PR::P
     std::vector<Cluster*> preload{main_cluster};
     preload.insert(preload.end(), other_clusters.begin(), other_clusters.end());
     fitter->preload_clusters(preload);
+    fitter->set_point_memory(prod_fitter.get_point_memory());   // pr_ml doc 92 O851
     auto graph = std::make_shared<PR::Graph>();
     fitter->add_graph(graph);
 
@@ -5376,6 +5387,7 @@ std::map<int, std::vector<PR::Fit>> TaggerCheckNeutrino::external_free_fit(PR::P
     std::map<int, PR::SegmentPtr> made;   // file segment id -> the segment that carries it at the end
     auto run = [&](Cluster& c, PR::ExternalGraphStats& st) {
         if (st.seg_used == 0) return;
+        fitter->set_defer_dqdx(defer_dqdx());   // pr_ml doc 92 O851: only the last charge fit is read
         fitter->do_multi_tracking(true, true, false, m_fit_exclusion, false, &c);
         if (m_pr_external_close_merge && m_pr_external_close_merge_mode == "passes") {
             PR::external_close_merge_passes(pattern_algos, *graph, c, *fitter, m_dv, st.used, merged, m_pr_external_close_merge_pass_cap);
@@ -5391,6 +5403,7 @@ std::map<int, std::vector<PR::Fit>> TaggerCheckNeutrino::external_free_fit(PR::P
             fo.fit_exclusion = m_fit_exclusion;
             PR::fit_external_vertices(pattern_algos, *graph, c, *fitter, m_dv, st.tofit, st.used, fo);
         }
+        fitter->set_defer_dqdx(false);
         for (const auto& [id, seg] : st.used) made[id] = seg;
     };
 
