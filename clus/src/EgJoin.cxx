@@ -404,10 +404,23 @@ namespace {
             if (shower(s) && (s.v0 >= 0 || body_any > 0) && s.P.size() >= 2) {   // a trunk: its part is the one with the most points within 8 mm
                 const int least = s.v0 >= 0 ? BS_MINPTS : std::max(BS_MINPTS, body_any);
                 int most = -1;
+                Vec3 lo = s.P[0], hi = s.P[0];   // the trunk's box, 1 mm wider than what counts: a point outside is not near
+                for (const auto& x : s.P) {
+                    lo = {std::min(lo.x, x.x), std::min(lo.y, x.y), std::min(lo.z, x.z)};
+                    hi = {std::max(hi.x, x.x), std::max(hi.y, x.y), std::max(hi.z, x.z)};
+                }
+                const double m = R_OWN + 1;
                 for (const auto& u : parts) {
                     if (pc.of[u[0]] != s.piece || static_cast<int>(u.size()) < least) continue;
+                    std::vector<Vec3> close;
+                    for (int i : u) {
+                        const Vec3& x = ev.X[i];
+                        if (x.x > lo.x - m && x.x < hi.x + m && x.y > lo.y - m && x.y < hi.y + m && x.z > lo.z - m && x.z < hi.z + m) close.push_back(x);
+                    }
                     int near = 0;
-                    for (double d : to_line(take(ev.X, u), s.P)) near += !above(d, R_OWN);
+                    if (!close.empty()) {
+                        for (double d : to_line(close, s.P)) near += !above(d, R_OWN);
+                    }
                     if (near > most) {
                         most = near;
                         rows_ = &u;
