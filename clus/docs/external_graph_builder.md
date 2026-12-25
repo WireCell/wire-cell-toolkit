@@ -59,6 +59,23 @@ A shower part gets its side branches from a trunk that begins at a start place. 
 - Not cured: a big part with a wrong start inside it.
 - Source: pr_ml 109_results/d109_shower_any_RESULT_r1.md.
 
+## Side branches of large showers near the network's track line (`body_follow`)
+
+A side branch starts at the point farthest from all lines so far. In a large shower that is often a stray point at the edge of the image, with no true charge near it. The network gives every point a distance to the true track line. With `body_follow` > 0, in shower parts of at least that many points:
+
+1. the detour that keeps a branch near that line counts twice (its factor is squared);
+2. the half of the part's points farthest from the line starts no branch;
+3. points within 20 mm of a track may always start one: they tie the shower to the track.
+
+Smaller parts stay as they are. 0 = off is the default; `eg_build` sets 1000 with `branches='line'`.
+
+| simulation, 50 events that chose the numbers | SBND | PDHD | PDVD | FD-HD | FD-VD |
+|---|---|---|---|---|---|
+| shower lines within 5 mm of a true deposit, % | 82.3 to 83.8 | 40.9 to 43.4 | 70.4 to 72.5 | 35.8 to 42.0 | 46.6 to 60.8 |
+| shower lines more than 5 mm elsewhere with another time grid, % | 5.4 to 4.8 | 18.9 to 17.4 | 17.4 to 16.4 | 29.2 to 22.6 | 24.9 to 18.6 |
+
+Source: pr_ml 109_results/d109_shower_follow_REG_r1.md.
+
 ## The path of held track ends (`pr_external_path`)
 
 A held end goes a fixed step back along its track (`pr_external_path_step`, one number per detector) and then to the nearest point of the line that a FREE fit gives its segment, drawn on straight beyond its end. The fit keeps it there. An end stays where the step put it when its segment has no such line, the line runs another way, or the shift would be above 10 mm.
