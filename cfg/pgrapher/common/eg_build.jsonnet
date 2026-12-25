@@ -13,12 +13,13 @@
 //                Default since Xin's O822 for the detectors of low_step_mm (SBND, FD-HD, FD-VD) with path 'two_passes'; '' = every end takes
 //                the detector's step, as on ProtoDUNE.  Tested on simulation.  low_charge is an absolute charge: compare it
 //                with a detector's data before using it there (done for SBND, data 1.10 times simulation: the cut stays)
-//   end_charge   'flat': the charge of a track's last 20 mm is solved with errors that do not grow with the charge (pr_ml doc 119, O807);
-//                '' (default) = the errors of the rest of the track.  Clean tracks do not change; the end of a stopping proton gets its charge
+//   end_charge   'flat' (default since Xin's O831): the charge of a track's last 20 mm is solved with errors that do not grow with the charge
+//                (pr_ml doc 119); '' = with the errors of the rest of the track, the state before 24 December 2026.  Clean tracks do not change;
+//                the end of a stopping proton gets its charge
 //   steady       true (default since Xin's O821): of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
 //                places a key point only where its points can fix it (EgBuild.h, Steady); the track fit chooses between equal cases by a
 //                fixed rule (its parameter steady).  false: other graphs and fits; the state before O821 is
-//                steady=false, ends='', bodies=''
+//                steady=false, ends='', bodies='', end_charge=''
 // A key that is not known stops the compilation.
 local wc = import 'wirecell.jsonnet';
 {
@@ -30,8 +31,8 @@ local wc = import 'wirecell.jsonnet';
     low_charge: 8000,
     low_step_mm: { sbnd: -3, fdhd: -1, fdvd: -1 },
 
-    // charge at a track's end: default '' ; end_err_len in mm.  C++ default 0 = off; the key is left out when off
-    end_charge: '',
+    // charge at a track's end: default 'flat'; end_err_len in mm.  C++ default 0 = off; the key is left out when off
+    end_charge: 'flat',
     end_err_len: 20,
 
     ends(det, set):: std.get(set, 'ends', if std.objectHas($.low_step_mm, det) && std.get(set, 'path', 'two_passes') == 'two_passes' then 'charge' else ''),
