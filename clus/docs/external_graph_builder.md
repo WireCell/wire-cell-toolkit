@@ -61,7 +61,7 @@ A shower part gets its side branches from a trunk that begins at a start place. 
 
 ## Trunks and dense cores of showers (`core_cells`)
 
-Where the image is much fuller than round a track, a shower's line stands for little: with another time grid it runs elsewhere (50 simulated events, lines more than 5 mm elsewhere: 13 to 52 % from 1.5 times a track's fullness on, 3 to 21 % below). With `core_cells` > 0 the graph file gets two more keys after `clumps`. No vertex, segment or clump changes, and `version` stays 1. 0 = off is the default; `eg_build` sets the detector's number with `core='body'`.
+Where the image is much fuller than round a track, a shower's line stands for little: with another time grid it runs elsewhere (50 simulated events, lines more than 5 mm elsewhere: 13 to 52 % from 1.5 times a track's fullness on, 3 to 21 % below). With `core_cells` > 0 the graph file gets two more keys after `clumps`. No vertex, segment or clump changes, and `version` stays 1. 0 = off is the default of the C++; `eg_build` sets the detector's number (key `core`; `''` = off).
 
 - **Fullness of a point:** the number of cells of a 5 mm grid that hold a point of the image within 30 mm of it, the mean of two grids half a cell apart.
 - **Core:** the points of a shower part of at least `core_part` (1000) points whose fullness is `core_cells` or more. **Body:** a connected group of at least `core_least` (200) core points; cells with at most one empty cell between them are connected.

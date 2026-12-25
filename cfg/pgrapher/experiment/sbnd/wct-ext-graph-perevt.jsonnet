@@ -15,7 +15,7 @@
 // O787); no default, and the wrong one of the two is refused.
 // Free track ends with little charge take a step of their own, on data too: the charge per mm of 48 data events is 1.10 times that of
 // simulation, and the cut stays (pr_ml doc 109, d109_sbndscale_RESULT_r1.md; O822).  eg_build={..., ends:''} switches it off.
-// steady  true (default): the steady rules of network, graph builder and track fit (Xin's O821).  false: those rules off (the whole state before 24 December 2026 also needs eg_build={..., ends:'', bodies:'', branches:'', end_charge:''})
+// steady  true (default): the steady rules of network, graph builder and track fit (Xin's O821).  false: those rules off (the whole state before 24 December 2026 also needs eg_build={..., ends:'', bodies:'', branches:'', core:'', end_charge:''})
 // A new file: no existing job changes.
 //
 // wcsonnet -A input=<tree> -A image=<folder> -A model=<e1.ts> -A pairs=<pairs.json> -A reality=data -A output_dir=<dir> -S run=.. -S subrun=..

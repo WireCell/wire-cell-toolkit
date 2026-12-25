@@ -12,7 +12,7 @@
 //   branches     'line': in shower parts of 1000 points and more the side branches keep nearer to the network's track line (body_follow).
 //                Default since Xin's O830; '' = off
 //   core         'body': the graph file also names every shower's trunk and describes its dense core as a body, with the charge of the image and
-//                the segments in it that are not reliable (EgBody.h); no line changes.  Default '' = off
+//                the segments in it that are not reliable (EgBody.h); no line changes.  Default since Xin's O832; '' = off
 //   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm).
 //                Default since Xin's O822 for the detectors of low_step_mm (SBND, FD-HD, FD-VD) with path 'two_passes'; '' = every end takes
 //                the detector's step, as on ProtoDUNE.  Tested on simulation.  low_charge is an absolute charge: compare it
@@ -23,7 +23,7 @@
 //   steady       true (default since Xin's O821): of equal lengths and ways the builder takes the same one whatever the order of the points and the last digits, and
 //                places a key point only where its points can fix it (EgBuild.h, Steady); the track fit chooses between equal cases by a
 //                fixed rule (its parameter steady).  false: other graphs and fits; the state before O821 is
-//                steady=false, ends='', bodies='', branches='', end_charge=''
+//                steady=false, ends='', bodies='', branches='', core='', end_charge=''
 // A key that is not known stops the compilation.
 local wc = import 'wirecell.jsonnet';
 {
@@ -51,19 +51,19 @@ local wc = import 'wirecell.jsonnet';
         assert std.member(['event', 'flash'], std.get(set, 'select', 'event')) : "eg_build: select is 'event' or 'flash'";
         assert std.member(['', 'all'], std.get(set, 'bodies', 'all')) : "eg_build: bodies is '' or 'all'";
         assert std.member(['', 'flat'], std.get(set, 'end_charge', $.end_charge)) : "eg_build: end_charge is '' or 'flat'";
-        assert std.member(['', 'body'], std.get(set, 'core', '')) : "eg_build: core is '' or 'body'";
+        assert std.member(['', 'body'], std.get(set, 'core', 'body')) : "eg_build: core is '' or 'body'";
         assert std.member(['', 'line'], std.get(set, 'branches', 'line')) : "eg_build: branches is '' or 'line'";
         assert std.member(['', 'charge'], std.get(set, 'ends', '')) : "eg_build: ends is '' or 'charge'";
         assert std.get(set, 'ends', '') == '' || std.get(set, 'path', 'two_passes') == 'two_passes' : "eg_build: ends='charge' needs path='two_passes'";
         set,
 
-    // det: needed for core='body' only
+    // det: the detector, for its number of core='body'.  Without it the default is no core, and core='body' is refused
     step(set, name='pr', det=null):: {
         type: 'ClusteringEgBuild',
         name: name,
         data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', true) then { tie: 0.001 * wc.mm, spread_places: true } else {})
               + (if std.get(set, 'bodies', 'all') == 'all' then { body_any: 1000 } else {})
-              + (if std.get(set, 'core', '') == 'body' then { core_cells: if det == null then error "eg_build: core='body' needs step(set, det=...)" else $.core_cells[det] } else {})
+              + (if std.get(set, 'core', if det == null then '' else 'body') == 'body' then { core_cells: if det == null then error "eg_build: core='body' needs step(set, det=...)" else $.core_cells[det] } else {})
               + (if std.get(set, 'branches', 'line') == 'line' then { body_follow: 1000 } else {}),
     },
 
