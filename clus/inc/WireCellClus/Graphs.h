@@ -125,6 +125,12 @@ namespace WireCell::Clus::Graphs {
             /// Return the unique vertices along shortest path from our source
             /// to destination.  inclusive.
             const std::vector<size_t>& path(size_t destination) const;
+
+        private:
+            // pr_ml doc 92 O851: a search that stopped at one destination knows the vertices that it had finished by then (1); their
+            // paths are those of the whole search.  Empty = the whole search was done.
+            friend class GraphAlgorithms;
+            mutable std::vector<char> m_finished;
         };
 
         // Bind some graph algorithms to a graph, with caching..
@@ -148,6 +154,8 @@ namespace WireCell::Clus::Graphs {
 
             mutable std::vector<size_t> m_cc;
 
+            // pr_ml doc 92 O851: Dijkstra from source, until the vertex `until` is finished (or to the end).
+            void search(size_t source, std::vector<size_t>& predecessors, std::vector<char>& finished, const size_t* until) const;
             // Helper method to update LRU cache
             void update_cache_access(size_t source) const;
             void evict_oldest_if_needed() const;

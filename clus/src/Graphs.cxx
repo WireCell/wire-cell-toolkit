@@ -204,6 +204,46 @@ void Weighted::GraphAlgorithms::evict_oldest_if_needed() const
     }
 }
 
+namespace {
+    // pr_ml doc 92 O851: ends a Dijkstra search when the vertex `until` leaves the queue: its predecessor, and those of all vertices
+    // on the way to it, do not change any more (no weight is negative; a tie does not replace a predecessor).
+    struct Reached {};
+    struct StopAt {
+        typedef boost::on_examine_vertex event_filter;
+        size_t until;
+        std::vector<char>* finished;
+        template <class Vertex, class Graph>
+        void operator()(Vertex v, const Graph&) const
+        {
+            (*finished)[v] = 1;
+            if (v == until) throw Reached{};
+        }
+    };
+}
+
+void Weighted::GraphAlgorithms::search(size_t source, std::vector<size_t>& predecessors, std::vector<char>& finished, const size_t* until) const
+{
+    const size_t nvtx = boost::num_vertices(m_graph);
+    predecessors.assign(nvtx, 0);
+    finished.clear();
+    std::vector<Weighted::dijkstra_distance_type> distances(nvtx);
+
+    const auto& param = weight_map(get(boost::edge_weight, m_graph))
+                       .predecessor_map(&predecessors[0])
+                       .distance_map(&distances[0]);
+    if (!until || *until >= nvtx) {
+        boost::dijkstra_shortest_paths(m_graph, source, param);
+        return;
+    }
+    finished.assign(nvtx, 0);
+    try {
+        boost::dijkstra_shortest_paths(m_graph, source, param.visitor(boost::make_dijkstra_visitor(StopAt{*until, &finished})));
+        finished.clear();   // never met: the whole search was done
+    }
+    catch (const Reached&) {
+    }
+}
+
 const Weighted::ShortestPaths&
 Weighted::GraphAlgorithms::shortest_paths(size_t source) const
 {
@@ -211,21 +251,18 @@ Weighted::GraphAlgorithms::shortest_paths(size_t source) const
     if (it != m_sps.end()) {
         // Cache hit - update access order
         update_cache_access(source);
-        return it->second.second;
+        auto& known = it->second.second;
+        if (!known.m_finished.empty()) search(source, known.m_predecessors, known.m_finished, nullptr);   // paths given out stay in place
+        return known;
     }
 
     // Cache miss - need to evict if cache is full
     evict_oldest_if_needed();
 
     // Calculate shortest paths using Dijkstra
-    const size_t nvtx = boost::num_vertices(m_graph);
-    std::vector<size_t> predecessors(nvtx); 
-    std::vector<Weighted::dijkstra_distance_type> distances(nvtx);
-
-    const auto& param = weight_map(get(boost::edge_weight, m_graph))
-                       .predecessor_map(&predecessors[0])
-                       .distance_map(&distances[0]);
-    boost::dijkstra_shortest_paths(m_graph, source, param);
+    std::vector<size_t> predecessors;
+    std::vector<char> finished;
+    search(source, predecessors, finished, nullptr);
 
     // Add to front of access order list
     m_access_order.push_front(source);
@@ -241,6 +278,23 @@ Weighted::GraphAlgorithms::shortest_paths(size_t source) const
 const std::vector<size_t>&
 Weighted::GraphAlgorithms::shortest_path(size_t source, size_t destination) const
 {
+    auto it = m_sps.find(source);
+    if (it == m_sps.end()) {
+        // the first question for this source: the search may stop at the destination
+        evict_oldest_if_needed();
+        std::vector<size_t> predecessors;
+        std::vector<char> finished;
+        search(source, predecessors, finished, &destination);
+        m_access_order.push_front(source);
+        it = m_sps.emplace(source, std::make_pair(m_access_order.begin(), Weighted::ShortestPaths(source, predecessors))).first;
+        it->second.second.m_finished = std::move(finished);
+        return it->second.second.path(destination);
+    }
+    const auto& finished = it->second.second.m_finished;
+    if (!finished.empty() && destination < finished.size() && finished[destination]) {
+        update_cache_access(source);
+        return it->second.second.path(destination);
+    }
     return shortest_paths(source).path(destination);
 }
 
