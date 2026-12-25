@@ -118,6 +118,10 @@ A held end goes a fixed step back along its track (`pr_external_path_step`, one 
 
 The step back was measured on stopping protons. Other free ends then stand too early. With `two_passes`, an end whose charge density over the last 20 mm of the free first fit is below `pr_external_path_low_charge` (electrons per mm) takes `pr_external_path_low_step` instead (negative = outward). Both are 0 = off in the C++. `eg_build` sets them by default for the detectors in the table (key `ends`; `''` = off); for ProtoDUNE there is no number, and asking for it is refused.
 
+### Charge of a track's last 20 mm (`pr_external_end_err_len`)
+
+The error of a measured charge grows with the charge. Where the charge per mm rises steeply, at the end of a stopping proton, the bright cells then count little and the smoothing pulls the result down. With `pr_external_end_err_len` > 0 (mm) the cells that belong to the last stretch of this length at a free track end are solved with errors that do not grow with the charge. 0 = off in the C++. `eg_build` sets 20 mm by default (key `end_charge: 'flat'`; `''` = off). Fitted over true charge of the last 10 mm of 123 simulated stopping protons: 0.73 without, 1.03 with it; clean tracks change by at most 0.001. In showers of the horizontal-drift far detector the share of points above ten times the typical density goes from 0.09 % to 0.40 % (pr_ml docs, 119_results/d119_endcharge_choice_page_r1.md).
+
 | simulation, events that did not choose the numbers | cut | step | free ends that are not stopping protons, within 3 mm of the true end | stopping protons |
 |---|---|---|---|---|
 | SBND | 8,000 e/mm | 3 mm outward | 45.0 % to 84.6 % | 93.5 % to 93.5 % |
