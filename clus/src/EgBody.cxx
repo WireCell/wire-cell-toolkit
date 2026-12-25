@@ -23,35 +23,39 @@ namespace {
     using Cell = std::array<long, 3>;
     Cell cell_of(const Vec3& p) { return {cell_number(p.x, CELL), cell_number(p.y, CELL), cell_number(p.z, CELL)}; }
 
-    // how many cells within 30 mm of a point hold a point of the image
+    // How many cells within 30 mm of a point hold a point of the image: the mean of two grids, half a cell apart, so that it depends less on where
+    // the image lies in the grid.  Twice the mean, to stay with whole numbers
     class Fullness {
       public:
         explicit Fullness(const Event& ev)
         {
-            std::map<Cell, int> num;
             for (size_t i = 0; i < ev.X.size(); ++i) {
-                if (!ev.in[i]) continue;
-                m_cell.push_back(num.emplace(cell_of(ev.X[i]), static_cast<int>(num.size())).first->second);
-                m_x.push_back(ev.X[i]);
+                if (ev.in[i]) m_x.push_back(ev.X[i]);
             }
-            m_seen.assign(num.size(), -1);
+            for (int g = 0; g < 2; ++g) {
+                std::map<Cell, int> num;
+                for (const auto& x : m_x) m_cell[g].push_back(num.emplace(cell_of(x + 0.5 * g * Vec3{CELL, CELL, CELL}), static_cast<int>(num.size())).first->second);
+                m_seen[g].assign(num.size(), -1);
+            }
             m_tree = Tree(m_x);
         }
-        int at(const Vec3& x)
+        int twice(const Vec3& x)
         {
             ++m_call;
             int n = 0;
             for (int k : m_tree.ball(x, AROUND)) {
-                if (m_seen[m_cell[k]] == m_call) continue;
-                m_seen[m_cell[k]] = m_call;
-                ++n;
+                for (int g = 0; g < 2; ++g) {
+                    int& last = m_seen[g][m_cell[g][k]];
+                    n += last != m_call;
+                    last = m_call;
+                }
             }
             return n;
         }
 
       private:
         std::vector<Vec3> m_x;
-        std::vector<int> m_cell, m_seen;
+        std::array<std::vector<int>, 2> m_cell, m_seen;
         int m_call{0};
         Tree m_tree;
     };
@@ -229,7 +233,7 @@ Eg::Showers Eg::showers(const Event& given, const Steady& steady, const File& f,
         if (static_cast<int>(parts[u].size()) < rule.part) continue;
         std::vector<int> core;
         for (int i : parts[u]) {
-            if (full.at(ev.X[i]) >= rule.cells) core.push_back(i);
+            if (full.twice(ev.X[i]) >= 2 * rule.cells) core.push_back(i);
         }
         for (const auto& g : groups(core, ev)) {
             if (static_cast<int>(g.size()) < rule.least) continue;

@@ -15,7 +15,7 @@
 namespace WireCell::Clus::Eg {
 
     struct CoreRule {
-        int cells{0};      // > 0: a point is of the core if within 30 mm of it at least so many cells of a 5 mm grid hold a point; 0 = off
+        int cells{0};      // > 0: a point is of the core if within 30 mm of it at least so many cells of a 5 mm grid hold a point (mean of two grids half a cell apart); 0 = off
         int part{1000};    // only in shower parts with at least so many points
         int least{200};    // a body has at least so many points
     };
