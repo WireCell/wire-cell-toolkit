@@ -15,6 +15,7 @@
 // finds on the whole graph.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -25,28 +26,73 @@
 
 namespace WireCell::Clus::Graphs {
 
-    struct PieceBox {
-        double lo[3] = {std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
-        double hi[3] = {std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest()};
+    /// Where the points of a piece are: one box around all, and up to 16 small ones that hold all points between them.
+    class PieceBox {
+        struct Box {
+            double lo[3] = {std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
+            double hi[3] = {std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest()};
+            void add(const std::array<double, 3>& p)
+            {
+                for (int q = 0; q < 3; ++q) {
+                    lo[q] = std::min(lo[q], p[q]);
+                    hi[q] = std::max(hi[q], p[q]);
+                }
+            }
+            double gap2(const Box& o) const
+            {
+                double s = 0;
+                for (int q = 0; q < 3; ++q) {
+                    const double gap = std::max(0.0, std::max(lo[q] - o.hi[q], o.lo[q] - hi[q]));
+                    s += gap * gap;
+                }
+                return s;
+            }
+        };
+        using Points3 = std::vector<std::array<double, 3>>;
+        Box m_all;
+        std::vector<Box> m_parts;
 
-        // points: three arrays of coordinates
+        // halves the points along the longest side, `depth` times
+        void split(Points3::iterator first, Points3::iterator last, int depth)
+        {
+            Box b;
+            for (auto p = first; p != last; ++p) b.add(*p);
+            if (depth == 0 || last - first < 2) {
+                m_parts.push_back(b);
+                return;
+            }
+            int q = 0;
+            for (int r = 1; r < 3; ++r) if (b.hi[r] - b.lo[r] > b.hi[q] - b.lo[q]) q = r;
+            const auto middle = first + (last - first) / 2;
+            std::nth_element(first, middle, last, [q](const auto& x, const auto& y) { return x[q] < y[q]; });
+            split(first, middle, depth - 1);
+            split(middle, last, depth - 1);
+        }
+
+       public:
+        // points: three arrays of coordinates, at least one point
         template <class Points>
         explicit PieceBox(const Points& points)
         {
-            for (int q = 0; q < 3; ++q) {
-                for (const double x : points[q]) {
-                    lo[q] = std::min(lo[q], x);
-                    hi[q] = std::max(hi[q], x);
-                }
+            Points3 all(points[0].size());
+            for (size_t i = 0; i < all.size(); ++i) {
+                all[i] = {points[0][i], points[1][i], points[2][i]};
+                m_all.add(all[i]);
             }
+            split(all.begin(), all.end(), 4);
         }
-        /// not more than the distance of any point of one to any point of the other, as it comes out of a calculation in double
-        double least_distance(const PieceBox& o) const
+        /// Not more than the distance of any point of one to any point of the other, as it comes out of a calculation in double.
+        /// The small boxes are asked only for pieces nearer than `fine`.
+        double least_distance(const PieceBox& o, double fine = 200) const
         {
-            double s = 0;
-            for (int q = 0; q < 3; ++q) {
-                const double gap = std::max(0.0, std::max(lo[q] - o.hi[q], o.lo[q] - hi[q]));
-                s += gap * gap;
+            double s = m_all.gap2(o.m_all);
+            if (s < fine * fine) {
+                double best = std::numeric_limits<double>::max();
+                for (const auto& a : m_parts) {
+                    if (a.gap2(o.m_all) >= best) continue;
+                    for (const auto& b : o.m_parts) best = std::min(best, a.gap2(b));
+                }
+                s = std::max(s, best);
             }
             return std::sqrt(s) * (1 - 1e-12);
         }

@@ -847,10 +847,8 @@ void Graphs::connect_graph_ctpc_with_reference(
     for (const auto& c : pt_clouds) boxes.emplace_back(c->points());
     for (size_t j = 0; j != nlive; j++) {
         for (size_t k = j + 1; k != nlive; k++) {
-            if (both_large(j, k) || boxes[j].least_distance(boxes[k]) < 3 * units::cm) {
-                length_of(j, k);
-                follow(j, k);
-            }
+            const bool large = both_large(j, k);
+            if ((large || boxes[j].least_distance(boxes[k]) < 3 * units::cm) && (length_of(j, k) < 3 * units::cm || large)) follow(j, k);
         }
     }
     std::vector<std::pair<size_t, size_t>> links;
