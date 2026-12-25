@@ -53,8 +53,8 @@ namespace WireCell::Clus::Eg {
         std::vector<Trunk> trunks;
         std::vector<Body> bodies;
     };
-    /// f: the graph that build(ev, steady) gave
-    Showers showers(const Event& ev, const Steady& steady, const File& f, const CoreRule& rule);
+    /// f and made: what build(ev, steady, made) gave
+    Showers showers(const Made& made, const Steady& steady, const File& f, const CoreRule& rule);
 
     /// the text of the graph file with "bodies" and "trunks" after what to_json(f) writes; they are numbered from 1 there, segments as in the file
     std::string to_json(const File& f, const Showers& s);

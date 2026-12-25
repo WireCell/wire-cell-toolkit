@@ -83,6 +83,8 @@ namespace WireCell::Clus::Eg {
         double nearest_within(const Vec3& x, double bound) const;
         /// numbers of the points within r (r included), rising
         std::vector<int> ball(const Vec3& x, double r) const;
+        /// the same in no order, for who only counts them
+        std::vector<int> ball_unsorted(const Vec3& x, double r) const { return within(x, r + tie()); }
         /// pairs i < j within r, sorted
         std::vector<std::pair<int, int>> pairs(double r) const;
 

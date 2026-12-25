@@ -124,13 +124,14 @@ class ClusteringEgBuild : public Aux::Logger, public IConfigurable, public Clus:
         for (size_t c = 0; c < clusters.size(); ++c) nc += add(ev, image, *clusters[c], c);
 
         const auto t0 = std::chrono::steady_clock::now();
-        auto g = Eg::build(ev, m_steady);
+        Eg::Made made;
+        auto g = Eg::build(ev, m_steady, made);
         if (m_hold_ends) Eg::mark_hold(g);
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::ofstream out(m_output);
         if (m_core.cells > 0) {
             const auto t1 = std::chrono::steady_clock::now();
-            auto s = Eg::showers(ev, m_steady, g, m_core);
+            auto s = Eg::showers(made, m_steady, g, m_core);
             for (auto& b : s.bodies) {
                 measure(b, s, ev, image, *vec.at(0));
                 for (int& i : b.points) i = image.row[i];

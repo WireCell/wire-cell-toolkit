@@ -819,11 +819,14 @@ namespace {
 }  // namespace
 
 namespace {
-    File build_as_is(const Event& ev, const Steady& steady)
+    // made: its event is there; the rest is filled here
+    File build_from(Eg::Made& made, const Steady& steady)
     {
-        const Places pl = places(ev, steady.places);
-        const Pieces pc = pieces(ev);
-        File f = write(joined(first_graph(ev, pl, pc), ev, pl, pc, steady.body_any, steady.body_follow), ev);
+        const Event& ev = made.event;
+        made.places = places(ev, steady.places);
+        made.pieces = pieces(ev);
+        made.first = first_graph(ev, made.places, made.pieces);
+        File f = write(joined(made.first, ev, made.places, made.pieces, steady.body_any, steady.body_follow), ev);
         mark_fit(f);
         return f;
     }
@@ -844,11 +847,23 @@ Graph Eg::joined(const Graph& g0, const Event& ev, const Places& pl, const Piece
     return G;
 }
 
-Eg::File Eg::build(const Event& ev, const Steady& steady)
+Eg::File Eg::build(const Event& ev, const Steady& steady, Made& made)
 {
     if (!(steady.tie >= 0)) raise<ValueError>("external graph builder: a tie of %f mm", steady.tie);
     const Tie tie(steady.tie);
-    return build_as_is(steady.tie > 0 ? ordered(ev, steady.tie) : ev, steady);
+    if (steady.tie > 0) made.event = ordered(ev, steady.tie, &made.was);
+    else {
+        made.event = ev;
+        made.was.resize(ev.X.size());
+        std::iota(made.was.begin(), made.was.end(), 0);
+    }
+    return build_from(made, steady);
+}
+
+Eg::File Eg::build(const Event& ev, const Steady& steady)
+{
+    Made made;
+    return build(ev, steady, made);
 }
 
 Eg::File Eg::build(const Event& ev) { return build(ev, Steady{}); }

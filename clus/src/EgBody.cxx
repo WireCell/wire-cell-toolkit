@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <map>
-#include <numeric>
 
 using namespace WireCell;
 using namespace WireCell::Clus;
@@ -43,7 +42,7 @@ namespace {
         {
             ++m_call;
             int n = 0;
-            for (int k : m_tree.ball(x, AROUND)) {
+            for (int k : m_tree.ball_unsorted(x, AROUND)) {
                 for (int g = 0; g < 2; ++g) {
                     int& last = m_seen[g][m_cell[g][k]];
                     n += last != m_call;
@@ -174,18 +173,14 @@ Eg::Shape Eg::shape(const std::vector<Vec3>& X, const std::vector<double>& q, co
     return s;
 }
 
-Eg::Showers Eg::showers(const Event& given, const Steady& steady, const File& f, const CoreRule& rule)
+Eg::Showers Eg::showers(const Made& made, const Steady& steady, const File& f, const CoreRule& rule)
 {
     if (rule.cells <= 0 || rule.part < 1 || rule.least < 1) raise<ValueError>("external graph body: the numbers of the core must be above 0");
     const Tie tie(steady.tie);
-    std::vector<int> was(given.X.size());
-    std::iota(was.begin(), was.end(), 0);
-    const Event ev = steady.tie > 0 ? ordered(given, steady.tie, &was) : given;
-    const Places pl = places(ev, steady.places);
-    const Pieces pc = pieces(ev);
-    const auto tp = point_types(pc);
+    const Event& ev = made.event;
+    const auto tp = point_types(made.pieces);
     std::vector<std::vector<int>> parts;
-    for (auto& u : units(ev, pc, tp)) {
+    for (auto& u : units(ev, made.pieces, tp)) {
         if (tp[u[0]] == SHOWER) parts.push_back(std::move(u));
     }
 
@@ -193,12 +188,19 @@ Eg::Showers Eg::showers(const Event& given, const Steady& steady, const File& f,
     Showers out;
     std::vector<Line> lines;
     std::map<size_t, int> trunk_of;   // part -> trunk
-    for (const auto& s : first_graph(ev, pl, pc).segs) {
+    std::map<int, std::vector<size_t>> of_piece;
+    for (size_t u = 0; u < parts.size(); ++u) of_piece[made.pieces.of[parts[u][0]]].push_back(u);
+    for (const auto& s : made.first.segs) {
         if (s.track || s.kind != SHOWER || s.P.size() < 2) continue;
+        const auto it = of_piece.find(s.piece);
+        if (it == of_piece.end()) continue;
         int most = 0;
-        size_t at = 0;
-        for (size_t u = 0; u < parts.size(); ++u) {
-            if (pc.of[parts[u][0]] != s.piece) continue;
+        size_t at = it->second[0];
+        for (size_t u : it->second) {
+            if (it->second.size() == 1) {   // no choice
+                most = 1;
+                break;
+            }
             int near = 0;
             for (double d : to_line(take(ev.X, parts[u]), s.P)) near += !above(d, R_OWN);
             if (near > most) {
@@ -244,7 +246,7 @@ Eg::Showers Eg::showers(const Event& given, const Steady& steady, const File& f,
             for (int i : g) {
                 inside.push_back(ev.X[i]);
                 body.push_back(static_cast<int>(out.bodies.size()));
-                b.points.push_back(was[i]);
+                b.points.push_back(made.was[i]);
             }
             std::sort(b.points.begin(), b.points.end());
             out.bodies.push_back(std::move(b));
@@ -254,8 +256,14 @@ Eg::Showers Eg::showers(const Event& given, const Steady& steady, const File& f,
 
     const Tree near(inside);
     auto body_at = [&](const Vec3& x) {
-        const auto [d, k] = near.nearest(x);
-        return above(d, IN_BODY) ? -1 : body[k];
+        int at = -1;
+        double d = INF;
+        for (int k : near.ball(x, IN_BODY)) {   // most lines are far from every body: no search for the nearest there
+            if (!below(dist(inside[k], x), d)) continue;
+            d = dist(inside[k], x);
+            at = body[k];
+        }
+        return at;
     };
     std::set<int> trunks;
     for (size_t t = 0; t < lines.size(); ++t) {

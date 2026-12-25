@@ -85,12 +85,14 @@ TEST_CASE("eg body: a shower's trunk and its dense core")
 {
     const auto e = shower();
     Eg::Steady st{1e-3, true, 1000};
-    const auto f = Eg::build(e, st);
+    Eg::Made made;
+    const auto f = Eg::build(e, st, made);
+    CHECK(Eg::to_json(f) == Eg::to_json(Eg::build(e, st)));
     Eg::CoreRule rule;
     CHECK(rule.cells == 0);
-    CHECK_THROWS_AS(Eg::showers(e, st, f, rule), ValueError);
+    CHECK_THROWS_AS(Eg::showers(made, st, f, rule), ValueError);
     rule.cells = 150;    // a thin rod fills about 60 cells within 30 mm, the block several hundred
-    const auto s = Eg::showers(e, st, f, rule);
+    const auto s = Eg::showers(made, st, f, rule);
 
     REQUIRE(s.trunks.size() == 1);
     const auto& t = s.trunks[0];
@@ -124,7 +126,7 @@ TEST_CASE("eg body: a shower's trunk and its dense core")
 
     // not on a larger demand, and the same whatever the order of the points
     rule.part = static_cast<int>(e.X.size()) + 1;
-    const auto none = Eg::showers(e, st, f, rule);
+    const auto none = Eg::showers(made, st, f, rule);
     CHECK(none.bodies.empty());
     CHECK(none.trunks.size() == 1);
     CHECK(none.trunks[0].clean == -1);
@@ -141,9 +143,10 @@ TEST_CASE("eg body: a shower's trunk and its dense core")
     }
     for (auto& x : m.a) x = at[x];
     for (auto& x : m.b) x = at[x];
-    const auto g = Eg::build(m, st);
+    Eg::Made other;
+    const auto g = Eg::build(m, st, other);
     CHECK(Eg::to_json(g) == Eg::to_json(f));
-    auto h = Eg::showers(m, st, g, rule);
+    auto h = Eg::showers(other, st, g, rule);
     REQUIRE(h.bodies.size() == 1);
     for (int& i : h.bodies[0].points) i = o[i];
     std::sort(h.bodies[0].points.begin(), h.bodies[0].points.end());

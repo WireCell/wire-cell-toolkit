@@ -105,6 +105,16 @@ namespace WireCell::Clus::Eg {
     File build(const Event& ev);
     File build(const Event& ev, const Steady& steady);
 
+    /// what build() makes on its way, for who reads more from the event than the graph (EgBody.h)
+    struct Made {
+        Event event;             // with the points in the order in which it was built
+        std::vector<int> was;    // the old number of every point
+        Places places;
+        Pieces pieces;
+        Graph first;             // tracks and objects before the side branches and the joins
+    };
+    File build(const Event& ev, const Steady& steady, Made& made);
+
 }  // namespace WireCell::Clus::Eg
 
 #endif
