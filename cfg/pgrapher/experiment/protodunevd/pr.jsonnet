@@ -1696,7 +1696,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
             // from the compiled config, as the step 'mlpr' (after steiner, which then writes its graph clouds).
             no_flash_t0: mlpr_lib.no_flash_t0('pr'),
             mlpr: mlpr_lib.step('pdvd', dv, mlpr),
-            eg_build: eg_lib.step(eg_build),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
+            eg_build: eg_lib.step(eg_build, det='pdvd'),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
             switch_scope: cm_old.switch_scope(),
             // doc pdvd/125: replace the blobs of the beam bundle's clusters by the
             // deghosting cascade's cells (grouping 'deghost').  Same window keys

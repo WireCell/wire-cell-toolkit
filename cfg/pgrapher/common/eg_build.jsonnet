@@ -9,6 +9,8 @@
 //                window (TaggerCheckNeutrino's own selection), for SBND on data (Xin's O780).  Not tested with two bundles in the window
 //   bodies       'all' (default since Xin's O823): a shower part of 1000 points and more gets side branches also when no point of it reached the
 //                network's start score (body_any); '' = only parts with a start
+//   core         'body': the graph file also names every shower's trunk and describes its dense core as a body, with the charge of the image and
+//                the segments in it that are not reliable (EgBody.h); no line changes.  Default '' = off
 //   ends         'charge': a free end with little charge, not a stopping proton's, takes a step of its own (low_charge, low_step_mm).
 //                Default since Xin's O822 for the detectors of low_step_mm (SBND, FD-HD, FD-VD) with path 'two_passes'; '' = every end takes
 //                the detector's step, as on ProtoDUNE.  Tested on simulation.  low_charge is an absolute charge: compare it
@@ -36,21 +38,28 @@ local wc = import 'wirecell.jsonnet';
 
     ends(det, set):: std.get(set, 'ends', if std.objectHas($.low_step_mm, det) && std.get(set, 'path', 'two_passes') == 'two_passes' then 'charge' else ''),
 
+    // core='body' (pr_ml doc 109, O825 to O829): cells of a 5 mm grid with a point within 30 mm, 1.5 times the median round straight tracks of the
+    // detector (89, 118, 44, 176, 74; simulation, the training's images).  From there on the lines of a shower move with the time grid.
+    core_cells: { sbnd: 134, pdhd: 177, pdvd: 66, fdhd: 264, fdvd: 111 },
+
     checked(set)::
         assert std.isObject(set) && std.objectHas(set, 'graph') : "the step 'eg_build' needs eg_build={graph:}";
-        assert std.length(std.setDiff(std.objectFields(set), ['bodies', 'end_charge', 'ends', 'graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
+        assert std.length(std.setDiff(std.objectFields(set), ['bodies', 'core', 'end_charge', 'ends', 'graph', 'path', 'select', 'steady'])) == 0 : 'eg_build: unknown key among ' + std.toString(std.objectFields(set));
         assert std.member(['event', 'flash'], std.get(set, 'select', 'event')) : "eg_build: select is 'event' or 'flash'";
         assert std.member(['', 'all'], std.get(set, 'bodies', 'all')) : "eg_build: bodies is '' or 'all'";
         assert std.member(['', 'flat'], std.get(set, 'end_charge', $.end_charge)) : "eg_build: end_charge is '' or 'flat'";
+        assert std.member(['', 'body'], std.get(set, 'core', '')) : "eg_build: core is '' or 'body'";
         assert std.member(['', 'charge'], std.get(set, 'ends', '')) : "eg_build: ends is '' or 'charge'";
         assert std.get(set, 'ends', '') == '' || std.get(set, 'path', 'two_passes') == 'two_passes' : "eg_build: ends='charge' needs path='two_passes'";
         set,
 
-    step(set, name='pr'):: {
+    // det: needed for core='body' only
+    step(set, name='pr', det=null):: {
         type: 'ClusteringEgBuild',
         name: name,
         data: { output: $.checked(set).graph, hold_ends: true } + (if std.get(set, 'steady', true) then { tie: 0.001 * wc.mm, spread_places: true } else {})
-              + (if std.get(set, 'bodies', 'all') == 'all' then { body_any: 1000 } else {}),
+              + (if std.get(set, 'bodies', 'all') == 'all' then { body_any: 1000 } else {})
+              + (if std.get(set, 'core', '') == 'body' then { core_cells: if det == null then error "eg_build: core='body' needs step(set, det=...)" else $.core_cells[det] } else {}),
     },
 
     // added to the data of TaggerCheckNeutrino: the settings of the reference fits (d119_reffit_r3_page.md).  The parameters of the track fit

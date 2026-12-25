@@ -1596,7 +1596,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1,
             // from the compiled config, as the step 'mlpr' (after steiner, which then writes its graph clouds).
             no_flash_t0: mlpr_lib.no_flash_t0('pr'),
             mlpr: mlpr_lib.step('pdhd', dv, mlpr),
-            eg_build: eg_lib.step(eg_build),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
+            eg_build: eg_lib.step(eg_build, det='pdhd'),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
             switch_scope: cm_old.switch_scope(),
             // pr_ml doc 29 sec 6.3 (pr_ml doc 28 "combination 3"): replace the blobs of every live cluster
             // (image_deghost_select 'all'; 'main' = main clusters) by the overlapping cells of the deghost grouping.

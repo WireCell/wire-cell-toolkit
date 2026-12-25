@@ -59,6 +59,31 @@ A shower part gets its side branches from a trunk that begins at a start place. 
 - Not cured: a big part with a wrong start inside it.
 - Source: pr_ml 109_results/d109_shower_any_RESULT_r1.md.
 
+## Trunks and dense cores of showers (`core_cells`)
+
+Where the image is much fuller than round a track, a shower's line stands for little: with another time grid it runs elsewhere (50 simulated events, lines more than 5 mm elsewhere: 13 to 52 % from 1.5 times a track's fullness on, 3 to 21 % below). With `core_cells` > 0 the graph file gets two more keys after `clumps`. No vertex, segment or clump changes, and `version` stays 1. 0 = off is the default; `eg_build` sets the detector's number with `core='body'`.
+
+- **Fullness of a point:** the number of cells of a 5 mm grid that hold a point of the image within 30 mm of it.
+- **Core:** the points of a shower part of at least `core_part` (1000) points whose fullness is `core_cells` or more. **Body:** a connected group of at least `core_least` (200) core points; cells with at most one empty cell between them are connected.
+
+| `bodies` | |
+|---|---|
+| `id`, `cluster`, `trunk` | from 1; the cluster's ident; the trunk of its shower part, -1 = none |
+| `n_points`, `points` | rows of the cluster's cloud `graph_pc` |
+| `charge`, `charge_plane` | electrons per plane U, V, W: the image's cells of time slice and wire under the body, each once. A cell also holds what else crosses the wire at that time; a dead region makes a plane low. The body's own charge is the plane named: the collection plane, or another one if more than half of the body has no charge there; -1 = none |
+| `start`, `axis`, `length`, `width` | main direction of the charge, away from the trunk's start (without a trunk towards larger z); from 1 to 99 % of the charge; rms distance from the axis, mm |
+| `profile_step`, `profile` | charge in steps along the axis from `start`; the first and last hold what lies before and behind |
+| `segments` | objects with more than half of their length in the body: not reliable |
+
+| `trunks` | |
+|---|---|
+| `id`, `cluster`, `n_points` | `n_points` of its shower part |
+| `segments` | its segments in order: the trunk is cut where a side branch leaves it. Never among those not reliable |
+| `found`, `start`, `axis`, `length` | false: no start place of the network, then its first end is not known to be the start; direction over the first 30 mm |
+| `body`, `to_core` | the first body it meets and the way there in mm; -1 = it meets none, and `body` is then the largest of its part, or -1 |
+
+No charge of the track fit is used. Source: pr_ml 109_results/d109_shower_body_DRAFT_r1.md.
+
 ## The path of held track ends (`pr_external_path`)
 
 A held end goes a fixed step back along its track (`pr_external_path_step`, one number per detector) and then to the nearest point of the line that a FREE fit gives its segment, drawn on straight beyond its end. The fit keeps it there. An end stays where the step put it when its segment has no such line, the line runs another way, or the shift would be above 10 mm.
