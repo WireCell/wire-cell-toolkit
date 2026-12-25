@@ -33,7 +33,7 @@ All of it grows faster than the event, so ordinary events do not show it. The ea
 | change | where | why the output is the same |
 |---|---|---|
 | charge fits wait, and are dropped when the cluster is fitted again | `TrackFitting::set_defer_dqdx`, callers in `TaggerCheckNeutrino.cxx` | merges in passes and the vertex modes "keep" and "refit" read positions only; every solve starts from the same constant. The update of shared charge cells stays where it was |
-| factorization with sorted columns | `FastIncompleteCholesky.h` | the entries are met in the same order; the unit test compares the bits |
+| factorization with the rows sorted once | `FastIncompleteCholesky.h` | the entries are met in the same order; the unit test compares the bits |
 | links between pieces, shortest first | `ShortLinks.h`, `connect_graph.cxx`, `connect_graph_ctpc.cxx` | a pair joined by strictly shorter links is in no minimum spanning tree. Where equal lengths leave a choice, all pairs are measured as before |
 | cells of a point kept for the event | `TrackFitting::PointMemory` | they depend on the point, the cut lengths and the cluster only; the key is compared bit by bit |
 | a path search stops at its destination | `Graphs.cxx` | the predecessors on the way are final when the destination leaves the queue |
@@ -41,9 +41,15 @@ All of it grows faster than the event, so ordinary events do not show it. The ea
 
 ## A finding in Eigen 3.4.0
 
-`IncompleteCholesky::factorize` does not clear its marker (`col_pattern`) of a row that it drops from a column. A later column adds the product for such a row to the entry at the old place. The factor is then not the one of the algorithm: more pivots become negative, the factorization starts again with a shifted diagonal, and the conjugate gradient needs many more iterations. The answers are still right to the tolerance (1e-10), because the iteration checks its own error.
+`IncompleteCholesky::factorize` does not clear its marker (`col_pattern`) of a row that it drops from a column. A later column adds the product for such a row to the entry at the old place. The factor is then not quite the one of the algorithm. The answers are still right to the tolerance (1e-10), because the iteration checks its own error.
 
-`FastIncompleteCholesky` keeps this behaviour, so that the last digits stay as they are. A corrected factor would be faster still, with charges that move in the last digits. **That would not be bit-identical and is not done here.**
+`FastIncompleteCholesky` keeps this behaviour, so that the last digits stay as they are. A corrected factor was tried on eight stored systems of two events (12,600 and 23,900 points):
+
+- With Eigen's first shift of the diagonal (0.001), which six of the eight need also when corrected, the number of iterations stays the same (about 70 and 130). The many iterations come from that shift.
+- With a small first shift (1e-7) the larger event needs 4 iterations and a third of the time; the smaller one ends at 0.001 again and gets slower.
+- Charges move by up to 1e-5 of a typical charge.
+
+**Not bit-identical, no clear gain, not done.**
 
 ## Limits
 
