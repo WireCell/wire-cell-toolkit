@@ -83,6 +83,21 @@ Where the image is much fuller than round a track, a shower's line stands for li
 | `body`, `to_core` | the first body it meets and the way there in mm; -1 = it meets none, and `body` is then the largest of its part, or -1 |
 
 No charge of the track fit is used. Source: pr_ml 109_results/d109_shower_body_DRAFT_r1.md.
+### In the fit's file
+
+With bodies or trunks in the graph file the writers put up to four trees beside the track fit's. No other tree changes. Every row also has `cluster_id`. Lengths in cm, charge in electrons, charge per length in electrons per cm.
+
+| tree | one row per | what it holds |
+|---|---|---|
+| `T_shower_body` | body | `body_id`, `trunk_id`, `n_points`, start, axis, `length`, `width`, the image's charge on each plane (`charge_u`, `_v`, `_w`), `charge_plane` = the plane that counts |
+| `T_shower_body_profile` | step along a body | `body_id`, `from`, `step`, `charge` |
+| `T_segment_body` | segment that a body or a trunk names | `graph_segment_id` (graph file), `segment_id` (as in `T_segment` and `T_rec_charge`), `body_id`, `reliable` (0 = in a body), `trunk_id`, `trunk_order` |
+| `T_shower_trunk` | trunk | start, axis, `length`, `to_core`, `body_id`, and `dqdx_0` to `dqdx_9`: fitted charge per cm in ten steps of 1 cm from the start, -1 = the trunk ends before |
+
+- **A tree without rows is not written.** An event without a dense shower has no `T_shower_body`: 0 bodies, not an error.
+- `T_segment_body` has no row for tracks outside showers, nor for a named segment that the fit did not take (merged away at a close junction, or too far from the image).
+- `dqdx_0` to `dqdx_9` add every line that shares the trunk. Where two particles start together this is their sum; it is a description, not a measured charge of one particle.
+
 ## Side branches of large showers near the network's track line (`body_follow`)
 
 A side branch starts at the point farthest from all lines so far. In a large shower that is often a stray point at the edge of the image, with no true charge near it. The network gives every point a distance to the true track line. With `body_follow` > 0, in shower parts of at least that many points:
