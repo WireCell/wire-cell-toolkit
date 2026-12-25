@@ -79,7 +79,7 @@ namespace WireCell::Clus::Eg {
     /// tracks, objects and their joins (the reference's G0)
     Graph first_graph(const Event& ev, const Places& pl, const Pieces& pc);
     /// shower bodies, gaps, nodes, joins through points (the reference's G)
-    Graph joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc, int body_any = 0);
+    Graph joined(const Graph& g0, const Event& ev, const Places& pl, const Pieces& pc, int body_any = 0, int body_follow = 0);
     File write(const Graph& g, const Event& ev);
     /// marks the vertices that the track fit fits from their tracks
     void mark_fit(File& f);
@@ -94,6 +94,7 @@ namespace WireCell::Clus::Eg {
         double tie{0};      // mm; > 0: lengths this near count as equal (Eg::Tie), and the points are put in an order of their own first
         bool places{false}; // a key point's place is fitted only along the directions in which its points spread
         int body_any{0};    // > 0: a shower part with this many points gets its side branches also without a start place (score just under the cut)
+        int body_follow{0}; // > 0: in a shower part with this many points the side branches keep nearer to the network's track line (follow_line)
     };
     /// The same event with its points and edges in an order that does not depend on the one they came in, nor on the last digits: by x, y, z,
     /// where positions within `mm` along an axis are one; then by cluster number.  Pieces are renumbered by their first point.
