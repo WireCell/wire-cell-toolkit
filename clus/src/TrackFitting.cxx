@@ -5,6 +5,7 @@
 #include "WireCellClus/TrackFitting_Util.h"
 #include "WireCellClus/PRSegmentFunctions.h"
 #include "WireCellClus/FastIncompleteCholesky.h"
+#include "WireCellClus/NormalMatrix.h"           // pr_ml doc 92 O936: the charge fit's matrix
 #include "WireCellClus/SparseInsertReplay.h"   // pr_ml O349 (P): dQ_dx_multi_fit R-matrix fill
 #include "WireCellClus/TrajectoryTie.h"        // pr_ml doc 110: traj_tie_len_2nd
 
@@ -1956,9 +1957,20 @@ bool TrackFitting::spd_cg_ic_solve(const Eigen::SparseMatrix<double>& A, const E
     if (A.rows() == 0 || A.rows() != A.cols() || A.rows() != b.size() || x0.size() != b.size()) return false;
     // IncompleteCholesky reads the first stored entry of each lower column as its diagonal:
     // store every diagonal explicitly (a zero where A has none; the values are unchanged).
-    Eigen::SparseMatrix<double> As = A;
-    for (Eigen::Index i = 0; i < As.rows(); ++i) As.coeffRef(i, i) += 0.0;
-    As.makeCompressed();
+    // A second copy of the matrix is made only if one is missing.
+    bool every_diagonal = A.isCompressed();
+    for (Eigen::Index i = 0; every_diagonal && i < A.rows(); ++i) {
+        const int* lo = A.innerIndexPtr() + A.outerIndexPtr()[i];
+        const int* hi = A.innerIndexPtr() + A.outerIndexPtr()[i + 1];
+        every_diagonal = std::binary_search(lo, hi, static_cast<int>(i));
+    }
+    Eigen::SparseMatrix<double> with_diagonal;
+    if (!every_diagonal) {
+        with_diagonal = A;
+        for (Eigen::Index i = 0; i < with_diagonal.rows(); ++i) with_diagonal.coeffRef(i, i) += 0.0;
+        with_diagonal.makeCompressed();
+    }
+    const Eigen::SparseMatrix<double>& As = every_diagonal ? A : with_diagonal;
     Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower | Eigen::Upper, FastIncompleteCholesky> cg;   // pr_ml doc 92 O851
     cg.setTolerance(tol);
     cg.compute(As);
@@ -9473,6 +9485,7 @@ void TrackFitting::dqdx_multi_solve(double dis_end_point_ext, bool flag_dQ_dx_fi
     replay_sparse_inserts(RU, RU_ins);
     replay_sparse_inserts(RV, RV_ins);
     replay_sparse_inserts(RW, RW_ins);
+    for (auto* v : {&RU_ins, &RV_ins, &RW_ins}) std::vector<Eigen::Triplet<double>>().swap(*v);   // not read again
 
     int n_tot = n_3D_pos;
     std::vector<int> clump_of_col;          // column - n_3D_pos -> clump index
@@ -9819,7 +9832,11 @@ void TrackFitting::dqdx_multi_solve(double dis_end_point_ext, bool flag_dQ_dx_fi
     // Solve the system
     Eigen::BiCGSTAB<Eigen::SparseMatrix<double>> solver;
     Eigen::VectorXd b = RUT * MU * data_u_2D + RVT * MV * data_v_2D + RWT * MW * data_w_2D;
-    Eigen::SparseMatrix<double> A = RUT * MU * RU + RVT * MV * RV + RWT * MW * RW + FMatrixT * FMatrix;
+    Eigen::SparseMatrix<double> A;   // RUT * MU * RU + RVT * MV * RV + RWT * MW * RW + FMatrixT * FMatrix, column by column: the same bits
+    {
+        const Eigen::SparseMatrix<double> LU = RUT * MU, LV = RVT * MV, LW = RWT * MW;
+        sum_of_products({&LU, &LV, &LW, &FMatrixT}, {&RU, &RV, &RW, &FMatrix}, A);
+    }
 
     if (m_params.dqdx_empty_anchor > 0) {   // pr_ml doc 119 (O804)
         std::vector<Eigen::Triplet<double>> hold;
@@ -9844,9 +9861,8 @@ void TrackFitting::dqdx_multi_solve(double dis_end_point_ext, bool flag_dQ_dx_fi
             const double w = lambda * m_params.dqdx_empty_anchor / ((local_dx[i] + 0.001 * units::cm) / m_params.dx_norm_length);
             hold.emplace_back(i, i, w * w);
         }
-        Eigen::SparseMatrix<double> H(n_tot, n_tot);
-        H.setFromTriplets(hold.begin(), hold.end());
-        A += H;
+        for (const auto& t : hold) A.coeffRef(t.row(), t.col()) += t.value();   // in place: A += H makes a second matrix
+        A.makeCompressed();
     }
 
     if (n_tot > n_3D_pos) {

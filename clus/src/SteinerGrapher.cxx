@@ -635,12 +635,13 @@ void Steiner::Grapher::create_steiner_tree(
     }
 
     // can I do this to store the graph ???
-    m_cluster.give_graph(steiner_graph_name, std::move(steiner_result.graph));
+    // the graph is moved: steiner_result.graph is empty afterwards
+    [[maybe_unused]] const auto& stored = m_cluster.give_graph(steiner_graph_name, std::move(steiner_result.graph));
 
     
     SPDLOG_LOGGER_TRACE(log, "create_steiner_tree: created reduced steiner graph with {} vertices (was {}), {} edges",
-               boost::num_vertices(steiner_result.graph), boost::num_vertices(base_graph),
-               boost::num_edges(steiner_result.graph));
+               boost::num_vertices(stored), boost::num_vertices(base_graph),
+               boost::num_edges(stored));
 
     // return steiner_result.graph;
 

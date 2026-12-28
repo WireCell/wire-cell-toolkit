@@ -366,7 +366,8 @@ namespace WireCell::Clus::Facade::Mixins {
 
         /** Transfer a graph to the facade.
 
-           Replaces graph if it exists.
+           Replaces graph if it exists.  The graph is moved and not copied:
+           "gr" is empty afterwards, use the returned reference.
         */
         graph_type& give_graph(const std::string& name, graph_type&& gr);
 

@@ -28,23 +28,24 @@ namespace WireCell::Clus {
         using Matrix = Eigen::SparseMatrix<double>;
 
        public:
-        void compute(const Matrix& mat)
+        // Mat: the solver hands over an Eigen::Ref<const Matrix>; a parameter of the type Matrix would make a full copy of it
+        template <typename Mat>
+        void compute(const Mat& mat)
         {
-            this->analyzePattern(mat);
+            pattern(mat);
             factorize(mat);
         }
 
-        void factorize(const Matrix& mat)
+        template <typename Mat>
+        void factorize(const Mat& mat)
         {
             const int n = static_cast<int>(mat.rows());
             this->m_L.resize(n, n);
             if (this->m_perm.rows() == n) {
-                Matrix tmp(n, n);
-                tmp = mat.selfadjointView<Eigen::Lower>().twistedBy(this->m_perm);
-                this->m_L.selfadjointView<Eigen::Lower>() = tmp.selfadjointView<Eigen::Lower>();
+                lower_twisted(mat, this->m_perm.indices().data(), n);
             }
             else {
-                this->m_L.selfadjointView<Eigen::Lower>() = mat.selfadjointView<Eigen::Lower>();
+                this->m_L.selfadjointView<Eigen::Lower>() = mat.template selfadjointView<Eigen::Lower>();
             }
             this->m_info = Eigen::NumericalIssue;
             if (run(n)) {
@@ -54,6 +55,76 @@ namespace WireCell::Clus {
         }
 
        private:
+        // The lower triangle of P A P^-1 into m_L, rows of a column sorted: Eigen goes over a full copy of the permuted matrix
+        template <typename Mat>
+        void lower_twisted(const Mat& mat, const int* perm, int n)
+        {
+            auto& L = this->m_L;
+            std::vector<int> count(n, 0);
+            for (int j = 0; j < n; ++j)
+                for (typename Mat::InnerIterator it(mat, j); it; ++it)
+                    if (it.row() >= j) ++count[std::min(perm[it.row()], perm[j])];
+            int total = 0;
+            for (int j = 0; j < n; ++j) total += count[j];
+            L.resizeNonZeros(total);
+            int* outer = L.outerIndexPtr();
+            outer[0] = 0;
+            for (int j = 0; j < n; ++j) { outer[j + 1] = outer[j] + count[j]; count[j] = outer[j]; }
+            int* row = L.innerIndexPtr();
+            double* val = L.valuePtr();
+            for (int j = 0; j < n; ++j)
+                for (typename Mat::InnerIterator it(mat, j); it; ++it) {
+                    if (it.row() < j) continue;
+                    const int a = perm[it.row()], b = perm[j], k = count[std::min(a, b)]++;
+                    row[k] = std::max(a, b);
+                    val[k] = it.value();
+                }
+            std::vector<std::pair<int, double>> col;
+            for (int j = 0; j < n; ++j) {
+                col.clear();
+                for (int k = outer[j]; k < outer[j + 1]; ++k) col.emplace_back(row[k], val[k]);
+                std::sort(col.begin(), col.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+                for (int k = outer[j], t = 0; k < outer[j + 1]; ++k, ++t) { row[k] = col[t].first; val[k] = col[t].second; }
+            }
+        }
+
+        // Base::analyzePattern with the same ordering of the unknowns.  The ordering needs the places of the entries only: here they stand
+        // in a matrix with one byte per value, made once and with the room that the ordering asks for (Eigen: two to three full copies)
+        template <typename Mat>
+        void pattern(const Mat& mat)
+        {
+            const int n = static_cast<int>(mat.rows());
+            Eigen::SparseMatrix<char, Eigen::ColMajor, int> C(n, n);
+            std::vector<int> count(n, 0);
+            for (int j = 0; j < n; ++j)
+                for (typename Mat::InnerIterator it(mat, j); it; ++it) {
+                    if (it.row() == j) ++count[j];
+                    else if (it.row() > j) { ++count[it.row()]; ++count[j]; }
+                }
+            long total = 0;
+            for (int j = 0; j < n; ++j) total += count[j];
+            C.data().reserve(total + total / 5 + 2L * n);
+            C.resizeNonZeros(total);
+            int* outer = C.outerIndexPtr();
+            outer[0] = 0;
+            for (int j = 0; j < n; ++j) { outer[j + 1] = outer[j] + count[j]; count[j] = outer[j]; }
+            int* row = C.innerIndexPtr();
+            for (int j = 0; j < n; ++j)
+                for (typename Mat::InnerIterator it(mat, j); it; ++it) {
+                    const int i = static_cast<int>(it.row());
+                    if (i == j) row[count[j]++] = j;
+                    else if (i > j) { row[count[j]++] = i; row[count[i]++] = j; }
+                }
+            typename Base::PermutationType pinv;
+            Eigen::internal::minimum_degree_ordering(C, pinv);
+            if (pinv.size() > 0) this->m_perm = pinv.inverse();
+            else this->m_perm.resize(0);
+            this->m_L.resize(n, n);
+            this->m_analysisIsOk = true;
+            this->m_isInitialized = true;
+            this->m_info = Eigen::Success;
+        }
+
         // Column k: its diagonal is entry m_cp[k], the others follow.  The t-th smallest row of the others lies at the place
         // m_place[first + t], and the entry at the place p has the rank m_rank[first + p] (first = m_cp[k] + 1; both counted from first).
         const int* m_cp{nullptr};

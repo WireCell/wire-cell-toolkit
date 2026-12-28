@@ -2,6 +2,7 @@
 // entries and where the factorization starts again with a larger diagonal, and the conjugate gradient with it the same answer.
 
 #include "WireCellClus/FastIncompleteCholesky.h"
+#include "WireCellClus/TrackFitting.h"
 #include "WireCellUtil/doctest.h"
 
 #include <cstring>
@@ -111,4 +112,44 @@ TEST_CASE("fast incomplete cholesky: small and singular systems")
     ours.compute(Z);
     REQUIRE(theirs.info() == ours.info());
     CHECK(same_bits(theirs.matrixL().valuePtr(), ours.matrixL().valuePtr(), 3));
+}
+
+// pr_ml doc 92 O936: spd_cg_ic_solve copies the matrix only if a diagonal entry is missing.  The answer is that of Eigen's factor on a copy
+// with every diagonal stored, whether the matrix comes compressed, with spare room, or with places missing.
+TEST_CASE("fast incomplete cholesky: the solve without a copy of the matrix")
+{
+#if EIGEN_WORLD_VERSION == 3 && EIGEN_MAJOR_VERSION == 4 && EIGEN_MINOR_VERSION == 0
+    for (unsigned seed = 1; seed <= 8; ++seed) {
+        CAPTURE(seed);
+        const SpMat A = system_of_lines(4 + seed % 5, 40, 26, 1.2, 0.2, seed);
+        const int n = A.rows();
+        SpMat loose = A;   // not compressed
+        loose.reserve(Eigen::VectorXi::Constant(n, 3));
+        REQUIRE(!loose.isCompressed());
+        SpMat holes(n + 2, n + 2);   // two unknowns without any entry
+        std::vector<Eigen::Triplet<double>> t;
+        for (int j = 0; j < n; ++j) for (SpMat::InnerIterator it(A, j); it; ++it) t.emplace_back(it.row() + (it.row() >= n / 2), j + (j >= n / 2), it.value());
+        holes.setFromTriplets(t.begin(), t.end());
+        for (const SpMat* M : {&A, static_cast<const SpMat*>(&loose), static_cast<const SpMat*>(&holes)}) {
+            const int m = M->rows();
+            SpMat full = *M;
+            for (int i = 0; i < m; ++i) full.coeffRef(i, i) += 0.0;
+            full.makeCompressed();
+            const Eigen::VectorXd rhs = *M * Eigen::VectorXd::LinSpaced(m, 1, 2), x0 = Eigen::VectorXd::Constant(m, 1.5);
+            Eigen::ConjugateGradient<SpMat, Eigen::Lower | Eigen::Upper, EigenIC> cg;
+            cg.setTolerance(1e-10);
+            cg.compute(full);
+            REQUIRE(cg.info() == Eigen::Success);
+            const Eigen::VectorXd theirs = cg.solveWithGuess(rhs, x0);
+            const SpMat before = *M;
+            Eigen::VectorXd ours;
+            long iterations = 0;
+            double error = 0;
+            REQUIRE(TrackFitting::spd_cg_ic_solve(*M, rhs, x0, 1e-10, ours, iterations, error));
+            CHECK(iterations == cg.iterations());
+            CHECK(same_bits(ours.data(), theirs.data(), m));
+            CHECK(before.nonZeros() == M->nonZeros());
+        }
+    }
+#endif
 }
