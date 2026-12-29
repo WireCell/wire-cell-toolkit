@@ -942,6 +942,9 @@ function(
     // pr_ml doc 117: settings of the step 'eg_build' and of the fit of its graph: { graph:, ... }, see pgrapher/common/eg_build.jsonnet.
     // Used only when pipeline_names holds 'eg_build' => byte-identical config otherwise.
     eg_build = null,
+    // pr_ml doc 121: settings of the step 'vertex_tracks' (after 'tagger_check_neutrino'): { output:, calls: }, see
+    // pgrapher/common/vertex_tracks.jsonnet.  Used only when pipeline_names holds it => byte-identical config otherwise.
+    vertex_tracks = null,
     // The per-point truth cloud on the cascade cells (simulation): '' => no labeler.  Set (the drifted
     // sim-depos) => a TruthPointLabeler per anode with these settings; pass the event's clustering values
     // (time offset 268 us, the imaging drift speed, the Stage A truth.npz) and, as image_deghost_truth_extra,
@@ -4017,6 +4020,7 @@ function(
                              image_deghost_t0_split=image_deghost_t0_split,   // pr_ml doc 32 sec B.4
                              mlpr=mlpr,   // pr_ml doc 109
                              eg_build=eg_build,   // pr_ml doc 117
+                             vertex_tracks=vertex_tracks,   // pr_ml doc 121
                              retile_deghost=retile_deghost,   // pr_ml doc 28 step 2
                              retile_deghost_ml_levels=retile_deghost_ml_levels,
                              retile_deghost_model_dir=retile_deghost_model_dir,
