@@ -1,6 +1,6 @@
 # Where the neutrino starts (VertexFinder)
 
-pr_ml doc 123, step 7 of the port (Xin's O1127, O1139).  Header `VertexFinder.h`.  Library functions; no component calls them yet.
+pr_ml doc 123, step 7 of the port (Xin's O1127, O1139).  Header `VertexFinder.h`.  Library functions, and the component `ClusteringVertexFinder`, which asks the networks inside the job.
 
 Two networks look at the points of one neutrino.  This code makes what they read and puts their answers together.  The networks run outside,
 as TorchScript files in `TorchTensorSetService`; their files do not stand here.
@@ -14,7 +14,30 @@ as TorchScript files in `TorchTensorSetService`; their files do not stand here.
 | `second_samples` | at most four boxes of 64 cm around them, cells of 3 mm, as they are and mirrored in y, four positions of the grid each |
 | `second_places` | its answers pooled: the places, best first |
 
-The image points and the cloud come from step 6 (`ClusteringVertexTracks`), which clusters make the neutrino from `VertexTracks::clusters_of_groups`.
+The image points and the cloud come from step 6 (`VertexTracks`, as in `ClusteringVertexTracks`), which clusters make the neutrino from `VertexTracks::clusters_of_groups`.
+
+## The component
+
+`ClusteringVertexFinder` runs after the track fit and after the component that gives every image point a group (an interaction).  It is new and
+off: no existing configuration names it, so no output changes.
+
+| key | default | meaning |
+|---|---|---|
+| `grouping` | `live` | |
+| `detector` | none | `sbnd`, `fdhd` or `fdvd` |
+| `first`, `second` | none | type:name of the two networks (`ITensorForward`) |
+| `ask` | `fitted` | which groups are asked: every group with a fitted vertex in one of its clusters; or `none`; or a list of group numbers |
+| `points` | `ia_points` | cloud on the clusters: x, y, z (mm, the frame of graph and fit), group |
+| `table` | `ia_starts` | the result |
+| `touch`, `digits`, `pcname`, `coords` | as `ClusteringVertexTracks` | the networks were trained with these |
+
+`detector`, `first` and `second` are not needed with `ask` = `none`.
+
+The result is a cloud on the grouping, a row per group by rising number: `group`, `neutrino` (1: asked), `found`, `x`, `y`, `z` (mm), `score`,
+`nclusters`.  Without a found place x, y, z and score are 0.  An event that the networks cannot take (less than five points, a point outside the
+box) gives `found` = 0 and a line in the log.
+
+**`fitted` is a choice, not a part of the Python chain:** there the truth named the neutrino.  The job fits only what it took for the neutrino.
 
 ## What to know
 
@@ -26,5 +49,6 @@ The image points and the cloud come from step 6 (`ClusteringVertexTracks`), whic
 
 ## Tests
 
+- `doctest_clustering_vertex_finder`: the component with two stand-in networks: who is asked, the table and its units, refusals.
 - `doctest_vertex_finder`: small cases worked out by hand with made-up answers, refusals.
 - `check_vertex_finder <first network> <second network> <list>`: whole events with both networks (118 events of pr_ml doc 123): the same cells, and the first place within 0.00001 cm of Python's.

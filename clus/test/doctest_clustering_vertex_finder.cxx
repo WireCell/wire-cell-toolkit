@@ -1,0 +1,238 @@
+// ClusteringVertexFinder (pr_ml doc 123, O1139, step 17): the component around VertexFinder, with two stand-in networks that take the most
+// upstream cell for the start.  Which groups are asked, what stands in the table, units, refusals.
+#include "WireCellAux/SimpleTensor.h"
+#include "WireCellAux/SimpleTensorSet.h"
+#include "WireCellClus/Facade.h"
+#include "WireCellClus/IEnsembleVisitor.h"
+#include "WireCellClus/PRGraph.h"
+#include "WireCellClus/PRSegment.h"
+#include "WireCellClus/PRVertex.h"
+#include "WireCellClus/TrackFitting.h"
+#include "WireCellIface/IConfigurable.h"
+#include "WireCellIface/ITensorForward.h"
+#include "WireCellUtil/Exceptions.h"
+#include "WireCellUtil/NamedFactory.h"
+#include "WireCellUtil/PluginManager.h"
+#include "WireCellUtil/PointTree.h"
+#include "WireCellUtil/Units.h"
+#include "WireCellUtil/doctest.h"
+
+#include <string>
+#include <vector>
+
+using namespace WireCell;
+using namespace WireCell::PointCloud;
+using namespace WireCell::PointCloud::Tree;
+using namespace WireCell::Clus;
+using namespace WireCell::Clus::Facade;
+using fa_float_t = WireCell::Clus::Facade::float_t;
+using fa_int_t = WireCell::Clus::Facade::int_t;
+
+namespace upstream {
+    int calls = 0;
+    /// Every cell says no, but the one with the smallest z says: the start is here.
+    class Network : public ITensorForward {
+      public:
+        virtual ITensorSet::pointer forward(const ITensorSet::pointer& input) const
+        {
+            ++calls;
+            const auto& in = *input->tensors();
+            REQUIRE(in.size() == 7);
+            const size_t n = in[0]->shape().at(0);
+            const auto* cells = reinterpret_cast<const int64_t*>(in[0]->data());
+            size_t first = 0;
+            for (size_t i = 1; i < n; ++i) {
+                if (cells[3 * i + 2] < cells[3 * first + 2]) first = i;
+            }
+            std::vector<float> start(n, -20), offset(3 * n, 0), one{20}, none{0};
+            start[first] = 20;
+            const auto t = [](const std::vector<float>& v) { return std::make_shared<Aux::SimpleTensor>(ITensor::shape_t{v.size()}, v.data()); };
+            return std::make_shared<Aux::SimpleTensorSet>(
+                0, Configuration(), std::make_shared<ITensor::vector>(ITensor::vector{t(start), t(start), t(offset), t(none), t(one), t(none), t(none), t(one)}));
+        }
+    };
+}  // namespace upstream
+WIRECELL_FACTORY(DoctestUpstreamNetwork, upstream::Network, WireCell::ITensorForward)
+
+namespace {
+    const Scope kScope{"3d", {"x_t0cor", "y", "z"}};
+    constexpr int kPoints = 20;
+    Point on_track(double y, int i) { return Point(502.5, y, 1002.5 + 10 * i); }    // mm
+
+    /// A track along z at this y, one image point every cm, all in one group.
+    Cluster& add_track(Grouping& g, int ident, double y, int group)
+    {
+        Cluster& c = g.make_child();
+        c.set_ident(ident);
+        c.set_cluster_id(ident);
+        Blob& b = c.make_child();
+        std::vector<fa_int_t> zero{0};
+        const std::vector<fa_float_t> nought{0};
+        Dataset scalar({{"charge", Array(nought)}, {"center_x", Array(nought)}, {"center_y", Array(nought)}, {"center_z", Array(nought)}, {"npoints", Array(std::vector<fa_int_t>{kPoints})}});
+        for (const std::string k : {"wpid", "slice_index_min", "slice_index_max", "u_wire_index_min", "u_wire_index_max", "v_wire_index_min", "v_wire_index_max", "w_wire_index_min", "w_wire_index_max",
+                                    "max_wire_interval", "min_wire_interval", "max_wire_type", "min_wire_type"}) scalar.add(k, Array(zero));
+        b.value().local_pcs()["scalar"] = scalar;
+        std::vector<double> x, ys, z;
+        for (int i = 0; i < kPoints; ++i) {
+            const auto p = on_track(y, i);
+            x.push_back(p.x());
+            ys.push_back(p.y());
+            z.push_back(p.z());
+        }
+        Dataset points({{"x", Array(x)}, {"x_t0cor", Array(x)}, {"y", Array(ys)}, {"z", Array(z)}});
+        for (const std::string p : {"u", "v", "w"}) {
+            points.add(p + "charge_val", Array(std::vector<double>(kPoints, 3000.0)));
+            points.add(p + "charge_unc", Array(std::vector<double>(kPoints, 50.0)));
+        }
+        b.value().local_pcs()["3d"] = points;
+        c.set_scope_filter(kScope, true);
+        c.local_pcs()["ia_points"] = Dataset({{"x", Array(x)}, {"y", Array(ys)}, {"z", Array(z)}, {"group", Array(std::vector<int>(kPoints, group))}});
+        return c;
+    }
+
+    /// Group 0: a track with a fit.  Group 2: a track that nobody fitted.  The last cluster has points without a group.
+    struct Event {
+        Points::node_t root;
+        Ensemble* ensemble{nullptr};
+        Grouping* live{nullptr};
+        explicit Event(bool fitted = true)
+        {
+            ensemble = root.value.facade<Ensemble>();
+            live = &ensemble->make_grouping("live");
+            Cluster& seen = add_track(*live, 5, 2.5, 0);
+            add_track(*live, 6, 1002.5, 2);
+            add_track(*live, 7, -1002.5, -1);
+            if (!fitted) return;
+            auto graph = std::make_shared<PR::Graph>();
+            auto fit = std::make_shared<TrackFitting>();
+            fit->add_graph(graph);
+            live->set_track_fitting(fit);
+            std::vector<PR::VertexPtr> ends;
+            for (int i : {0, kPoints - 1}) {
+                auto v = std::make_shared<PR::Vertex>();
+                PR::Fit f;
+                f.point = on_track(2.5, i);
+                f.dQ = 50000;
+                v->fit(f);
+                v->cluster(&seen);
+                ends.push_back(v);
+            }
+            auto s = std::make_shared<PR::Segment>();
+            std::vector<PR::Fit> fits;
+            std::vector<PR::WCPoint> way;
+            for (int i = 0; i < kPoints; ++i) {
+                PR::Fit f;
+                f.point = on_track(2.5, i);
+                f.dQ = 50000;
+                fits.push_back(f);
+                PR::WCPoint w;
+                w.point = f.point;
+                way.push_back(w);
+            }
+            s->cluster(&seen);
+            s->wcpts(way);
+            s->fits(fits);
+            PR::add_segment(*graph, s, ends[0], ends[1]);
+        }
+    };
+
+    Configuration networks()
+    {
+        Configuration c;
+        c["detector"] = "sbnd";
+        c["first"] = "DoctestUpstreamNetwork:first";
+        c["second"] = "DoctestUpstreamNetwork:second";
+        return c;
+    }
+    IEnsembleVisitor::pointer finder(const std::string& name, const Configuration& change)
+    {
+        PluginManager::instance().add("WireCellClus");
+        make_DoctestUpstreamNetwork_factory();
+        for (const std::string n : {"first", "second"}) Factory::lookup<ITensorForward>("DoctestUpstreamNetwork", n);
+        auto c = Factory::lookup<IConfigurable>("ClusteringVertexFinder", "doctest_" + name);
+        auto cfg = c->default_configuration();
+        for (const auto& key : change.getMemberNames()) cfg[key] = change[key];
+        c->configure(cfg);
+        return Factory::find_tn<IEnsembleVisitor>("ClusteringVertexFinder:doctest_" + name);
+    }
+    template <typename T>
+    std::vector<T> column(const Event& e, const std::string& key)
+    {
+        const auto a = e.live->get_pc("ia_starts").get(key);
+        REQUIRE(a);
+        const auto v = a->elements<T>();
+        return {v.begin(), v.end()};
+    }
+    using Ints = std::vector<int>;
+}  // namespace
+
+TEST_CASE("clustering vertex finder: the group with a fit gets its start")
+{
+    Event e;
+    upstream::calls = 0;
+    finder("fitted", networks())->visit(*e.ensemble);
+    CHECK(upstream::calls > 4);    // four grids of the first network, then the boxes
+    REQUIRE(e.live->has_pc("ia_starts"));
+    CHECK(column<int>(e, "group") == Ints{0, 2});
+    CHECK(column<int>(e, "neutrino") == Ints{1, 0});
+    CHECK(column<int>(e, "found") == Ints{1, 0});
+    CHECK(column<int>(e, "nclusters") == Ints{1, 1});
+    const auto begin = on_track(2.5, 0);    // in mm; a cell may hold the next point, too
+    CHECK(std::abs(column<double>(e, "x")[0] - begin.x()) < 0.1);
+    CHECK(std::abs(column<double>(e, "y")[0] - begin.y()) < 0.1);
+    CHECK(std::abs(column<double>(e, "z")[0] - begin.z()) < 5);
+    CHECK(column<double>(e, "score")[0] > 0.5);
+    for (const std::string k : {"x", "y", "z", "score"}) CHECK(column<double>(e, k)[1] == 0);
+}
+
+TEST_CASE("clustering vertex finder: nobody is asked")
+{
+    upstream::calls = 0;
+    Configuration none;
+    none["ask"] = "none";    // needs neither networks nor a detector
+    Event e;
+    finder("none", none)->visit(*e.ensemble);
+    CHECK(column<int>(e, "group") == Ints{0, 2});
+    CHECK(column<int>(e, "neutrino") == Ints{0, 0});
+    CHECK(column<int>(e, "found") == Ints{0, 0});
+
+    Event without(false);    // "fitted", but there is no fit
+    finder("nofit", networks())->visit(*without.ensemble);
+    CHECK(column<int>(without, "neutrino") == Ints{0, 0});
+    CHECK(upstream::calls == 0);
+}
+
+TEST_CASE("clustering vertex finder: a list of groups")
+{
+    auto c = networks();
+    c["ask"].append(2);
+    upstream::calls = 0;
+    Event e;
+    finder("list", c)->visit(*e.ensemble);
+    CHECK(column<int>(e, "neutrino") == Ints{0, 1});    // asked, but without a fit there is no start
+    CHECK(column<int>(e, "found") == Ints{0, 0});
+    CHECK(upstream::calls == 0);
+}
+
+TEST_CASE("clustering vertex finder: without image points there is no table")
+{
+    Event e;
+    for (auto* c : e.live->children()) c->local_pcs().erase("ia_points");
+    finder("nopoints", networks())->visit(*e.ensemble);
+    CHECK(!e.live->has_pc("ia_starts"));
+}
+
+TEST_CASE("clustering vertex finder: what it refuses")
+{
+    const auto refused = [](const std::string& key, const Configuration& value) {
+        auto c = networks();
+        c[key] = value;
+        CHECK_THROWS_AS(finder("refused", c), ValueError);
+    };
+    refused("detector", "pdhd");
+    refused("first", "");
+    refused("second", "");
+    refused("ask", "all");
+    refused("digits", 18);
+    refused("coords", Configuration(Json::arrayValue));
+}

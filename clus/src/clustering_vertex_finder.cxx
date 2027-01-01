@@ -1,0 +1,391 @@
+// ClusteringVertexFinder -- where the neutrino of an event starts, inside the job (pr_ml doc 123, O1127, O1139, step 17 of the port; steps 6
+// and 7 joined: VertexTracks.h, VertexFinder.h).
+//
+// Runs after the track fit (TaggerCheckNeutrino), and after the component that gives every image point of the graph a group: one group per
+// interaction.  For every group that is asked for:
+//   - its clusters: those with more than half of all their image points nearest to points of the group;
+//   - the input of the vertex networks, as ClusteringVertexTracks makes it for its file: vertices and points of the fit of these clusters,
+//     and the image points of every cluster that comes within "touch" of them;
+//   - both networks (ITensorForward, TorchTensorSetService with the exported files), and from their answers the place.
+// Result: on the grouping a table (default "ia_starts"), a row per group, by rising number:
+//   group, neutrino (1: was asked), found, x, y, z (mm, the frame of the graph and the fit), score, nclusters
+// Without a found place x, y, z and score are 0.
+//
+// Which group is a neutrino: "ask".  "fitted": every group with a fitted vertex in one of its clusters; the job fits only what it took for
+// the neutrino.  A list of numbers: these (for tests).  "none": nobody is asked, every row says not found (detectors without these networks).
+//
+// A NEW component: absent from every existing pipeline => no output changes unless a config names it.  It changes nothing in the event but for
+// its table.  Deterministic: clusters, points and rows of the fit in the order of ClusteringVertexTracks.
+
+#include "WireCellClus/ClusteringFuncs.h"
+#include "WireCellClus/Facade_Cluster.h"
+#include "WireCellClus/Facade_Grouping.h"
+#include "WireCellClus/IEnsembleVisitor.h"
+#include "WireCellClus/PRGraph.h"
+#include "WireCellClus/PRSegment.h"
+#include "WireCellClus/PRVertex.h"
+#include "WireCellClus/TrackFitting.h"
+#include "WireCellClus/VertexFinder.h"
+#include "WireCellClus/VertexTracks.h"
+
+#include "WireCellAux/Logger.h"
+#include "WireCellAux/SimpleTensor.h"
+#include "WireCellAux/SimpleTensorSet.h"
+#include "WireCellIface/IConfigurable.h"
+#include "WireCellIface/ITensorForward.h"
+#include "WireCellUtil/Exceptions.h"
+#include "WireCellUtil/NamedFactory.h"
+#include "WireCellUtil/Units.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <tuple>
+#include <vector>
+
+class ClusteringVertexFinder;
+WIRECELL_FACTORY(ClusteringVertexFinder, ClusteringVertexFinder, WireCell::INamed, WireCell::IConfigurable,
+                 WireCell::Clus::IEnsembleVisitor)
+
+using namespace WireCell;
+using namespace WireCell::Clus;
+using namespace WireCell::Clus::Facade;
+
+class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public Clus::IEnsembleVisitor {
+  public:
+    ClusteringVertexFinder()
+      : Aux::Logger("ClusteringVertexFinder", "clus")
+    {
+    }
+    virtual ~ClusteringVertexFinder() {}
+
+    virtual Configuration default_configuration() const
+    {
+        Configuration cfg;
+        cfg["grouping"] = m_grouping;
+        cfg["points"] = m_points;
+        cfg["table"] = m_table;
+        cfg["ask"] = "fitted";
+        cfg["touch"] = m_touch;
+        cfg["digits"] = m_digits;
+        cfg["pcname"] = m_scope.pcname;
+        for (const auto& c : m_scope.coords) cfg["coords"].append(c);
+        return cfg;
+    }
+
+    // grouping   name of the grouping
+    // detector   sbnd, fdhd or fdvd: the numbers the networks were trained with (VertexFinder::detector)
+    // first, second  type:name of the two networks, each an ITensorForward; needed unless ask is "none"
+    // ask        "fitted" (default), "none" or a list of group numbers
+    // points     name of the clusters' cloud with the image points: x, y, z (mm, corrected) and group; default "ia_points"
+    // table      name of the result on the grouping; default "ia_starts"
+    // touch, digits, pcname, coords   as for ClusteringVertexTracks; the networks were trained with the defaults
+    virtual void configure(const Configuration& cfg)
+    {
+        m_grouping = get(cfg, "grouping", m_grouping);
+        m_points = get(cfg, "points", m_points);
+        m_table = get(cfg, "table", m_table);
+        m_touch = get(cfg, "touch", m_touch);
+        m_digits = get(cfg, "digits", m_digits);
+        m_scope.pcname = get(cfg, "pcname", m_scope.pcname);
+        m_scope.coords = get(cfg, "coords", m_scope.coords);
+        if (m_digits < 0 || m_digits > 17) raise<ValueError>("ClusteringVertexFinder: digits is not between 0 and 17");
+        if (m_scope.coords.size() != 3) raise<ValueError>("ClusteringVertexFinder: coords needs three names");
+        const auto ask = cfg["ask"];
+        m_list.clear();
+        m_ask = Ask::kFitted;
+        if (ask.isArray()) {
+            m_ask = Ask::kList;
+            for (const auto& g : ask) m_list.insert(g.asInt());
+        }
+        else if (ask.isString() && ask.asString() == "none") m_ask = Ask::kNone;
+        else if (!ask.isNull() && !(ask.isString() && ask.asString() == "fitted")) raise<ValueError>("ClusteringVertexFinder: ask is \"fitted\", \"none\" or a list of groups");
+        if (m_ask == Ask::kNone) return;
+        m_detector = VertexFinder::detector(get<std::string>(cfg, "detector", ""));
+        const auto first = get<std::string>(cfg, "first", ""), second = get<std::string>(cfg, "second", "");
+        if (first.empty() || second.empty()) raise<ValueError>("ClusteringVertexFinder: two networks are needed, \"first\" and \"second\"");
+        m_first = Factory::find_tn<ITensorForward>(first);
+        m_second = Factory::find_tn<ITensorForward>(second);
+    }
+
+    virtual void visit(Ensemble& ensemble) const
+    {
+        auto vec = ensemble.with_name(m_grouping);
+        if (vec.empty()) {
+            log->warn("no '{}' grouping, skipping", m_grouping);
+            return;
+        }
+        auto& grouping = *vec.at(0);
+        std::vector<Point3> points;
+        std::vector<int> group;
+        if (!grouped_points(grouping, points, group)) {
+            log->debug("no cluster with '{}', nothing to do", m_points);
+            return;
+        }
+        std::set<int> groups(group.begin(), group.end());
+        groups.erase(groups.begin(), groups.lower_bound(0));
+
+        const auto fit = fit_rows(grouping);
+        const auto image = image_points(grouping);
+        const auto clusters = VertexTracks::clusters_of_groups(image.points, image.cluster, points, group);
+        std::set<int> with_vertex;    // clusters
+        for (const auto& [id, r] : fit) {
+            if (r.vertex) with_vertex.insert(id);
+        }
+
+        std::map<std::string, std::vector<int>> whole;
+        std::map<std::string, std::vector<double>> number;
+        for (const int g : groups) {
+            const auto it = clusters.find(g);
+            const std::set<int> own = it == clusters.end() ? std::set<int>{} : std::set<int>(it->second.begin(), it->second.end());
+            const bool fitted = std::any_of(own.begin(), own.end(), [&](int c) { return with_vertex.count(c) > 0; });
+            const bool ask = m_ask == Ask::kFitted ? fitted : m_ask == Ask::kList && m_list.count(g);
+            VertexFinder::Place place;
+            const bool found = ask && fitted && find(g, own, fit, image, place);
+            whole["group"].push_back(g);
+            whole["neutrino"].push_back(ask);
+            whole["found"].push_back(found);
+            whole["nclusters"].push_back(own.size());
+            for (int k = 0; k < 3; ++k) number[std::string(1, "xyz"[k])].push_back(found ? place.at[k] * 10 : 0.0);
+            number["score"].push_back(found ? place.score : 0.0);
+        }
+        std::map<std::string, PointCloud::Array> columns;
+        for (const auto& [k, v] : whole) columns.emplace(k, PointCloud::Array(v));
+        for (const auto& [k, v] : number) columns.emplace(k, PointCloud::Array(v));
+        if (!columns.empty()) grouping.local_pcs()[m_table] = PointCloud::Dataset(columns);
+    }
+
+  private:
+    using Point3 = VertexTracks::Point3;
+    using Point3f = VertexTracks::Point3f;
+    using FitRows = std::vector<std::pair<int, VertexTracks::FitRow>>;    // cluster, row
+    struct Image {
+        std::vector<Point3> points;    // cm
+        std::vector<double> q;
+        std::vector<int> cluster;
+    };
+    enum class Ask { kFitted, kList, kNone };
+
+    static Point3 in_cm(const Point& p) { return {p.x() / units::cm, p.y() / units::cm, p.z() / units::cm}; }
+
+    // The image points with their groups, in the order of the saved records, which decides between points at equal distance: the clusters
+    // outside the graph first, then those with graph_pc, both in tree order.  In cm and 32 bits, as the trained chain had them.
+    bool grouped_points(const Grouping& grouping, std::vector<Point3>& points, std::vector<int>& group) const
+    {
+        bool any = false;
+        for (const bool in_graph : {false, true}) {
+            for (const auto* cluster : grouping.children()) {
+                if (!cluster->has_pc(m_points) || cluster->has_pc("graph_pc") != in_graph) continue;
+                any = true;
+                const auto& own = cluster->get_pc(m_points);
+                const auto g = own.get("group"), x = own.get("x"), y = own.get("y"), z = own.get("z");
+                if (!g || !x || !y || !z) raise<ValueError>("ClusteringVertexFinder: cluster %d: '%s' needs x, y, z and group", cluster->get_cluster_id(), m_points);
+                const auto gv = g->elements<int>();
+                const auto xv = x->elements<double>(), yv = y->elements<double>(), zv = z->elements<double>();
+                const auto cm = [](double v) { return static_cast<double>(static_cast<float>(v) / 10.0f); };
+                for (size_t i = 0; i < gv.size(); ++i) {
+                    points.push_back({cm(xv[i]), cm(yv[i]), cm(zv[i])});
+                    group.push_back(gv[i]);
+                }
+            }
+        }
+        return any;
+    }
+
+    // ---- the next four are those of ClusteringVertexTracks, duplicated so that it stays as it is
+
+    static VertexTracks::FitRow row_of(const PR::Fit& f, bool vertex) { return {in_cm(f.point), f.dQ * 0.1 - 1000.0, vertex}; }
+
+    // The rows of the fit file (T_rec_charge), in its order: see SbndPrMagnifyTrackingVisitor and PdvdPrMagnifyTrackingVisitor in root.
+    static FitRows fit_rows(Grouping& grouping)
+    {
+        std::vector<std::shared_ptr<TrackFitting>> fits;
+        for (int i = 0;; ++i) {
+            auto tf = grouping.get_track_fitting("nu" + std::to_string(i));
+            if (!tf) break;
+            fits.push_back(tf);
+        }
+        if (fits.empty()) fits.push_back(grouping.get_track_fitting());
+
+        const auto key = [](const PR::Fit& f) { return std::make_tuple(f.point.x(), f.point.y(), f.point.z()); };
+        FitRows out;
+        for (const auto& tf : fits) {
+            const auto graph = tf ? tf->get_graph() : nullptr;
+            if (!graph) continue;
+            struct Parts {
+                std::vector<PR::VertexPtr> vertices;
+                std::vector<PR::SegmentPtr> segments;
+            };
+            std::map<Cluster*, Parts, PR::ClusterPtrCmp> parts;
+            for (auto [v, end] = boost::vertices(*graph); v != end; ++v) {
+                const auto vtx = (*graph)[*v].vertex;
+                if (vtx && vtx->cluster()) parts[vtx->cluster()].vertices.push_back(vtx);
+            }
+            for (auto [e, end] = boost::edges(*graph); e != end; ++e) {
+                const auto seg = (*graph)[*e].segment;
+                if (seg && seg->cluster()) parts[seg->cluster()].segments.push_back(seg);
+            }
+            for (auto& [cluster, p] : parts) {
+                std::sort(p.vertices.begin(), p.vertices.end(), [&](const auto& a, const auto& b) {
+                    const auto ka = key(a->fit()), kb = key(b->fit());
+                    return ka != kb ? ka < kb : a->get_graph_index() < b->get_graph_index();
+                });
+                std::sort(p.segments.begin(), p.segments.end(), [&](const auto& a, const auto& b) {
+                    const auto ia = a->get_graph_index(), ib = b->get_graph_index();
+                    if (ia != ib) return ia < ib;
+                    if (a->fits().empty() || b->fits().empty()) return a->fits().size() < b->fits().size();
+                    return key(a->fits().front()) < key(b->fits().front());
+                });
+                const int id = cluster->get_cluster_id();
+                for (const auto& v : p.vertices) out.emplace_back(id, row_of(v->fit(), true));
+                for (const auto& s : p.segments) {
+                    if (s->wcpts().empty()) continue;
+                    for (const auto& f : s->fits()) out.emplace_back(id, row_of(f, false));
+                }
+            }
+        }
+        return out;
+    }
+
+    double rounded(double v) const
+    {
+        if (!m_digits) return v;
+        char text[40];
+        std::snprintf(text, sizeof text, "%.*g", m_digits, v);
+        return std::strtod(text, nullptr);
+    }
+
+    static double charge_at(const Cluster& cluster, const Point& p)
+    {
+        const size_t i = cluster.get_closest_point_index(p);
+        double sum = 0;
+        int n = 0;
+        for (int plane = 0; plane < 3; ++plane) {
+            if (cluster.is_wire_dead(i, plane, 1e10)) continue;
+            sum += cluster.charge_value(i, plane);
+            ++n;
+        }
+        return n ? sum / n : 0.0;
+    }
+
+    Image image_points(const Grouping& grouping) const
+    {
+        Image out;
+        for (const auto* cluster : grouping.children()) {
+            if (!cluster->get_scope_filter(m_scope)) continue;
+            const int id = cluster->get_cluster_id();
+            for (const auto& pc : cluster->sv<double>(m_scope).pcs()) {
+                const auto x = pc.get().get(m_scope.coords[0])->elements<double>();
+                const auto y = pc.get().get(m_scope.coords[1])->elements<double>();
+                const auto z = pc.get().get(m_scope.coords[2])->elements<double>();
+                for (size_t i = 0; i < x.size(); ++i) {
+                    const Point p(x[i], y[i], z[i]);
+                    auto cm = in_cm(p);
+                    for (double& v : cm) v = rounded(v);
+                    out.points.push_back(cm);
+                    out.q.push_back(rounded(charge_at(*cluster, p)));
+                    out.cluster.push_back(id);
+                }
+            }
+        }
+        return out;
+    }
+
+    // ---- networks
+
+    template <typename T>
+    static ITensor::pointer tensor(const ITensor::shape_t& shape, const std::vector<T>& v)
+    {
+        static const T none{};    // an empty vector may have no address
+        return std::make_shared<Aux::SimpleTensor>(shape, v.empty() ? &none : v.data());
+    }
+    static std::vector<float> floats(const ITensor::pointer& t)
+    {
+        if (t->element_type() != typeid(float)) raise<ValueError>("ClusteringVertexFinder: an answer that is not float32");
+        const auto* p = reinterpret_cast<const float*>(t->data());
+        return {p, p + t->size() / sizeof(float)};
+    }
+    static std::vector<VertexFinder::Answer> ask_network(const ITensorForward::pointer& net, const std::vector<VertexFinder::Sample>& samples)
+    {
+        std::vector<VertexFinder::Answer> out;
+        for (const auto& s : samples) {
+            const size_t n = s.cells.size(), m = s.point_cell.size();
+            std::vector<int64_t> cells;
+            for (const auto& c : s.cells) cells.insert(cells.end(), c.begin(), c.end());
+            auto in = std::make_shared<ITensor::vector>(ITensor::vector{
+                tensor<int64_t>({n, 3}, cells), tensor<int64_t>({3}, {s.shape.begin(), s.shape.end()}), tensor<float>({n, s.ncell_values}, s.cell_values),
+                tensor<int64_t>({n}, s.cell_cluster), tensor<float>({m, VertexFinder::kPointValues + 3}, s.point_values), tensor<int64_t>({m}, s.point_cell),
+                tensor<float>({1, VertexFinder::kEventValues}, {s.summary.begin(), s.summary.end()})});
+            const auto y = net->forward(std::make_shared<Aux::SimpleTensorSet>(0, Configuration(), in));
+            if (!y || y->tensors()->size() != 8) raise<RuntimeError>("ClusteringVertexFinder: the network gave no answer of eight arrays");
+            const auto& t = *y->tensors();
+            VertexFinder::Answer a;
+            a.start = floats(t[0]);
+            a.any = floats(t[1]);
+            a.offset = floats(t[2]);
+            a.event = floats(t[4]).at(0);
+            for (float c : floats(t[6])) a.cluster.push_back(std::lround(c));
+            a.cluster_start = floats(t[7]);
+            out.push_back(std::move(a));
+        }
+        return out;
+    }
+
+    // The place for the clusters of one group; false when there is none.
+    bool find(int group, const std::set<int>& own, const FitRows& fit, const Image& image, VertexFinder::Place& place) const
+    {
+        std::vector<VertexTracks::FitRow> rows;
+        for (const auto& [id, r] : fit) {
+            if (own.count(id)) rows.push_back(r);
+        }
+        const auto cloud = VertexTracks::make_cloud(rows);
+        if (cloud.points.empty()) return false;
+        const auto near = VertexTracks::nearest(image.points, cloud.exact);
+        std::set<int> touched;
+        for (size_t i = 0; i < near.size(); ++i) {
+            if (near[i].second <= m_touch / units::cm) touched.insert(image.cluster[i]);
+        }
+        std::vector<Point3f> points;
+        std::vector<float> charge;
+        std::vector<int> of;
+        for (size_t i = 0; i < near.size(); ++i) {
+            if (!touched.count(image.cluster[i])) continue;
+            const auto& p = image.points[i];
+            points.push_back({static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])});
+            charge.push_back(static_cast<float>(image.q[i]));
+            of.push_back(image.cluster[i]);
+        }
+        auto all = points;
+        all.insert(all.end(), cloud.points.begin(), cloud.points.end());
+        const auto tracks = VertexTracks::columns(cloud, all);
+        try {
+            const auto event = VertexFinder::make_event(m_detector, points, charge, of, cloud, tracks);
+            const auto cells = VertexFinder::first_samples(m_detector, event);
+            const auto first = VertexFinder::first_places(cells, ask_network(m_first, cells));
+            const auto boxes = VertexFinder::second_samples(event, first);
+            const auto places = VertexFinder::second_places(boxes, ask_network(m_second, boxes.samples));
+            log->debug("group {}: {} clusters, {} image points, {} of the fit; {} places, {} boxes", group, own.size(), points.size(), cloud.points.size(), first.places.size(), boxes.boxes.size());
+            if (places.empty()) return false;
+            place = places.front();
+        }
+        catch (const ValueError& e) {    // too few points, or one outside the detector's box
+            log->warn("group {}: no start, {}", group, errstr(e));
+            return false;
+        }
+        return true;
+    }
+
+    std::string m_grouping{"live"}, m_points{"ia_points"}, m_table{"ia_starts"};
+    Ask m_ask{Ask::kFitted};
+    std::set<int> m_list;
+    VertexFinder::Detector m_detector;
+    ITensorForward::pointer m_first, m_second;
+    double m_touch{1 * units::cm};
+    int m_digits{6};
+    Scope m_scope{"3d", {"x_t0cor", "y", "z"}};
+};

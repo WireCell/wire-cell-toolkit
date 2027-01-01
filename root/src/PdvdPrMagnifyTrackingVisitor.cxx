@@ -4,6 +4,7 @@
 // two-TPC channel scheme is copied from PdvdMagnifyTrackingVisitor.
 
 #include "WireCellRoot/PdvdPrMagnifyTrackingVisitor.h"
+#include "WireCellRoot/ParticleTrees.h"
 #include "WireCellRoot/ShowerTrees.h"   // pr_ml doc 92 O825
 #include "WireCellRoot/ChannelFraction.h"   // pr_ml doc 117: rec_fraction_sense
 #include "WireCellClus/PrSegmentId.h"   // pr_ml O352
@@ -235,6 +236,7 @@ void Root::PdvdPrMagnifyTrackingVisitor::visit(Clus::Facade::Ensemble& ensemble)
     tree_proj->Fill();
 
     write_shower_trees(output_tf, grouping);   // after all trees of before; nothing without shower bodies
+    write_particle_trees(output_tf, grouping);   // likewise; nothing without the particle networks (pr_ml doc 123)
     output_tf->Write();
     output_tf->Close();
     delete output_tf;

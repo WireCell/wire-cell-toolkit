@@ -12,7 +12,7 @@
  * Every cell with a fair chance votes for a place; the votes of all samples are pooled, and a mean shift finds where they pile up.
  *
  * Lengths in cm, 32-bit numbers where the networks were trained with them.  The detector's numbers are an input.
- * These are functions without a configuration; no component calls them yet.  Deterministic.
+ * These are functions without a configuration; ClusteringVertexFinder calls them.  Deterministic.
  */
 #ifndef WIRECELLCLUS_VERTEXFINDER_H
 #define WIRECELLCLUS_VERTEXFINDER_H
@@ -103,7 +103,7 @@ namespace WireCell::Clus::VertexFinder {
         std::vector<Sample> samples;    ///< kSamplesPerBox for every box
     };
     Second second_samples(const Event& event, const First& first);
-    /// Best first.  Empty if no box holds three points; then the first network's places stand.
+    /// Best first.  Empty if no box holds three points: then no start is found.
     std::vector<Place> second_places(const Second& second, const std::vector<Answer>& answers);
 
 }  // namespace WireCell::Clus::VertexFinder
