@@ -1,11 +1,11 @@
 // Run VertexFinder with both networks on stored events (pr_ml doc 123, O1139), for the comparison with the Python program.  Not a unit test: it needs files.
 //
-//   check_vertex_finder <first network .ts> <second network .ts> <list> [look]      a line of the list: input .npz, output .bin (new)
+//   check_vertex_finder <first network .ts> <second network .ts> <list> [look] [plain | plain2]      a line of the list: input .npz, output .bin (new)
 //
 // in:  det (number), nv, cloud, cloud_q, space, space_q, space_c, tracks
 // out: doubles, one block after the other, each with its length first: clusters, charges, values of the points, event numbers; cells, values and clusters of the
 //      first network's samples; its places (x, y, z, score, 0 voted or 1 single); boxes; the second network's cells per sample; its places.  With "look" also
-//      the values of the second network's cells
+//      the values of the second network's cells.  plain: both networks without the graph optimisation; plain2: the second one only
 #include "WireCellAux/SimpleTensor.h"
 #include "WireCellAux/SimpleTensorSet.h"
 #include "WireCellClus/VertexFinder.h"
@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 
 using namespace WireCell;
@@ -47,13 +48,14 @@ namespace {
         static const T none{};
         return std::make_shared<Aux::SimpleTensor>(shape, v.empty() ? &none : v.data());
     }
-    ITensorForward::pointer network(const std::string& name, const std::string& file)
+    ITensorForward::pointer network(const std::string& name, const std::string& file, bool optimize)
     {
         auto net = Factory::lookup<ITensorForward>("TorchTensorSetService", name);
         auto icfg = Factory::find<IConfigurable>("TorchTensorSetService", name);
         auto cfg = icfg->default_configuration();
         cfg["model"] = file;
         cfg["device"] = "cpu";
+        if (!optimize) cfg["optimize"] = false;
         icfg->configure(cfg);
         return net;
     }
@@ -113,12 +115,13 @@ namespace {
 int main(int argc, char* argv[])
 try {
     if (argc < 4) {
-        std::cerr << "usage: check_vertex_finder <first network> <second network> <list> [look]\n";
+        std::cerr << "usage: check_vertex_finder <first network> <second network> <list> [look] [plain | plain2]\n";
         return 2;
     }
     PluginManager::instance().add("WireCellAux");
     PluginManager::instance().add("WireCellPytorch");
-    const auto net1 = network("first", argv[1]), net2 = network("second", argv[2]);
+    const std::set<std::string> words(argv + 4, argv + argc);
+    const auto net1 = network("first", argv[1], !words.count("plain")), net2 = network("second", argv[2], !words.count("plain") && !words.count("plain2"));
     std::ifstream l(argv[3]);
     std::string line, in, out;
     while (std::getline(l, line)) {
@@ -192,7 +195,7 @@ try {
         for (const auto& x : second.samples) v.push_back(x.cells.size());
         put(o, v);
         places(o, found);
-        if (argc > 4) {
+        if (words.count("look")) {
             v.clear();
             for (const auto& x : second.samples) add(v, x.cell_values);
             put(o, v);

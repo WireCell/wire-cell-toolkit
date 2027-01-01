@@ -8,6 +8,8 @@
 #include "WireCellAux/SimpleTensor.h"
 #include "WireCellAux/SimpleTensorSet.h"
 
+#include <torch/csrc/jit/runtime/graph_executor.h>
+
 #include <cstdint>
 #include <vector>
 
@@ -85,4 +87,30 @@ def forward(self, a):
     auto bad = std::make_shared<Aux::SimpleTensorSet>(
         1, Configuration(), std::make_shared<ITensor::vector>(ITensor::vector{mk<uint8_t>({2}, u)}));
     CHECK_THROWS(Pytorch::forward_tensorset(m, bad, torch::Device(torch::kCPU)));
+}
+
+TEST_CASE("without the graph optimisation: the same answer, and the setting is put back")
+{
+    torch::jit::script::Module m("m");
+    m.define(R"(
+def forward(self, a):
+    return a * 2 + 1
+)");
+    REQUIRE(torch::jit::getGraphExecutorOptimize());
+    for (size_t n : {2, 3, 5}) {
+        const std::vector<float> a(n, 3);
+        auto in = std::make_shared<Aux::SimpleTensorSet>(1, Configuration(), std::make_shared<ITensor::vector>(ITensor::vector{mk<float>({n}, a)}));
+        for (const bool optimize : {false, true}) {
+            auto out = Pytorch::forward_tensorset(m, in, torch::Device(torch::kCPU), optimize);
+            CHECK(vals<float>(out->tensors()->at(0)) == std::vector<float>(n, 7));
+            CHECK(torch::jit::getGraphExecutorOptimize());
+        }
+    }
+    // also when the module throws
+    const std::vector<int64_t> one{1};
+    auto bad = std::make_shared<Aux::SimpleTensorSet>(1, Configuration(), std::make_shared<ITensor::vector>(ITensor::vector{mk<int64_t>({1}, one), mk<int64_t>({1}, one)}));
+    CHECK_THROWS(Pytorch::forward_tensorset(m, bad, torch::Device(torch::kCPU), false));
+    CHECK(torch::jit::getGraphExecutorOptimize());
+    Pytorch::TorchTensorSetService service;
+    CHECK(service.default_configuration()["optimize"].asBool());
 }

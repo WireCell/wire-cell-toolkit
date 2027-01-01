@@ -14,6 +14,9 @@
       model   (string) TorchScript file, resolved with WIRECELL_PATH
       device  (string) "cpu" (default), "gpu" or "gpuN"
       semaphore (string, optional) type:name of an ISemaphore; default "Semaphore:torch-<device>"
+      optimize (bool) run the module with TorchScript's graph optimisation; default true.  The optimisation prepares itself again for every
+              new size of input.  With false it is turned off during this service's calls, which is faster where every call has another size
+              and the network is small for its preparation (pr_ml doc 123, O1135)
  */
 
 #ifndef WIRECELLPYTORCH_TORCHTENSORSETSERVICE
@@ -42,7 +45,7 @@ namespace WireCell::Pytorch {
 
     /// The service's forward on a given module (exposed for tests).
     ITensorSet::pointer forward_tensorset(torch::jit::script::Module& module, const ITensorSet::pointer& in,
-                                          const torch::Device& dev);
+                                          const torch::Device& dev, bool optimize = true);
 
     class TorchTensorSetService : public Aux::Logger, public ITensorForward, public IConfigurable {
       public:
@@ -58,6 +61,7 @@ namespace WireCell::Pytorch {
         mutable torch::jit::script::Module m_module;
         TorchContext m_ctx;
         std::string m_model_path;
+        bool m_optimize{true};
     };
 }  // namespace WireCell::Pytorch
 

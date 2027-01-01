@@ -6,8 +6,11 @@
 #include "WireCellUtil/NamedFactory.h"
 #include "WireCellUtil/Persist.h"
 
+#include <torch/csrc/jit/runtime/graph_executor.h>
+
 #include <cstdint>
 #include <cstring>
+#include <optional>
 
 WIRECELL_FACTORY(TorchTensorSetService,
                  WireCell::Pytorch::TorchTensorSetService,
@@ -89,9 +92,11 @@ ITensor::vector Pytorch::ivalue_to_tensors(const torch::IValue& out)
 }
 
 ITensorSet::pointer Pytorch::forward_tensorset(torch::jit::script::Module& module, const ITensorSet::pointer& in,
-                                               const torch::Device& dev)
+                                               const torch::Device& dev, bool optimize)
 {
     torch::NoGradGuard no_grad;
+    std::optional<torch::jit::GraphOptimizerEnabledGuard> plain;    // untouched when optimize is true
+    if (!optimize) plain.emplace(false);
     auto args = tensorset_to_ivalues(in, dev);
     torch::IValue out = module.forward(args);
     auto tens = ivalue_to_tensors(out);
@@ -109,6 +114,7 @@ Configuration Pytorch::TorchTensorSetService::default_configuration() const
     Configuration cfg;
     cfg["model"] = "model.ts";
     cfg["device"] = "cpu";
+    cfg["optimize"] = m_optimize;
     return cfg;
 }
 
@@ -117,6 +123,7 @@ void Pytorch::TorchTensorSetService::configure(const WireCell::Configuration& cf
     auto dev = get<std::string>(cfg, "device", "cpu");
     auto sem = get<std::string>(cfg, "semaphore", "");
     m_ctx.connect(dev, sem);
+    m_optimize = get(cfg, "optimize", m_optimize);
 
     m_model_path = Persist::resolve(get<std::string>(cfg, "model", ""));
     if (m_model_path.empty()) {
@@ -139,7 +146,7 @@ ITensorSet::pointer Pytorch::TorchTensorSetService::forward(const ITensorSet::po
 {
     TorchSemaphore sem(m_ctx);
     try {
-        return forward_tensorset(m_module, in, m_ctx.device());
+        return forward_tensorset(m_module, in, m_ctx.device(), m_optimize);
     }
     catch (const std::runtime_error& err) {
         log->error("error running model \"{}\" on device \"{}\": {}", m_model_path, m_ctx.devname(), err.what());
