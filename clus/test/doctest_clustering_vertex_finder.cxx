@@ -191,6 +191,28 @@ TEST_CASE("clustering vertex finder: the candidate's group gets its start, a fit
     for (const std::string k : {"x", "y", "z", "score"}) CHECK(column<double>(e, k)[1] == 0);
 }
 
+TEST_CASE("clustering vertex finder: two candidates, a start for each")
+{
+    Event e, other;
+    auto first = e.live->get_track_fitting();
+    auto second = std::make_shared<TrackFitting>();
+    auto graph = std::make_shared<PR::Graph>();
+    second->add_graph(graph);
+    Event::add_line(*graph, *e.live->children()[1], 1002.5);
+    Event::add_line(*graph, *e.live->children()[0], 2.5);
+    second->set_main_cluster_id(6);
+    e.live->set_track_fitting("nu0", first);
+    e.live->set_track_fitting("nu1", second);
+    finder("two", networks())->visit(*e.ensemble);
+    CHECK(column<int>(e, "neutrino") == Ints{1, 1});
+    CHECK(column<int>(e, "found") == Ints{1, 1});
+    CHECK(std::abs(column<double>(e, "y")[0] - 2.5) < 0.1);
+    CHECK(std::abs(column<double>(e, "y")[1] - 1002.5) < 0.1);
+
+    finder("one", networks())->visit(*other.ensemble);    // and the first one's place is that of an event with it alone
+    for (const std::string k : {"x", "y", "z", "score"}) CHECK(column<double>(e, k)[0] == column<double>(other, k)[0]);
+}
+
 TEST_CASE("clustering vertex finder: nobody is asked")
 {
     upstream::calls = 0;

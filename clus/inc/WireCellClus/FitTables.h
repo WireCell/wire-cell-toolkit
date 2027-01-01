@@ -19,7 +19,8 @@ namespace WireCell::Clus::FitValues {
         std::vector<Member> members;
         std::vector<Profile> profiles;
     };
-    /// Segments of the fits "nu0", "nu1", ... or, without them, of the grouping's one fit.  No fit: no segments.
+    /// Segments of the fits "nu0", "nu1", ... or, without them, of the grouping's one fit.  No fit: no segments.  A cluster that several fits
+    /// hold is taken from the last of them, which also wrote the tables on it.
     Tables tables(Facade::Grouping& grouping);
 
 }  // namespace WireCell::Clus::FitValues

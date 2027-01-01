@@ -47,6 +47,17 @@ FitValues::Tables FitValues::tables(Facade::Grouping& grouping)
     }
     if (fits.empty()) fits.push_back(grouping.get_track_fitting());
 
+    // Several candidates: each fit holds every cluster (pr_external_all_clusters), and the numbers of its segments are its own.  A cluster is
+    // taken from the last fit that holds it: the tables on the clusters, which name segments, are written anew by every fit.
+    std::map<int, const TrackFitting*> fit_of;
+    for (const auto& tf : fits) {
+        const auto graph = tf ? tf->get_graph() : nullptr;
+        if (!graph) continue;
+        for (auto [e, end] = boost::edges(*graph); e != end; ++e) {
+            const auto seg = (*graph)[*e].segment;
+            if (seg && seg->cluster()) fit_of[seg->cluster()->get_cluster_id()] = tf.get();
+        }
+    }
     std::map<int64_t, Segment> segments;
     for (const auto& tf : fits) {
         const auto graph = tf ? tf->get_graph() : nullptr;
@@ -54,6 +65,7 @@ FitValues::Tables FitValues::tables(Facade::Grouping& grouping)
         for (auto [e, end] = boost::edges(*graph); e != end; ++e) {
             const auto seg = (*graph)[*e].segment;
             if (!seg || !seg->cluster() || seg->fits().empty() || seg->wcpts().empty()) continue;
+            if (fit_of.at(seg->cluster()->get_cluster_id()) != tf.get()) continue;
             const int64_t id = pr_segment_id(seg->cluster()->get_cluster_id(), static_cast<int>(seg->get_graph_index()), true);
             if (id < 0) continue;
             auto& s = segments[id];
