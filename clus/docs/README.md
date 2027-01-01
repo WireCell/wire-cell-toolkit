@@ -25,6 +25,7 @@ codebase. Start with the overview, then follow the links to each deep-dive docum
 | [inter_pieces.md](inter_pieces.md) | Pieces of an event and their numbers for the interaction network: `InterPieces`, pure functions, not called yet |
 | [fit_values.md](fit_values.md) | what the track fit says about a piece: the 32 fit numbers of the particle tree network (pr_ml doc 123, O1139) |
 | [second_pass.md](second_pass.md) | the second pass over the particle tree: parts, their numbers and rows, and the way back to the pieces (pr_ml doc 123, O1139) |
+| [inter_groups.md](inter_groups.md) | From pieces to interactions: links, bundles by time, grouping search: `InterGroups`, pure functions, not called yet |
 | [external_graph_builder.md](external_graph_builder.md) | From the network to the track fit: `ClusteringEgBuild`, the path of held track ends, which clusters are fitted |
 | [trajectory_tie.md](trajectory_tie.md) | Smoothing of the fitted path (`traj_tie_len_2nd`) |
 

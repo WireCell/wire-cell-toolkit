@@ -26,7 +26,7 @@ Links go to the 24 nearest large pieces of the volume (a line, or at least 1 % o
 The networks were trained with numbers of Python programs. They have to be the same here.
 
 - **The choice among places at equal distance.** Lines that meet share a point, and image points stand on a lattice, so a point often has two nearest neighbours at exactly the same distance. `Tree` takes the one that `scipy.spatial.cKDTree` takes, by repeating its way of building and searching. With the rule "the first of equal ones" 44 of 48 test events get other pieces.
-- This rests on the order that GNU's `std::nth_element` leaves behind. **The C++ standard does not fix it:** with another C++ library the ties can fall otherwise.
+- This rests on the order that GNU's `std::nth_element` leaves behind. **The C++ standard does not fix it:** with another C++ library the ties can fall otherwise. The unit test "among equally near places the tree takes the one that scipy takes" holds 5,852 such choices of scipy 1.14.1 and fails if the order is another one. Then the pieces can differ from those the networks were trained on: look at `Tree`, do not change the numbers of the test.
 - **The sums of charge and place** are added in the order of numpy, because the order of the pieces hangs on their last digit.
 - Distances across volumes are taken in y and z only, and no time of a cluster is used: the times are not known at this stage.
 - The values `lg_n_*` of kinds that the chain never fills are left out; `leftover_share` is always 0.
