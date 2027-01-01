@@ -294,7 +294,10 @@ namespace {
             auto& tree = m_tree[2 * b + flat];
             if (!tree) tree.emplace(points(b, flat));
             double d = kInf;
-            for (const auto& p : points(a, flat)) d = tree->nearer(p, d).second;
+            for (Point3 p : m_b[a].voxels) {
+                if (flat) p[0] = 0;
+                d = tree->nearer(p, d).second;
+            }
             return m_known[key] = d;
         }
 
@@ -1231,6 +1234,21 @@ std::vector<Parent> WireCell::Clus::InterPieces::possible_parents(const Pieces& 
             const Piece& p = pieces.pieces[c];
             if (p.line >= 0) path[c] = stretch(line.at(p.line)->points, through_float(p.arc[0]), through_float(p.arc[1]));
         }
+        struct Ball {
+            Point3 c{};
+            double r{0};
+        };
+        std::vector<Ball> ball;    // around the points of each piece of I; only to leave out pieces that cannot reach a window
+        for (size_t c : I) {
+            Ball b;
+            const auto& rows = pieces.pieces[c].points;
+            for (size_t i : rows) {
+                for (int k = 0; k < 3; ++k) b.c[k] += X[i][k] / rows.size();
+            }
+            for (size_t i : rows) b.r = std::max(b.r, norm(sub(X[i], b.c)));
+            b.r += 1e-3;
+            ball.push_back(b);
+        }
         using Seen = std::tuple<double, int>;                                     // distance, trunk
         using Behind = std::tuple<double, double, int>;                           // angle, distance, trunk
         std::map<size_t, std::map<size_t, Seen>> seen;                            // piece -> holder of a trunk
@@ -1247,13 +1265,19 @@ std::vector<Parent> WireCell::Clus::InterPieces::possible_parents(const Pieces& 
             if (!holder) continue;
             const size_t h = holder->second;
             const Point3 axis = unit(T.axis);
-            for (size_t c : I) {
+            for (size_t j = 0; j < I.size(); ++j) {
+                const size_t c = I[j];
                 if (c == h) continue;
+                const Point3 to = sub(ball[j].c, T.start);
+                const double far = norm(to), along = dot(to, axis);
+                if (far - ball[j].r > kWindowFar) continue;
+                // distance of the centre from the cone of 45 degrees: (across - along) / sqrt(2)
+                if (std::sqrt(std::max(far * far - along * along, 0.0)) - along > 1.4143 * ball[j].r) continue;
                 double best = kInf;
                 for (size_t i : pieces.pieces[c].points) {
                     const Point3 v = sub(X[i], T.start);
                     const double r = norm(v), al = dot(v, axis);
-                    if (!(r < best && r <= kWindowFar)) continue;
+                    if (!(r < best && r <= kWindowFar) || al < 0.7 * r) continue;    // cos 45 = .7071
                     const double angle = degrees(std::atan2(std::sqrt(std::max(r * r - al * al, 0.0)), al));
                     if (angle <= 30 || (angle <= 45 && r <= kWindowNear)) best = r;
                 }
@@ -1265,11 +1289,15 @@ std::vector<Parent> WireCell::Clus::InterPieces::possible_parents(const Pieces& 
             for (const auto& [c, P] : path) {
                 if (c == h) continue;
                 std::optional<Behind> best;
+                double cosine = -2;
                 for (const auto& p : P) {
                     const Point3 v = sub(T.start, p);
                     const double r = norm(v), al = dot(v, axis);
                     if (!(r <= kPointBack && (al > 0 || r <= kAtStart))) continue;
-                    const double angle = degrees(std::acos(std::clamp(al / std::max(r, 1e-9), -1.0, 1.0)));
+                    const double x = std::clamp(al / std::max(r, 1e-9), -1.0, 1.0);
+                    if (!(x > cosine)) continue;    // a smaller cosine has no smaller angle
+                    cosine = x;
+                    const double angle = degrees(std::acos(x));
                     if (!best || angle < std::get<0>(*best)) best = Behind{angle, r, static_cast<int>(t)};
                 }
                 if (!best) continue;
