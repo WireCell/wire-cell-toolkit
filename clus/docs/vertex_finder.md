@@ -26,7 +26,7 @@ off: no existing configuration names it, so no output changes.
 | `grouping` | `live` | |
 | `detector` | none | `sbnd`, `fdhd` or `fdvd` |
 | `first`, `second` | none | type:name of the two networks (`ITensorForward`) |
-| `ask` | `fitted` | which groups are asked: every group with a fitted vertex in one of its clusters; or `none`; or a list of group numbers |
+| `ask` | `candidate` | which groups are asked: the one that holds the main cluster of a neutrino candidate of the track fit; or `none`; or a list of group numbers |
 | `points` | `ia_points` | cloud on the clusters: x, y, z (mm, the frame of graph and fit), group |
 | `table` | `ia_starts` | the result |
 | `touch`, `digits`, `pcname`, `coords` | as `ClusteringVertexTracks` | the networks were trained with these |
@@ -37,7 +37,10 @@ The result is a cloud on the grouping, a row per group by rising number: `group`
 `nclusters`.  Without a found place x, y, z and score are 0.  An event that the networks cannot take (less than five points, a point outside the
 box) gives `found` = 0 and a line in the log.
 
-**`fitted` is a choice, not a part of the Python chain:** there the truth named the neutrino.  The job fits only what it took for the neutrino.
+**`candidate` is a choice, not a part of the Python chain:** there the truth named the neutrino's group.  In the job `TaggerCheckNeutrino` chooses
+candidates: of every flash in the beam window the longest main cluster without a cosmic tag.  It fits once per candidate and tells the fit whose it
+is (`TrackFitting::get_main_cluster_id`, in memory only).  The group that holds this cluster is asked, with the rows of this fit.  **That a
+cluster was fitted is no sign of a neutrino:** with `pr_external_all_clusters` all clusters with lines of the graph are fitted, cosmics too.
 
 ## What to know
 

@@ -601,6 +601,11 @@ namespace WireCell::Clus {
         void set_main_vertex(PR::VertexPtr v) { m_main_vertex = v; }
         PR::VertexPtr get_main_vertex() const { return m_main_vertex; }
 
+        /// Number (get_cluster_id) of the main cluster of the neutrino candidate that this fit was made for; -1: not told.  Kept in memory
+        /// for later components (pr_ml doc 123, ClusteringVertexFinder); the fit does not read it and no writer writes it.
+        void set_main_cluster_id(int id) { m_main_cluster_id = id; }
+        int get_main_cluster_id() const { return m_main_cluster_id; }
+
         /// Store / retrieve the full set of reconstructed showers.
         void set_showers(PR::IndexedShowerSet showers) { m_showers = std::move(showers); }
         const PR::IndexedShowerSet& get_showers() const { return m_showers; }
@@ -1608,6 +1613,7 @@ namespace WireCell::Clus {
 
         // Neutrino pattern-recognition results (set by TaggerCheckNeutrino)
         PR::VertexPtr        m_main_vertex{nullptr};
+        int                  m_main_cluster_id{-1};
         PR::IndexedShowerSet m_showers;
         // doc sbnd_xin/docs/pr/40 round 9 B2 -- see the accessor comment.
         std::set<int>        m_bridged_cluster_ids;

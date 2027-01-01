@@ -90,7 +90,7 @@ namespace {
         return c;
     }
 
-    /// Group 0: a track with a fit.  Group 2: a track that nobody fitted.  The last cluster has points without a group.
+    /// Group 0: the candidate's track, fitted.  Group 2: a cosmic, fitted too.  The last cluster has points without a group.
     struct Event {
         Points::node_t root;
         Ensemble* ensemble{nullptr};
@@ -99,19 +99,25 @@ namespace {
         {
             ensemble = root.value.facade<Ensemble>();
             live = &ensemble->make_grouping("live");
-            Cluster& seen = add_track(*live, 5, 2.5, 0);
-            add_track(*live, 6, 1002.5, 2);
+            Cluster& neutrino = add_track(*live, 5, 2.5, 0);
+            Cluster& cosmic = add_track(*live, 6, 1002.5, 2);
             add_track(*live, 7, -1002.5, -1);
             if (!fitted) return;
             auto graph = std::make_shared<PR::Graph>();
             auto fit = std::make_shared<TrackFitting>();
             fit->add_graph(graph);
             live->set_track_fitting(fit);
+            add_line(*graph, neutrino, 2.5);
+            add_line(*graph, cosmic, 1002.5);
+            fit->set_main_cluster_id(5);
+        }
+        static void add_line(PR::Graph& graph, Cluster& seen, double y)
+        {
             std::vector<PR::VertexPtr> ends;
             for (int i : {0, kPoints - 1}) {
                 auto v = std::make_shared<PR::Vertex>();
                 PR::Fit f;
-                f.point = on_track(2.5, i);
+                f.point = on_track(y, i);
                 f.dQ = 50000;
                 v->fit(f);
                 v->cluster(&seen);
@@ -122,7 +128,7 @@ namespace {
             std::vector<PR::WCPoint> way;
             for (int i = 0; i < kPoints; ++i) {
                 PR::Fit f;
-                f.point = on_track(2.5, i);
+                f.point = on_track(y, i);
                 f.dQ = 50000;
                 fits.push_back(f);
                 PR::WCPoint w;
@@ -132,7 +138,7 @@ namespace {
             s->cluster(&seen);
             s->wcpts(way);
             s->fits(fits);
-            PR::add_segment(*graph, s, ends[0], ends[1]);
+            PR::add_segment(graph, s, ends[0], ends[1]);
         }
     };
 
@@ -166,11 +172,11 @@ namespace {
     using Ints = std::vector<int>;
 }  // namespace
 
-TEST_CASE("clustering vertex finder: the group with a fit gets its start")
+TEST_CASE("clustering vertex finder: the candidate's group gets its start, a fitted cosmic none")
 {
     Event e;
     upstream::calls = 0;
-    finder("fitted", networks())->visit(*e.ensemble);
+    finder("candidate", networks())->visit(*e.ensemble);
     CHECK(upstream::calls > 4);    // four grids of the first network, then the boxes
     REQUIRE(e.live->has_pc("ia_starts"));
     CHECK(column<int>(e, "group") == Ints{0, 2});
@@ -196,9 +202,13 @@ TEST_CASE("clustering vertex finder: nobody is asked")
     CHECK(column<int>(e, "neutrino") == Ints{0, 0});
     CHECK(column<int>(e, "found") == Ints{0, 0});
 
-    Event without(false);    // "fitted", but there is no fit
+    Event without(false);    // no fit, so no candidate
     finder("nofit", networks())->visit(*without.ensemble);
     CHECK(column<int>(without, "neutrino") == Ints{0, 0});
+    Event untold;    // a fit that does not say for whom
+    untold.live->get_track_fitting()->set_main_cluster_id(-1);
+    finder("untold", networks())->visit(*untold.ensemble);
+    CHECK(column<int>(untold, "neutrino") == Ints{0, 0});
     CHECK(upstream::calls == 0);
 }
 
@@ -206,11 +216,16 @@ TEST_CASE("clustering vertex finder: a list of groups")
 {
     auto c = networks();
     c["ask"].append(2);
-    upstream::calls = 0;
     Event e;
     finder("list", c)->visit(*e.ensemble);
-    CHECK(column<int>(e, "neutrino") == Ints{0, 1});    // asked, but without a fit there is no start
-    CHECK(column<int>(e, "found") == Ints{0, 0});
+    CHECK(column<int>(e, "neutrino") == Ints{0, 1});
+    CHECK(column<int>(e, "found") == Ints{0, 1});
+    CHECK(std::abs(column<double>(e, "y")[1] - 1002.5) < 0.1);
+    upstream::calls = 0;
+    Event without(false);
+    finder("list2", c)->visit(*without.ensemble);
+    CHECK(column<int>(without, "neutrino") == Ints{0, 1});    // asked, but without a fit there is no start
+    CHECK(column<int>(without, "found") == Ints{0, 0});
     CHECK(upstream::calls == 0);
 }
 
@@ -232,7 +247,7 @@ TEST_CASE("clustering vertex finder: what it refuses")
     refused("detector", "pdhd");
     refused("first", "");
     refused("second", "");
-    refused("ask", "all");
+    refused("ask", "fitted");
     refused("digits", 18);
     refused("coords", Configuration(Json::arrayValue));
 }

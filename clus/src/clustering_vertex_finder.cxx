@@ -11,8 +11,10 @@
 //   group, neutrino (1: was asked), found, x, y, z (mm, the frame of the graph and the fit), score, nclusters
 // Without a found place x, y, z and score are 0.
 //
-// Which group is a neutrino: "ask".  "fitted": every group with a fitted vertex in one of its clusters; the job fits only what it took for
-// the neutrino.  A list of numbers: these (for tests).  "none": nobody is asked, every row says not found (detectors without these networks).
+// Which group is a neutrino's: "ask".  "candidate": the track fit is made for a neutrino candidate, whose main cluster TaggerCheckNeutrino
+// chose (flash in the beam window, no cosmic tag, the longest); the group that holds this cluster is asked, with the rows of this fit.  That a
+// cluster was fitted says nothing: with pr_external_all_clusters the cosmics are fitted, too.  A list of numbers: these (for tests), with the
+// rows of the first fit.  "none": nobody is asked, every row says not found (detectors without these networks).
 //
 // A NEW component: absent from every existing pipeline => no output changes unless a config names it.  It changes nothing in the event but for
 // its table.  Deterministic: clusters, points and rows of the fit in the order of ClusteringVertexTracks.
@@ -70,7 +72,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         cfg["grouping"] = m_grouping;
         cfg["points"] = m_points;
         cfg["table"] = m_table;
-        cfg["ask"] = "fitted";
+        cfg["ask"] = "candidate";
         cfg["touch"] = m_touch;
         cfg["digits"] = m_digits;
         cfg["pcname"] = m_scope.pcname;
@@ -81,7 +83,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
     // grouping   name of the grouping
     // detector   sbnd, fdhd or fdvd: the numbers the networks were trained with (VertexFinder::detector)
     // first, second  type:name of the two networks, each an ITensorForward; needed unless ask is "none"
-    // ask        "fitted" (default), "none" or a list of group numbers
+    // ask        "candidate" (default), "none" or a list of group numbers
     // points     name of the clusters' cloud with the image points: x, y, z (mm, corrected) and group; default "ia_points"
     // table      name of the result on the grouping; default "ia_starts"
     // touch, digits, pcname, coords   as for ClusteringVertexTracks; the networks were trained with the defaults
@@ -98,13 +100,13 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         if (m_scope.coords.size() != 3) raise<ValueError>("ClusteringVertexFinder: coords needs three names");
         const auto ask = cfg["ask"];
         m_list.clear();
-        m_ask = Ask::kFitted;
+        m_ask = Ask::kCandidate;
         if (ask.isArray()) {
             m_ask = Ask::kList;
             for (const auto& g : ask) m_list.insert(g.asInt());
         }
         else if (ask.isString() && ask.asString() == "none") m_ask = Ask::kNone;
-        else if (!ask.isNull() && !(ask.isString() && ask.asString() == "fitted")) raise<ValueError>("ClusteringVertexFinder: ask is \"fitted\", \"none\" or a list of groups");
+        else if (!ask.isNull() && !(ask.isString() && ask.asString() == "candidate")) raise<ValueError>("ClusteringVertexFinder: ask is \"candidate\", \"none\" or a list of groups");
         if (m_ask == Ask::kNone) return;
         m_detector = VertexFinder::detector(get<std::string>(cfg, "detector", ""));
         const auto first = get<std::string>(cfg, "first", ""), second = get<std::string>(cfg, "second", "");
@@ -130,23 +132,24 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         std::set<int> groups(group.begin(), group.end());
         groups.erase(groups.begin(), groups.lower_bound(0));
 
-        const auto fit = fit_rows(grouping);
+        const auto fits = fit_rows(grouping);
         const auto image = image_points(grouping);
         const auto clusters = VertexTracks::clusters_of_groups(image.points, image.cluster, points, group);
-        std::set<int> with_vertex;    // clusters
-        for (const auto& [id, r] : fit) {
-            if (r.vertex) with_vertex.insert(id);
-        }
 
         std::map<std::string, std::vector<int>> whole;
         std::map<std::string, std::vector<double>> number;
         for (const int g : groups) {
             const auto it = clusters.find(g);
             const std::set<int> own = it == clusters.end() ? std::set<int>{} : std::set<int>(it->second.begin(), it->second.end());
-            const bool fitted = std::any_of(own.begin(), own.end(), [&](int c) { return with_vertex.count(c) > 0; });
-            const bool ask = m_ask == Ask::kFitted ? fitted : m_ask == Ask::kList && m_list.count(g);
+            const FitOf* fit = nullptr;    // the one to take the rows from
+            if (m_ask == Ask::kCandidate) {
+                const auto f = std::find_if(fits.begin(), fits.end(), [&](const FitOf& x) { return own.count(x.main_cluster) > 0; });
+                if (f != fits.end()) fit = &*f;
+            }
+            const bool ask = fit || (m_ask == Ask::kList && m_list.count(g));
+            if (ask && !fit && !fits.empty()) fit = &fits.front();
             VertexFinder::Place place;
-            const bool found = ask && fitted && find(g, own, fit, image, place);
+            const bool found = fit && has_vertex(fit->rows, own) && find(g, own, fit->rows, image, place);
             whole["group"].push_back(g);
             whole["neutrino"].push_back(ask);
             whole["found"].push_back(found);
@@ -164,12 +167,20 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
     using Point3 = VertexTracks::Point3;
     using Point3f = VertexTracks::Point3f;
     using FitRows = std::vector<std::pair<int, VertexTracks::FitRow>>;    // cluster, row
+    struct FitOf {
+        int main_cluster{-1};    // of the candidate that the fit was made for
+        FitRows rows;
+    };
+    static bool has_vertex(const FitRows& fit, const std::set<int>& own)
+    {
+        return std::any_of(fit.begin(), fit.end(), [&](const auto& r) { return r.second.vertex && own.count(r.first); });
+    }
     struct Image {
         std::vector<Point3> points;    // cm
         std::vector<double> q;
         std::vector<int> cluster;
     };
-    enum class Ask { kFitted, kList, kNone };
+    enum class Ask { kCandidate, kList, kNone };
 
     static Point3 in_cm(const Point& p) { return {p.x() / units::cm, p.y() / units::cm, p.z() / units::cm}; }
 
@@ -201,8 +212,8 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
 
     static VertexTracks::FitRow row_of(const PR::Fit& f, bool vertex) { return {in_cm(f.point), f.dQ * 0.1 - 1000.0, vertex}; }
 
-    // The rows of the fit file (T_rec_charge), in its order: see SbndPrMagnifyTrackingVisitor and PdvdPrMagnifyTrackingVisitor in root.
-    static FitRows fit_rows(Grouping& grouping)
+    // For every fit the rows that it has in the fit file (T_rec_charge), in their order: see SbndPrMagnifyTrackingVisitor and PdvdPrMagnifyTrackingVisitor in root.
+    static std::vector<FitOf> fit_rows(Grouping& grouping)
     {
         std::vector<std::shared_ptr<TrackFitting>> fits;
         for (int i = 0;; ++i) {
@@ -213,10 +224,12 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         if (fits.empty()) fits.push_back(grouping.get_track_fitting());
 
         const auto key = [](const PR::Fit& f) { return std::make_tuple(f.point.x(), f.point.y(), f.point.z()); };
-        FitRows out;
+        std::vector<FitOf> all;
         for (const auto& tf : fits) {
             const auto graph = tf ? tf->get_graph() : nullptr;
             if (!graph) continue;
+            all.push_back({tf->get_main_cluster_id(), {}});
+            auto& out = all.back().rows;
             struct Parts {
                 std::vector<PR::VertexPtr> vertices;
                 std::vector<PR::SegmentPtr> segments;
@@ -249,7 +262,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
                 }
             }
         }
-        return out;
+        return all;
     }
 
     double rounded(double v) const
@@ -381,7 +394,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
     }
 
     std::string m_grouping{"live"}, m_points{"ia_points"}, m_table{"ia_starts"};
-    Ask m_ask{Ask::kFitted};
+    Ask m_ask{Ask::kCandidate};
     std::set<int> m_list;
     VertexFinder::Detector m_detector;
     ITensorForward::pointer m_first, m_second;

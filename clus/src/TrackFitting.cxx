@@ -766,6 +766,7 @@ void TrackFitting::reset_for_new_event(){
     // previous event's copy in place for a consumer to read as its own.  The
     // shower/vertex handles additionally point into the destroyed event tree.
     m_main_vertex = nullptr;
+    m_main_cluster_id = -1;
     m_showers.clear();
     m_pi0_showers.clear();
     m_map_shower_pio_id.clear();

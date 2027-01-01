@@ -4049,6 +4049,7 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
                 }
             }
             track_fitter->assemble_fitted_charge_2d();
+            track_fitter->set_main_cluster_id(main_cluster->get_cluster_id());    // pr_ml doc 123: in memory only
             if (nu_index == 0) grouping.set_track_fitting(track_fitter);
             if (m_nu_per_bundle) grouping.set_track_fitting("nu" + std::to_string(nu_index), track_fitter);
             SPDLOG_LOGGER_INFO(log, "TaggerCheckNeutrino: pr_fit_only = \"{}\": candidate {} main cluster {} fitted; later stages skipped",
@@ -4936,6 +4937,7 @@ void TaggerCheckNeutrino::visit(Ensemble& ensemble) const
         // sink, the BDT scorers, tagger_output) is byte-identical in legacy
         // mode, where there is exactly one.  Per-bundle consumers walk the
         // "nu<i>" named slots until one comes back null.
+        track_fitter->set_main_cluster_id(main_cluster->get_cluster_id());    // pr_ml doc 123: in memory only
         if (nu_index == 0) grouping.set_track_fitting(track_fitter);
         if (m_nu_per_bundle) {
             grouping.set_track_fitting("nu" + std::to_string(nu_index), track_fitter);
