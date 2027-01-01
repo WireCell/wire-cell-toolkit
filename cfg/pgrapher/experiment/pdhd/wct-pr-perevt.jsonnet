@@ -256,6 +256,12 @@ function(
     // pr_ml doc 117: settings of the step 'eg_build' and of the fit of its graph: { graph:, ... }, see pgrapher/common/eg_build.jsonnet.
     // Used only when pipeline_names holds 'eg_build' => byte-identical config otherwise.
     eg_build = null,
+    // pr_ml doc 123: settings of the steps 'interactions' (after 'eg_build'): { links:, ... }; 'particle_tree' (after 'tagger_check_neutrino', before
+    // 'tracking_visitor'): { fallback:, first:, second:, ... }; 'stopping_muons' (after 'particle_tree'): { arrivals:, ... }.  See the files of these names
+    // in pgrapher/common.  Each is used only when pipeline_names holds its name => byte-identical config otherwise.
+    interactions = null,
+    particle_tree = null,
+    stopping_muons = null,
     image_deghost_truth_depos = '',
     image_deghost_truth_time_offset_us = 0,
     image_deghost_truth_speed_mmus = null,
@@ -4292,6 +4298,7 @@ function(
                              image_deghost_t0_split=image_deghost_t0_split,   // pr_ml doc 32 sec B.4
                              mlpr=mlpr,   // pr_ml doc 109
                              eg_build=eg_build,   // pr_ml doc 117
+                             interactions=interactions, particle_tree=particle_tree, stopping_muons=stopping_muons,   // pr_ml doc 123
                              mip_dqdx_median=mip_dqdx_median,
                              pipeline_names=pipeline_names,
                              stm_michel_knobs=stm_michel_knobs + stm_michel_extra,   // doc pdhd/03; + doc pdvd/51 override bag

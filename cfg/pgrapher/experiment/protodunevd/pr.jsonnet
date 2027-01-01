@@ -40,6 +40,9 @@ local g = import 'pgraph.jsonnet';
 local clus = import 'pgrapher/common/clus.jsonnet';
 local mlpr_lib = import 'pgrapher/common/mlpr.jsonnet';  // pr_ml doc 109
 local eg_lib = import 'pgrapher/common/eg_build.jsonnet';  // pr_ml doc 117
+local ia_lib = import 'pgrapher/common/interactions.jsonnet';  // pr_ml doc 123
+local pt_lib = import 'pgrapher/common/particle_tree.jsonnet';  // pr_ml doc 123
+local sm_lib = import 'pgrapher/common/stopping_muons.jsonnet';  // pr_ml doc 123
 local clus_mod = import 'pgrapher/experiment/protodunevd/clus.jsonnet';
 // doc pdvd/41 sec 9: the MEASURED curved (space-charge) fiducial surface.  Used
 // only when the curved_fv knob below is on; the file is otherwise inert.
@@ -729,6 +732,12 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
               // pr_ml doc 117: settings of the step "eg_build" (graph file from the network's pieces) and of the fit of that graph, see
               // pgrapher/common/eg_build.jsonnet.  Used only when pipeline_names holds "eg_build" => byte-identical config otherwise.
               eg_build=null,
+              // pr_ml doc 123: settings of the steps "interactions" (a group per interaction for every image point, after eg_build), "particle_tree" (what
+              // every piece hangs from, after the track fit) and "stopping_muons" (the calibration's muons, after particle_tree); see the files of these
+              // names in pgrapher/common.  Each is used only when pipeline_names holds its name => byte-identical config otherwise.
+              interactions=null,
+              particle_tree=null,
+              stopping_muons=null,
               // nu_skip_cosmic: tagger_check_neutrino skips in-window mains
               // already tagged cosmic upstream (flag_TGM, flag_STM, or Q/L
               // lm_flag>0), so neutrino PR runs only on untagged nu candidates.
@@ -1697,6 +1706,9 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
             no_flash_t0: mlpr_lib.no_flash_t0('pr'),
             mlpr: mlpr_lib.step('pdvd', dv, mlpr),
             eg_build: eg_lib.step(eg_build, det='pdvd'),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
+            interactions: ia_lib.step('pdvd', interactions, graph=if eg_build == null then '' else std.get(eg_build, 'graph', '')),   // pr_ml doc 123: after 'eg_build'
+            particle_tree: pt_lib.step('pdvd', particle_tree, graph=if eg_build == null then '' else std.get(eg_build, 'graph', '')),   // pr_ml doc 123: after the track fit, before its writer
+            stopping_muons: sm_lib.step('pdvd', stopping_muons),   // pr_ml doc 123: after 'particle_tree', before the fit's writer
             switch_scope: cm_old.switch_scope(),
             // doc pdvd/125: replace the blobs of the beam bundle's clusters by the
             // deghosting cascade's cells (grouping 'deghost').  Same window keys

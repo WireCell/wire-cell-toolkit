@@ -12,6 +12,9 @@
 // 'tracking_visitor'] with eg_build={ graph: '<file to write>' } (more keys in pgrapher/common/eg_build.jsonnet) and trackfitting_config,
 // pdhd_track_fitting_ext_graph_sim.json of this folder for simulated events, ..._data.json for data (the detector's own diffusion and widths, Xin's
 // O787); no default, and the wrong one of the two is refused.
+// Interactions, particle tree and stopping muons (pr_ml doc 123): 'interactions' after 'eg_build', 'particle_tree' and then 'stopping_muons' after
+// 'tagger_check_neutrino' and before 'tracking_visitor', with interactions={ links: [...] }, particle_tree={ fallback:, first:, second: } and
+// stopping_muons={ arrivals: 'sim' } (the files of these names in pgrapher/common).
 // steady  true (default): the steady rules of network, graph builder and track fit (Xin's O821).  false: those rules off (the whole state before 24 December 2026 also needs eg_build={..., ends:'', bodies:'', branches:'', core:'', end_charge:''})
 // A new file: no existing job changes.
 //
@@ -21,7 +24,7 @@ local mlpr = import 'pgrapher/common/mlpr.jsonnet';
 local job = import 'pgrapher/experiment/pdhd/wct-pr-perevt.jsonnet';
 local own = mlpr.images.pdhd;
 function(input, image, model, pairs, reality, output_dir='.', run=0, subrun=0, event=0, trigger_offset_us, readout_window_ticks=6000,
-         device='cpu', seed_text='', dump='', save_tensors='', eg_build=null, trackfitting_config='', steady=true,
+         device='cpu', seed_text='', dump='', save_tensors='', eg_build=null, interactions=null, particle_tree=null, stopping_muons=null, trackfitting_config='', steady=true,
          pipeline_names=['no_flash_t0', 'switch_scope', 'flag_mains', 'unmerge_assoc', 'image_deghost', 'steiner', 'mlpr'])
     assert reality == 'data' || reality == 'sim' : "reality is 'data' or 'sim'";
     assert !std.member(pipeline_names, 'eg_build') || trackfitting_config != '' : 'eg_build: give trackfitting_config, the settings of the track fit';
@@ -29,6 +32,7 @@ function(input, image, model, pairs, reality, output_dir='.', run=0, subrun=0, e
     assert image != '' : 'image: the folder of the second imaging is needed';
     job(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=pipeline_names, save_tensors=save_tensors,
         trigger_offset_us=trigger_offset_us, readout_window_ticks=readout_window_ticks,
+        interactions=interactions, particle_tree=particle_tree, stopping_muons=stopping_muons,
         eg_build=if eg_build == null then null else { steady: steady } + eg_build, trackfitting_config=if trackfitting_config == '' then 'pgrapher/experiment/pdhd/pdhd_track_fitting.json' else trackfitting_config,
         mlpr={ model: model, pairs: pairs, device: device, seed_text: seed_text, dump: dump, lifetime_correction: reality == 'sim', fixed_grid: steady, steady_pieces: steady },
         image_deghost_dir=image, image_deghost_select='all', image_deghost_fill_cluster_t0=true, image_deghost_strip_t0cor_leftover=true,

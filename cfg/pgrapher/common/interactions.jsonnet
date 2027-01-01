@@ -13,7 +13,8 @@
 // The numbers belong to the networks' training and are those of its Python chain (geometry.json of pr_ml doc 123); do not take them from elsewhere:
 //   volumes       anode, cathode and drift direction (+1: the cathode lies at larger x), and the faces [apa, face] of its anode.  The order counts
 //   past_cathode  longest drift beyond the cathode inside the readout window; not given where there is no such end
-//   strictness    fixed for each detector; not settled for ProtoDUNE, which therefore has no entry (O1131)
+//   strictness    fixed for each detector.  ProtoDUNE: 0, the value of the stored counts on events these networks did not train on (pr_ml doc 92,
+//                 entry R, addition 53); A PROPOSAL, Xin decides with the count of the entry points.  Only simulation with true times was counted
 local wc = import 'wirecell.jsonnet';
 {
     local both(n, face) = [[a, face] for a in std.range(0, n - 1)],
@@ -32,6 +33,19 @@ local wc = import 'wirecell.jsonnet';
         fdvd: {
             strictness: 0.75,
             volumes: [{ anode_x: 3234.2999999999997 * wc.mm, cathode_x: -3250.0 * wc.mm, drift_sign: -1, faces: both(112, 0) }],
+        },
+        pdhd: {
+            strictness: 0.0,
+            volumes: [{ anode_x: -3520.945 * wc.mm, cathode_x: -1.587500000000091 * wc.mm, drift_sign: 1, faces: [[0, 0], [2, 0]] },
+                      { anode_x: 3520.945 * wc.mm, cathode_x: 1.587500000000091 * wc.mm, drift_sign: -1, faces: [[1, 1], [3, 1]] }],
+            past_cathode: 1174.3515380859371 * wc.mm,
+        },
+        pdvd: {
+            strictness: 0.0,
+            local both_faces(first) = [[a, f] for a in std.range(first, first + 3) for f in [0, 1]],
+            volumes: [{ anode_x: -3399.1 * wc.mm, cathode_x: -30.0 * wc.mm, drift_sign: 1, faces: both_faces(0) },
+                      { anode_x: 3399.1 * wc.mm, cathode_x: 30.0 * wc.mm, drift_sign: -1, faces: both_faces(4) }],
+            past_cathode: 1317.298461914063 * wc.mm,
         },
     },
 

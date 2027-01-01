@@ -13,6 +13,9 @@
 // 'tracking_visitor'] with eg_build={ graph: '<file to write>' } (more keys in pgrapher/common/eg_build.jsonnet) and trackfitting_config,
 // pdvd_track_fitting_ext_graph_sim.json of this folder for simulated events, ..._data.json for data (the detector's own diffusion and widths, Xin's
 // O787); no default, and the wrong one of the two is refused.
+// Interactions, particle tree and stopping muons (pr_ml doc 123): 'interactions' after 'eg_build', 'particle_tree' and then 'stopping_muons' after
+// 'tagger_check_neutrino' and before 'tracking_visitor', with interactions={ links: [...] }, particle_tree={ fallback:, first:, second: } and
+// stopping_muons={ arrivals: 'sim' } (the files of these names in pgrapher/common).
 // steady  true (default): the steady rules of network, graph builder and track fit (Xin's O821).  false: those rules off (the whole state before 24 December 2026 also needs eg_build={..., ends:'', bodies:'', branches:'', core:'', end_charge:''})
 // A new file: no existing job changes.
 //
@@ -23,7 +26,7 @@ local job = import 'pgrapher/experiment/protodunevd/wct-pr-perevt.jsonnet';
 local own = mlpr.images.pdvd;
 function(input, image, model, pairs, reality, output_dir='.', run=0, subrun=0, event=0, trigger_offset_bot_us, trigger_offset_top_us, drift_speed_mmus,
          readout_window_ticks=10000, stepped_center_fallback=false,
-         device='cpu', seed_text='', dump='', save_tensors='', eg_build=null, trackfitting_config='', steady=true,
+         device='cpu', seed_text='', dump='', save_tensors='', eg_build=null, interactions=null, particle_tree=null, stopping_muons=null, trackfitting_config='', steady=true,
          pipeline_names=['no_flash_t0', 'switch_scope', 'flag_mains', 'unmerge_assoc', 'image_deghost', 'steiner', 'mlpr'])
     assert reality == 'data' || reality == 'sim' : "reality is 'data' or 'sim'";
     assert !std.member(pipeline_names, 'eg_build') || trackfitting_config != '' : 'eg_build: give trackfitting_config, the settings of the track fit';
@@ -33,6 +36,7 @@ function(input, image, model, pairs, reality, output_dir='.', run=0, subrun=0, e
         trigger_offset_bot_us=trigger_offset_bot_us, trigger_offset_top_us=trigger_offset_top_us, drift_speed_bot_mmus=drift_speed_mmus,
         drift_speed_top_mmus=drift_speed_mmus, readout_window_ticks=readout_window_ticks, stepped_center_fallback=stepped_center_fallback,
         retile_deghost_scope='all', steiner_ctpc_3d_support_cm=0,
+        interactions=interactions, particle_tree=particle_tree, stopping_muons=stopping_muons,
         eg_build=if eg_build == null then null else { steady: steady } + eg_build, trackfitting_config=if trackfitting_config == '' then 'pgrapher/experiment/protodunevd/pdvd_track_fitting.json' else trackfitting_config,
         mlpr={ model: model, pairs: pairs, device: device, seed_text: seed_text, dump: dump, lifetime_correction: reality == 'sim', fixed_grid: steady, steady_pieces: steady },
         image_deghost_dir=image, image_deghost_select='all', image_deghost_fill_cluster_t0=true, image_deghost_strip_t0cor_leftover=true,

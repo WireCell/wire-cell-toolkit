@@ -50,4 +50,5 @@ void Root::write_particle_trees(TFile* output_tf, const Clus::Facade::Grouping& 
 {
     write_table(output_tf, grouping, "pf_pieces", "T_particle_tree");
     write_table(output_tf, grouping, "ia_starts", "T_particle_start");
+    write_table(output_tf, grouping, "stopping_muons", "T_stopping_muons");
 }

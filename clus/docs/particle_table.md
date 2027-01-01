@@ -21,7 +21,7 @@ row i is piece i.
 either tree.  Nothing is stored then.
 
 **In the ROOT file:** `write_particle_trees` writes `T_particle_tree` (a row per piece, the columns above) and `T_particle_start` (a row per
-interaction, the columns of `ia_starts`, see [vertex_finder.md](vertex_finder.md)).  The two tracking writers (`SbndPrMagnifyTrackingVisitor`,
+interaction, the columns of `ia_starts`, see [vertex_finder.md](vertex_finder.md)), and `T_stopping_muons` if [stopping_muons.md](stopping_muons.md) ran.  The two tracking writers (`SbndPrMagnifyTrackingVisitor`,
 `PdvdPrMagnifyTrackingVisitor`) call it at their end.  Without the clouds it writes nothing, so a job without the new components keeps its file.
 
 ## Repro
