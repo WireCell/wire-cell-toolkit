@@ -2,6 +2,7 @@
 // upstream cell for the start.  Which groups are asked, what stands in the table, units, refusals.
 #include "WireCellAux/SimpleTensor.h"
 #include "WireCellAux/SimpleTensorSet.h"
+#include "WireCellClus/ClusteringFuncs.h"
 #include "WireCellClus/Facade.h"
 #include "WireCellClus/IEnsembleVisitor.h"
 #include "WireCellClus/PRGraph.h"
@@ -213,6 +214,37 @@ TEST_CASE("clustering vertex finder: two candidates, a start for each")
     for (const std::string k : {"x", "y", "z", "score"}) CHECK(column<double>(e, k)[0] == column<double>(other, k)[0]);
 }
 
+TEST_CASE("clustering vertex finder: a second neutrino in the candidate's flash")
+{
+    auto c = networks();
+    c["ask"] = "bundle";
+    c["min_charge"] = 1000;
+    // the second group: its flash, its charge, and whether it has a cosmic tag
+    const auto second = [&](int flash, double charge, const std::string& tag) {
+        Event e;
+        auto clusters = e.live->children();
+        for (auto* x : clusters) x->set_scalar<int>("matched_flash_gid", 3);
+        clusters[1]->set_scalar<int>("matched_flash_gid", flash);
+        if (!tag.empty()) clusters[1]->set_flag(tag);
+        e.live->local_pcs()["ia_pieces"] = Dataset({{"group", Array(Ints{0, 2, 2})}, {"q", Array(std::vector<double>{500, charge / 2, charge / 2})}});
+        finder("bundle", c)->visit(*e.ensemble);
+        CHECK(column<int>(e, "neutrino")[0] == 1);    // the candidate's, however small
+        CHECK(column<int>(e, "found")[0] == 1);
+        CHECK(column<int>(e, "found")[1] == column<int>(e, "neutrino")[1]);
+        return column<int>(e, "neutrino")[1];
+    };
+    CHECK(second(3, 5000, "") == 1);
+    CHECK(second(3, 1000, "") == 1);
+    CHECK(second(3, 999, "") == 0);             // a small fragment
+    CHECK(second(4, 5000, "") == 0);            // another flash
+    CHECK(second(-1, 5000, "") == 0);           // no flash
+    CHECK(second(3, 5000, Flags::TGM) == 0);    // cosmic
+    CHECK(second(3, 5000, Flags::STM) == 0);
+
+    Event e;    // no table with the charges
+    CHECK_THROWS_AS(finder("bundle2", c)->visit(*e.ensemble), ValueError);
+}
+
 TEST_CASE("clustering vertex finder: nobody is asked")
 {
     upstream::calls = 0;
@@ -270,6 +302,7 @@ TEST_CASE("clustering vertex finder: what it refuses")
     refused("first", "");
     refused("second", "");
     refused("ask", "fitted");
+    refused("ask", "bundle");    // without min_charge
     refused("digits", 18);
     refused("coords", Configuration(Json::arrayValue));
 }

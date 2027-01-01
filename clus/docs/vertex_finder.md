@@ -26,7 +26,9 @@ off: no existing configuration names it, so no output changes.
 | `grouping` | `live` | |
 | `detector` | none | `sbnd`, `fdhd` or `fdvd` |
 | `first`, `second` | none | type:name of the two networks (`ITensorForward`) |
-| `ask` | `candidate` | which groups are asked: the one that holds the main cluster of a neutrino candidate of the track fit; or `none`; or a list of group numbers |
+| `ask` | `candidate` | which groups are asked: the one that holds the main cluster of a neutrino candidate of the track fit; with `bundle` further ones of its flash (below); `none`; or a list of group numbers |
+| `min_charge` | none | smallest charge (electrons) of a further group; `bundle` does not run without it |
+| `pieces` | `ia_pieces` | the grouping's table with group and charge of the pieces, read for `bundle` only |
 | `points` | `ia_points` | cloud on the clusters: x, y, z (mm, the frame of graph and fit), group |
 | `table` | `ia_starts` | the result |
 | `touch`, `digits`, `pcname`, `coords` | as `ClusteringVertexTracks` | the networks were trained with these |
@@ -41,6 +43,11 @@ box) gives `found` = 0 and a line in the log.
 candidates: of every flash in the beam window the longest main cluster without a cosmic tag.  It fits once per candidate and tells the fit whose it
 is (`TrackFitting::get_main_cluster_id`, in memory only).  The group that holds this cluster is asked, with the rows of this fit.  **That a
 cluster was fitted is no sign of a neutrino:** with `pr_external_all_clusters` all clusters with lines of the graph are fitted, cosmics too.
+
+**`bundle` (Xin's O1146), for two neutrinos in one flash:** beside the candidate's group every other group is asked that has a cluster of the candidate's
+flash (`matched_flash_gid`), no cluster with a cosmic tag (through-going or stopping muon) and at least `min_charge`.  A group can hold two flashes;
+one of them is enough.  The tags exist only if the taggers run in the same job before the fit.  A neutrino split into two groups gets a second,
+false start if its smaller part has enough charge: that is what `min_charge` is for.
 
 ## What to know
 

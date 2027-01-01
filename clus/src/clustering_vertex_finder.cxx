@@ -13,7 +13,9 @@
 //
 // Which group is a neutrino's: "ask".  "candidate": the track fit is made for a neutrino candidate, whose main cluster TaggerCheckNeutrino
 // chose (flash in the beam window, no cosmic tag, the longest); the group that holds this cluster is asked, with the rows of this fit.  That a
-// cluster was fitted says nothing: with pr_external_all_clusters the cosmics are fitted, too.  A list of numbers: these (for tests), with the
+// cluster was fitted says nothing: with pr_external_all_clusters the cosmics are fitted, too.  "bundle" (Xin's O1146, for two neutrinos in one
+// flash): the candidates' groups, and with them every other group that has a cluster of a candidate's flash, no cluster with a cosmic tag, and at
+// least min_charge electrons; asked with the rows of this candidate's fit.  A list of numbers: these (for tests), with the
 // rows of the first fit.  "none": nobody is asked, every row says not found (detectors without these networks).
 //
 // A NEW component: absent from every existing pipeline => no output changes unless a config names it.  It changes nothing in the event but for
@@ -72,6 +74,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         cfg["grouping"] = m_grouping;
         cfg["points"] = m_points;
         cfg["table"] = m_table;
+        cfg["pieces"] = m_pieces;
         cfg["ask"] = "candidate";
         cfg["touch"] = m_touch;
         cfg["digits"] = m_digits;
@@ -83,7 +86,9 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
     // grouping   name of the grouping
     // detector   sbnd, fdhd or fdvd: the numbers the networks were trained with (VertexFinder::detector)
     // first, second  type:name of the two networks, each an ITensorForward; needed unless ask is "none"
-    // ask        "candidate" (default), "none" or a list of group numbers
+    // ask        "candidate" (default), "bundle", "none" or a list of group numbers
+    // min_charge smallest charge of a further group, electrons; needed for "bundle", which has no default for it
+    // pieces     name of the grouping's table with the charge of the pieces: group and q; read for "bundle" only; default "ia_pieces"
     // points     name of the clusters' cloud with the image points: x, y, z (mm, corrected) and group; default "ia_points"
     // table      name of the result on the grouping; default "ia_starts"
     // touch, digits, pcname, coords   as for ClusteringVertexTracks; the networks were trained with the defaults
@@ -92,6 +97,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         m_grouping = get(cfg, "grouping", m_grouping);
         m_points = get(cfg, "points", m_points);
         m_table = get(cfg, "table", m_table);
+        m_pieces = get(cfg, "pieces", m_pieces);
         m_touch = get(cfg, "touch", m_touch);
         m_digits = get(cfg, "digits", m_digits);
         m_scope.pcname = get(cfg, "pcname", m_scope.pcname);
@@ -106,7 +112,12 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
             for (const auto& g : ask) m_list.insert(g.asInt());
         }
         else if (ask.isString() && ask.asString() == "none") m_ask = Ask::kNone;
-        else if (!ask.isNull() && !(ask.isString() && ask.asString() == "candidate")) raise<ValueError>("ClusteringVertexFinder: ask is \"candidate\", \"none\" or a list of groups");
+        else if (ask.isString() && ask.asString() == "bundle") {
+            m_ask = Ask::kBundle;
+            if (!cfg["min_charge"].isNumeric() || cfg["min_charge"].asDouble() < 0) raise<ValueError>("ClusteringVertexFinder: \"bundle\" needs min_charge, in electrons");
+            m_min_charge = cfg["min_charge"].asDouble();
+        }
+        else if (!ask.isNull() && !(ask.isString() && ask.asString() == "candidate")) raise<ValueError>("ClusteringVertexFinder: ask is \"candidate\", \"bundle\", \"none\" or a list of groups");
         if (m_ask == Ask::kNone) return;
         m_detector = VertexFinder::detector(get<std::string>(cfg, "detector", ""));
         const auto first = get<std::string>(cfg, "first", ""), second = get<std::string>(cfg, "second", "");
@@ -136,16 +147,19 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         const auto image = image_points(grouping);
         const auto clusters = VertexTracks::clusters_of_groups(image.points, image.cluster, points, group);
 
+        const auto charge = m_ask == Ask::kBundle ? charge_of_groups(grouping) : std::map<int, double>{};
+
         std::map<std::string, std::vector<int>> whole;
         std::map<std::string, std::vector<double>> number;
         for (const int g : groups) {
             const auto it = clusters.find(g);
             const std::set<int> own = it == clusters.end() ? std::set<int>{} : std::set<int>(it->second.begin(), it->second.end());
             const FitOf* fit = nullptr;    // the one to take the rows from
-            if (m_ask == Ask::kCandidate) {
+            if (m_ask == Ask::kCandidate || m_ask == Ask::kBundle) {
                 const auto f = std::find_if(fits.begin(), fits.end(), [&](const FitOf& x) { return own.count(x.main_cluster) > 0; });
                 if (f != fits.end()) fit = &*f;
             }
+            if (m_ask == Ask::kBundle && !fit) fit = of_bundle(grouping, fits, own, charge.count(g) ? charge.at(g) : 0);
             const bool ask = fit || (m_ask == Ask::kList && m_list.count(g));
             if (ask && !fit && !fits.empty()) fit = &fits.front();
             VertexFinder::Place place;
@@ -175,12 +189,42 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
     {
         return std::any_of(fit.begin(), fit.end(), [&](const auto& r) { return r.second.vertex && own.count(r.first); });
     }
+    std::map<int, double> charge_of_groups(const Grouping& grouping) const
+    {
+        const auto& pc = grouping.get_pc(m_pieces);
+        const auto group = pc.get("group"), q = pc.get("q");
+        if (!group || !q) raise<ValueError>("ClusteringVertexFinder: \"bundle\" needs the table '%s' with group and q", m_pieces);
+        const auto gv = group->elements<int>();
+        const auto qv = q->elements<double>();
+        std::map<int, double> out;
+        for (size_t i = 0; i < gv.size(); ++i) out[gv[i]] += qv[i];
+        return out;
+    }
+    // The first fit in whose candidate's flash this further group stands; none: it is not asked.
+    const FitOf* of_bundle(const Grouping& grouping, const std::vector<FitOf>& fits, const std::set<int>& own, double charge) const
+    {
+        if (charge < m_min_charge) return nullptr;
+        std::set<int> flashes;
+        std::map<int, int> flash_of;
+        for (const auto* c : grouping.children()) {
+            const int id = c->get_cluster_id(), flash = c->get_scalar<int>("matched_flash_gid", -1);
+            flash_of[id] = flash;
+            if (!own.count(id)) continue;
+            if (c->get_flag(Flags::TGM) || c->get_flag(Flags::STM)) return nullptr;    // one cluster with a cosmic tag: out
+            if (flash >= 0) flashes.insert(flash);
+        }
+        for (const auto& f : fits) {
+            const auto it = flash_of.find(f.main_cluster);
+            if (it != flash_of.end() && flashes.count(it->second)) return &f;
+        }
+        return nullptr;
+    }
     struct Image {
         std::vector<Point3> points;    // cm
         std::vector<double> q;
         std::vector<int> cluster;
     };
-    enum class Ask { kCandidate, kList, kNone };
+    enum class Ask { kCandidate, kBundle, kList, kNone };
 
     static Point3 in_cm(const Point& p) { return {p.x() / units::cm, p.y() / units::cm, p.z() / units::cm}; }
 
@@ -393,7 +437,8 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         return true;
     }
 
-    std::string m_grouping{"live"}, m_points{"ia_points"}, m_table{"ia_starts"};
+    std::string m_grouping{"live"}, m_points{"ia_points"}, m_table{"ia_starts"}, m_pieces{"ia_pieces"};
+    double m_min_charge{0};
     Ask m_ask{Ask::kCandidate};
     std::set<int> m_list;
     VertexFinder::Detector m_detector;
