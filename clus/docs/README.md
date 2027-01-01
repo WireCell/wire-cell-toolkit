@@ -28,6 +28,7 @@ codebase. Start with the overview, then follow the links to each deep-dive docum
 | [vertex_finder.md](vertex_finder.md) | where the neutrino starts: what the two vertex networks read and what is made of their answers (pr_ml doc 123, O1139) |
 | [inter_groups.md](inter_groups.md) | From pieces to interactions: links, bundles by time, grouping search: `InterGroups`, pure functions, not called yet |
 | [inter_cut.md](inter_cut.md) | Finer pieces near the found vertex, for the network that groups pieces into particles: `cut_pieces`, pure function, not called yet |
+| [particle_net.md](particle_net.md) | What the particle network is asked: start values and arrays, `ParticleNet`, pure functions, not called yet |
 | [external_graph_builder.md](external_graph_builder.md) | From the network to the track fit: `ClusteringEgBuild`, the path of held track ends, which clusters are fitted |
 | [trajectory_tie.md](trajectory_tie.md) | Smoothing of the fitted path (`traj_tie_len_2nd`) |
 
