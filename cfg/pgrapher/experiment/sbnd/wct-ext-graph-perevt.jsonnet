@@ -18,6 +18,8 @@
 // steady  true (default): the steady rules of network, graph builder and track fit (Xin's O821).  false: those rules off (the whole state before 24 December 2026 also needs eg_build={..., ends:'', bodies:'', branches:'', core:'', end_charge:''})
 // Input points of the vertex network (pr_ml doc 121): 'vertex_tracks' after 'tagger_check_neutrino' in pipeline_names, with
 // vertex_tracks={ output: '<npz file to write>' } (pgrapher/common/vertex_tracks.jsonnet).
+// Interactions (pr_ml doc 123): 'interactions' after 'eg_build' in pipeline_names, with interactions={ links: ['<network file>', ...] }
+// (pgrapher/common/interactions.jsonnet).
 // A new file: no existing job changes.
 //
 // wcsonnet -A input=<tree> -A image=<folder> -A model=<e1.ts> -A pairs=<pairs.json> -A reality=data -A output_dir=<dir> -S run=.. -S subrun=..
@@ -26,14 +28,14 @@ local mlpr = import 'pgrapher/common/mlpr.jsonnet';
 local job = import 'pgrapher/experiment/sbnd/wct-pr-perevt.jsonnet';
 local own = mlpr.images.sbnd;
 function(input, image, model, pairs, reality, output_dir='.', run=0, subrun=0, event=0, trigger_offset_us=null,
-         device='cpu', seed_text='', dump='', save_tensors='', eg_build=null, vertex_tracks=null, trackfitting_config='', steady=true,
+         device='cpu', seed_text='', dump='', save_tensors='', eg_build=null, vertex_tracks=null, interactions=null, trackfitting_config='', steady=true,
          pipeline_names=['no_flash_t0', 'switch_scope', 'unmerge_bundle', 'unmerge_assoc', 'image_deghost', 'steiner', 'mlpr'])
     assert reality == 'data' || reality == 'sim' : "reality is 'data' or 'sim'";
     assert !std.member(pipeline_names, 'eg_build') || trackfitting_config != '' : 'eg_build: give trackfitting_config, the settings of the track fit';
     assert !std.endsWith(trackfitting_config, if reality == 'data' then '_ext_graph_sim.json' else '_ext_graph_data.json') : 'trackfitting_config is that of ' + (if reality == 'data' then 'simulation' else 'data');
     assert image != '' : 'image: the folder of the second imaging is needed';
     job(input=input, output_dir=output_dir, run=run, subrun=subrun, event=event, pipeline_names=pipeline_names, save_tensors=save_tensors,
-        trigger_offset_us=trigger_offset_us, reality=reality, vertex_tracks=vertex_tracks,
+        trigger_offset_us=trigger_offset_us, reality=reality, vertex_tracks=vertex_tracks, interactions=interactions,
         eg_build=if eg_build == null then null else { select: if reality == 'data' then 'flash' else 'event', steady: steady } + eg_build, trackfitting_config=if trackfitting_config == '' then 'pgrapher/experiment/sbnd/sbnd_track_fitting.json' else trackfitting_config,
         mlpr={ model: model, pairs: pairs, device: device, seed_text: seed_text, dump: dump, lifetime_correction: reality == 'sim', fixed_grid: steady, steady_pieces: steady },
         image_deghost_dir=image, image_deghost_select='all', image_deghost_fill_cluster_t0=true, image_deghost_strip_t0cor_leftover=true,

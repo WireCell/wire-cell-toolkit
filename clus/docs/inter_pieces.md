@@ -1,8 +1,8 @@
 # Pieces of an event for the interaction network
 
-After the track fit the image points of an event are put into pieces, and a small network says which pieces belong to one interaction. `InterPieces` makes the pieces (`make_pieces`) and the numbers the network reads (`make_values`: 36 per piece, 28 per link). The network does not run here, and nothing calls these functions yet.
+After the track fit the image points of an event are put into pieces, and a small network says which pieces belong to one interaction. `InterPieces` makes the pieces (`make_pieces`) and the numbers the network reads (`make_values`: 36 per piece, 28 per link). The network does not run here; `ClusteringInteractions` ([interactions.md](interactions.md)) asks it.
 
-pr_ml doc 121 and doc 123. Status: two pure functions without a component. No output of any job changes.
+pr_ml doc 121 and doc 123. Status: pure functions. No output of any existing job changes.
 
 ## Repro
 

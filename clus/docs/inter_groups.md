@@ -2,7 +2,7 @@
 
 `InterPieces` makes the pieces of an event and the numbers a network reads; the network gives each link a score. `InterGroups` holds the steps around that network: the links it is given (`nearest_links`), which pieces may share an interaction by their time (`make_bundles`), and the search that makes one group of pieces per interaction (`make_groups`).
 
-pr_ml doc 121 and doc 123. Status: pure functions without a component; nothing calls them yet. No output of any job changes.
+pr_ml doc 121 and doc 123. Status: pure functions; `ClusteringInteractions` ([interactions.md](interactions.md)) calls them. No output of any existing job changes.
 
 ## Repro
 

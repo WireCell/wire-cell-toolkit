@@ -945,6 +945,9 @@ function(
     // pr_ml doc 121: settings of the step 'vertex_tracks' (after 'tagger_check_neutrino'): { output:, calls: }, see
     // pgrapher/common/vertex_tracks.jsonnet.  Used only when pipeline_names holds it => byte-identical config otherwise.
     vertex_tracks = null,
+    // pr_ml doc 123: settings of the step 'interactions' (after 'eg_build'): { links:, ... }, see
+    // pgrapher/common/interactions.jsonnet.  Used only when pipeline_names holds it => byte-identical config otherwise.
+    interactions = null,
     // The per-point truth cloud on the cascade cells (simulation): '' => no labeler.  Set (the drifted
     // sim-depos) => a TruthPointLabeler per anode with these settings; pass the event's clustering values
     // (time offset 268 us, the imaging drift speed, the Stage A truth.npz) and, as image_deghost_truth_extra,
@@ -4021,6 +4024,7 @@ function(
                              mlpr=mlpr,   // pr_ml doc 109
                              eg_build=eg_build,   // pr_ml doc 117
                              vertex_tracks=vertex_tracks,   // pr_ml doc 121
+                             interactions=interactions,   // pr_ml doc 123
                              retile_deghost=retile_deghost,   // pr_ml doc 28 step 2
                              retile_deghost_ml_levels=retile_deghost_ml_levels,
                              retile_deghost_model_dir=retile_deghost_model_dir,

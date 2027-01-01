@@ -19,6 +19,7 @@ local clus = import 'pgrapher/common/clus.jsonnet';
 local mlpr_lib = import 'pgrapher/common/mlpr.jsonnet';  // pr_ml doc 109
 local eg_lib = import 'pgrapher/common/eg_build.jsonnet';  // pr_ml doc 117
 local vt_lib = import 'pgrapher/common/vertex_tracks.jsonnet';  // pr_ml doc 121
+local ia_lib = import 'pgrapher/common/interactions.jsonnet';  // pr_ml doc 123
 local dead_regions = import 'pgrapher/experiment/sbnd/dead_regions.jsonnet';
 local truth = import 'pgrapher/common/truth.jsonnet';  // pr_ml doc 19/20 T6 (per-point truth labels)
 
@@ -2585,6 +2586,9 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
        // pr_ml doc 121: settings of the step "vertex_tracks" (input points of the vertex network, after tagger_check_neutrino), see
        // pgrapher/common/vertex_tracks.jsonnet.  Used only when pipeline_names holds "vertex_tracks" => byte-identical config otherwise.
        vertex_tracks=null,
+       // pr_ml doc 123: settings of the step "interactions" (a group per interaction for every image point, after eg_build), see
+       // pgrapher/common/interactions.jsonnet.  Used only when pipeline_names holds "interactions" => byte-identical config otherwise.
+       interactions=null,
        // pr_ml doc 28 step 2 (owner 2026-10-27, gap-fill arm): the Steiner-stage retile in the doc pdvd/131 GAPFILL
        // mode (ImproveCluster_2 "retile_deghost", C++ absent = off), as protodunevd/pr.jsonnet: the cluster's blobs
        // are the fixed base, gaps along its path are bridged by one-wire corridors at cell resolution, and the
@@ -2773,6 +2777,7 @@ function(output_dir='.', runNo=0, subRunNo=0, eventNo=0,
             no_flash_t0: mlpr_lib.no_flash_t0('pr'),
             mlpr: mlpr_lib.step('sbnd', dv, mlpr),
             vertex_tracks: vt_lib.step(vertex_tracks),   // pr_ml doc 121: after 'tagger_check_neutrino'
+            interactions: ia_lib.step('sbnd', interactions, graph=if eg_build == null then '' else std.get(eg_build, 'graph', '')),   // pr_ml doc 123: after 'eg_build'
             eg_build: eg_lib.step(eg_build, det='sbnd'),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
             switch_scope: cm_old.switch_scope(),
             // pr_ml doc 28 ("combination 3"): replace the blobs of every live cluster (image_deghost_select
