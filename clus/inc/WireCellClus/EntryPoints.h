@@ -3,7 +3,7 @@
  * The particle networks for interactions with a start want one.  A neutrino's comes from the vertex finder; a ProtoDUNE has none, and its
  * interactions come from outside.  The words are those of the counts of pr_ml doc 123 (d123_PDENTRY_RULES_r2, d123_PDENTRY_RESULT_r1):
  *
- *   cells       of every piece the first image point in each box of 10 mm, in the frame of the graph
+ *   cells       of every piece the first image point in each box of 10 mm, in the frame of the graph, kept in 32 bits as the trained chain does
  *   looked at   the cells of the interaction's pieces with a track's line; without such a piece, all its cells
  *   a cosmic    its two looked-at cells farthest from each other are its ends; it enters at the UPPER one (equally high: the lower number)
  *   the beam    it enters at the looked-at cell nearest to the nominal beam entry (equally near: the lower number)

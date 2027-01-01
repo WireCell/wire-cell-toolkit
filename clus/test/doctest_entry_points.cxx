@@ -110,6 +110,17 @@ TEST_CASE("entry points: cells, equal heights and small interactions")
         m.piece({500, 1000, 0}, {-500, 1000, 0}, 0);
         check_at(EntryPoints::find(m.image, {}, up(1)).at(0).at, {500, 1000, 0});
     }
+    SUBCASE("two pairs equally far apart in 32 bits: the lower numbers, whatever the 64 bits say")
+    {
+        EntryPoints::Image im;
+        im.points = {{0, 0, 0}, {100, 100, 0}, {0, 100, 0}, {100.000001, 0, 0}};    // the second diagonal is longer by less than 32 bits hold
+        im.piece = {0, 0, 0, 0};
+        im.group = {0};
+        im.kind = {0};
+        check_at(EntryPoints::find(im, {}, up(1)).at(0).at, {100, 100, 0});
+        im.points[3][0] = 100.001;
+        check_at(EntryPoints::find(im, {}, up(1)).at(0).at, {0, 100, 0});
+    }
     SUBCASE("one point; and no point at all")
     {
         EntryPoints::Image im;

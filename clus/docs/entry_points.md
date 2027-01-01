@@ -20,7 +20,7 @@ build/clus/wcdoctest-clus -tc='*entry points*'
 | cosmic | its image's two cells (10 mm) farthest from each other are its ends; the **upper** one is the start.  Up is y in ProtoDUNE-HD, x in ProtoDUNE-VD |
 | beam particle | the cell nearest to the nominal beam entry |
 
-Looked at are the pieces with a track's line; without such a piece, all pieces of the interaction.
+Looked at are the pieces with a track's line; without such a piece, all pieces of the interaction.  Cells are kept in 32 bits, as in the trained chain: in tiny interactions two pairs of ends can be equally far apart, and the lower numbers then decide on both sides.
 
 ## The table `ia_starts`, in the fit file `T_particle_start`
 

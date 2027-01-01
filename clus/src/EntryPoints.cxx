@@ -36,7 +36,8 @@ std::vector<Row> EntryPoints::find(const Image& image, const std::set<int>& beam
         if (p < 0) continue;
         const auto& x = image.points[i];
         if (seen[p].insert({static_cast<int64_t>(std::floor(x[0] / kCell)), static_cast<int64_t>(std::floor(x[1] / kCell)), static_cast<int64_t>(std::floor(x[2] / kCell))}).second) {
-            cells[p].push_back(x);
+            // in 32 bits, as the stored cells of the trained chain: two pairs of ends that are equally far apart there are so here, too
+            cells[p].push_back({static_cast<float>(x[0]), static_cast<float>(x[1]), static_cast<float>(x[2])});
         }
     }
     std::map<int, std::vector<int>> pieces;    // of every interaction, by rising number
