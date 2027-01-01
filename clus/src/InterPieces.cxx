@@ -634,6 +634,78 @@ std::pair<size_t, double> Tree::search(const Point3& x, double best) const
     return {found, best};
 }
 
+std::vector<std::pair<size_t, double>> Tree::nearest(const Point3& x, size_t k) const
+{
+    // the walk of search(), written once more; the places found so far stand in a heap with the farthest on top, as in scipy
+    struct Cell {
+        double rank;     // smallest square of the distance
+        int node;
+        Point3 side;
+    };
+    struct Place {
+        double rank;     // minus the square of the distance
+        size_t row;
+    };
+    auto push = [](auto& heap, const auto& v) {
+        heap.push_back(v);
+        for (size_t i = heap.size() - 1; i > 0 && heap[i].rank < heap[(i - 1) / 2].rank; i = (i - 1) / 2) std::swap(heap[i], heap[(i - 1) / 2]);
+    };
+    auto pop = [](auto& heap) {
+        const auto r = heap[0];
+        heap[0] = heap.back();
+        heap.pop_back();
+        const size_t n = heap.size();
+        for (size_t i = 0, j = 1, l = 2; (j < n && heap[i].rank > heap[j].rank) || (l < n && heap[i].rank > heap[l].rank); j = 2 * i + 1, l = 2 * i + 2) {
+            const size_t m = (l < n && heap[j].rank > heap[l].rank) ? l : j;
+            std::swap(heap[m], heap[i]);
+            i = m;
+        }
+        return r;
+    };
+    std::vector<std::pair<size_t, double>> out(k, {m_points.size(), kInf});
+    if (!k || m_points.empty()) return out;
+    std::vector<Cell> cells;
+    std::vector<Place> places;
+    double bound = kInf;
+    Cell c{0, 0, {}};
+    for (size_t i = 0; i < 3; ++i) {
+        const double t = std::max(0.0, std::max(x[i] - m_high[i], m_low[i] - x[i]));
+        c.side[i] = t * t;
+        c.rank += c.side[i];
+    }
+    while (true) {
+        const Node& n = m_nodes[c.node];
+        if (n.axis < 0) {
+            for (size_t i = n.begin; i < n.end; ++i) {
+                const Point3 d = sub(m_points[m_order[i]], x);
+                const double s = dot(d, d);
+                if (!(s < bound)) continue;
+                if (places.size() == k) pop(places);
+                push(places, Place{-s, m_order[i]});
+                if (places.size() == k) bound = -places[0].rank;
+            }
+            if (cells.empty()) break;
+            c = pop(cells);
+            continue;
+        }
+        if (c.rank > bound) break;
+        Cell far = c;
+        const double t = std::fabs(x[n.axis] - n.split);
+        const bool less = x[n.axis] < n.split;
+        c.node = less ? n.less : n.more;
+        far.node = less ? n.more : n.less;
+        far.rank += t * t - far.side[n.axis];
+        far.side[n.axis] = t * t;
+        if (c.rank > far.rank) std::swap(c, far);
+        if (far.rank <= bound) push(cells, far);
+    }
+    for (size_t i = places.size(); i-- > 0;) {
+        const Place p = pop(places);
+        out[i] = {p.row, std::sqrt(-p.rank)};
+    }
+    return out;
+}
+
 // ---- step 1: d122_pieces_r1.pieces
 
 Pieces WireCell::Clus::InterPieces::make_pieces(const Image& image, const Geometry& geometry, const Graph& graph)

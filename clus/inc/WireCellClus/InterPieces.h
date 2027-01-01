@@ -35,6 +35,9 @@ namespace WireCell::Clus::InterPieces {
         /// the bound; the choice among places at equal distance is then the same.
         std::pair<size_t, double> nearest(const Point3& x) const;
         std::pair<size_t, double> nearer(const Point3& x, double bound) const;
+        /// The k nearest, nearest first, as cKDTree.query(x, k) gives them: which of several places at equal distance stands at the
+        /// last rank, and in which order equal ones come, too.  Fewer places than k: row = number of points and an infinite distance.
+        std::vector<std::pair<size_t, double>> nearest(const Point3& x, size_t k) const;
         /// Is there a place at most r away?
         bool any_within(const Point3& x, double r) const;
         size_t size() const { return m_points.size(); }
