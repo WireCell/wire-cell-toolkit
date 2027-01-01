@@ -1,4 +1,6 @@
 #include "WireCellClus/VertexTracks.h"
+#include "WireCellClus/InterPieces.h"
+#include "WireCellUtil/Exceptions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,6 +9,8 @@
 #include <stdexcept>
 #include <tuple>
 
+using namespace WireCell;
+using namespace WireCell::Clus;
 using namespace WireCell::Clus::VertexTracks;
 
 namespace {
@@ -350,6 +354,39 @@ std::vector<Row> WireCell::Clus::VertexTracks::columns(const Cloud& cloud, const
         if (!(d < kNearFit)) continue;
         out[i][kNear] = 1;
         for (int k = 0; k < kPerFitPoint; ++k) out[i][k + 2] = values[row][k];
+    }
+    return out;
+}
+
+std::map<int, std::vector<int>> WireCell::Clus::VertexTracks::clusters_of_groups(const std::vector<Point3>& image, const std::vector<int>& cluster, const std::vector<Point3>& points, const std::vector<int>& group)
+{
+    if (image.size() != cluster.size() || points.size() != group.size()) {
+        raise<ValueError>("VertexTracks: %d image points, %d clusters; %d points, %d groups", image.size(), cluster.size(), points.size(), group.size());
+    }
+    for (const auto* v : {&image, &points}) {
+        for (const auto& p : *v) {
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) raise<ValueError>("VertexTracks: a place that is not finite");
+        }
+    }
+    if (image.empty()) return {};
+    if (points.empty()) raise<ValueError>("VertexTracks: image points, but none with a group");
+    struct Count {
+        size_t all{0};
+        std::map<int, size_t> in;
+    };
+    std::map<int, Count> count;
+    const InterPieces::Tree tree(points);
+    for (size_t i = 0; i < image.size(); ++i) {
+        auto& c = count[cluster[i]];
+        ++c.all;
+        const int g = group[tree.nearest(image[i]).first];
+        if (g >= 0) ++c.in[g];
+    }
+    std::map<int, std::vector<int>> out;
+    for (const auto& [id, c] : count) {
+        for (const auto& [g, n] : c.in) {
+            if (2 * n > c.all) out[g].push_back(id);
+        }
     }
     return out;
 }

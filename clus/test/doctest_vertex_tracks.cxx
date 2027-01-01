@@ -1,8 +1,10 @@
 // VertexTracks (pr_ml doc 121, O1010) on small made-up tracks with known answers.
 #include "WireCellClus/VertexTracks.h"
+#include "WireCellUtil/Exceptions.h"
 #include "WireCellUtil/doctest.h"
 
 #include <cmath>
+#include <limits>
 
 using namespace WireCell::Clus::VertexTracks;
 
@@ -166,4 +168,22 @@ TEST_CASE("vertex tracks: closed loop, single point, end without a vertex, nothi
     CHECK(none[kLogDistance] == about(std::log1p(1000)));
     CHECK(none[kLogLength] == 0);
     CHECK(columns(c, {}).empty());
+}
+
+TEST_CASE("vertex tracks: the clusters of a group")
+{
+    using Groups = std::map<int, std::vector<int>>;
+    const std::vector<Point3> points{{0, 0, 0}, {10, 0, 0}, {20, 0, 0}};
+    const std::vector<int> group{4, 7, -1};
+    // cluster 3: two of three in group 4; cluster 1: one and one, exactly half of it in each: none; cluster 9: all in group 7; cluster 8: where no group is
+    const std::vector<Point3> image{{1, 0, 0}, {2, 0, 0}, {9, 0, 0}, {0, 1, 0}, {10, 1, 0}, {11, 0, 0}, {19, 0, 0}, {0, 0, 1}};
+    const std::vector<int> cluster{3, 3, 3, 1, 1, 9, 8, 2};
+    CHECK(clusters_of_groups(image, cluster, points, group) == Groups{{4, {2, 3}}, {7, {9}}});
+    // points without a group count as points of the cluster
+    CHECK(clusters_of_groups({{1, 0, 0}, {19, 0, 0}, {21, 0, 0}}, {5, 5, 5}, points, group).empty());
+    CHECK(clusters_of_groups({}, {}, points, group).empty());
+    CHECK_THROWS_AS(clusters_of_groups(image, {1}, points, group), WireCell::ValueError);
+    CHECK_THROWS_AS(clusters_of_groups(image, cluster, points, {1}), WireCell::ValueError);
+    CHECK_THROWS_AS(clusters_of_groups(image, cluster, {}, {}), WireCell::ValueError);
+    CHECK_THROWS_AS(clusters_of_groups({{std::numeric_limits<double>::quiet_NaN(), 0, 0}}, {1}, points, group), WireCell::ValueError);
 }

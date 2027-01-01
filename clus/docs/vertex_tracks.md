@@ -31,6 +31,8 @@ build/clus/wcdoctest-clus -tc='vertex tracks*'
 
 **Which clusters make a neutrino is an input.** This component does not decide it.
 
+`VertexTracks::clusters_of_groups` gives them from groups of points (`InterGroups`): a cluster belongs to a group when more than half of all its image points lie nearest to points of that group. Nothing calls it yet; the component will take its calls from there in the joined job (pr_ml doc 123, O1139).
+
 ## The file
 
 For call number i (`names` holds the names, one per line):

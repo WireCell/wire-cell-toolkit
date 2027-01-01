@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cstddef>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -85,6 +86,14 @@ namespace WireCell::Clus::VertexTracks {
 
     /// The eleven numbers for every one of `points` (cm).
     std::vector<Row> columns(const Cloud& cloud, const std::vector<Point3f>& points);
+
+    /** The clusters of every group of points, as the chain test took them (pr_ml doc 123, O1139; d123_ct_calls_r1.py): a cluster belongs to
+     * a group when more than half of all its image points lie nearest to points of that group.
+     * image, cluster: the image points and their clusters.  points, group: points with a group (InterGroups: that of their piece), in the
+     * same frame and unit; a negative group is none.  Of points at the same distance the one that scipy's search tree takes.
+     * Gives the groups that have a cluster, each with its clusters in rising order.
+     * Throws ValueError when sizes do not fit, a place is not finite, or there are image points but none with a group. */
+    std::map<int, std::vector<int>> clusters_of_groups(const std::vector<Point3>& image, const std::vector<int>& cluster, const std::vector<Point3>& points, const std::vector<int>& group);
 
 }  // namespace WireCell::Clus::VertexTracks
 
