@@ -49,6 +49,9 @@ flash (`matched_flash_gid`), no cluster with a cosmic tag (through-going or stop
 one of them is enough.  The tags exist only if the taggers run in the same job before the fit.  A neutrino split into two groups gets a second,
 false start if its smaller part has enough charge: that is what `min_charge` is for.
 
+**Off, by decision (O1150).** Measured on open simulated SBND events without light: with the smallest charge that gives 1 % of the events used in the
+training a false second start (4.24 million electrons), 2.5 % of other one-neutrino events got one, and 52 % of the true second neutrinos their start.
+
 ## What to know
 
 - **The networks were trained on simulated SBND and far-detector events,** not on ProtoDUNE; `detector` refuses other names.
