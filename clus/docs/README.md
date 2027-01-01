@@ -27,6 +27,7 @@ codebase. Start with the overview, then follow the links to each deep-dive docum
 | [second_pass.md](second_pass.md) | the second pass over the particle tree: parts, their numbers and rows, and the way back to the pieces (pr_ml doc 123, O1139) |
 | [vertex_finder.md](vertex_finder.md) | where the neutrino starts: what the two vertex networks read and what is made of their answers (pr_ml doc 123, O1139) |
 | [clustering_particle_tree.md](clustering_particle_tree.md) | What every piece hangs from, inside the job: `ClusteringParticleTree`, the two passes and the fallback |
+| [entry_points.md](entry_points.md) | where a cosmic muon or a beam particle enters a ProtoDUNE, from the image alone |
 | [stopping_muons.md](stopping_muons.md) | stopping muons for the calibration, with and without their electron, from the particle tree |
 | [particle_table.md](particle_table.md) | the particle tree as a table in the clusters' data, and as trees in the ROOT file of the fit (pr_ml doc 123, O1133) |
 | [inter_groups.md](inter_groups.md) | From pieces to interactions: links, bundles by time, grouping search: `InterGroups`, pure functions |

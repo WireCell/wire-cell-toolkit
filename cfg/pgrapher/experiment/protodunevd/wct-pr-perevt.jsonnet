@@ -1947,6 +1947,7 @@ function(
     // 'tracking_visitor'): { fallback:, first:, second:, ... }; 'stopping_muons' (after 'particle_tree'): { arrivals:, ... }.  See the files of these names
     // in pgrapher/common.  Each is used only when pipeline_names holds its name => byte-identical config otherwise.
     interactions = null,
+    entry_points = null,   // pr_ml doc 123: 'entry_points' (after 'interactions', before 'particle_tree'): { beam:, beam_entry: }, see pgrapher/common/entry_points.jsonnet
     particle_tree = null,
     stopping_muons = null,
     image_deghost_truth_depos = '',
@@ -4904,7 +4905,7 @@ function(
                              image_deghost_t0_split=image_deghost_t0_split,   // pr_ml doc 32 sec B.4
                              mlpr=mlpr,   // pr_ml doc 109
                              eg_build=eg_build,   // pr_ml doc 117
-                             interactions=interactions, particle_tree=particle_tree, stopping_muons=stopping_muons,   // pr_ml doc 123
+                             interactions=interactions, entry_points=entry_points, particle_tree=particle_tree, stopping_muons=stopping_muons,   // pr_ml doc 123
                              beam_deghost_fill_cluster_t0=beam_deghost_fill_cluster_t0,   // pr_ml doc 24 sec 6
                              beam_deghost_strip_t0cor_leftover=beam_deghost_strip_t0cor_leftover,   // pr_ml doc 24 sec 6
                              beam_pr_knobs=beam_pr_knobs + (if beam_fill_scalars then { fill_beam_scalars: true } else {}),   // doc pdvd/120; pr_ml doc 24 sec 6

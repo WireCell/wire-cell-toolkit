@@ -57,7 +57,7 @@ Simulated cosmics with true times and true starts, networks of the chain before 
 
 ## What to know
 
-- **The starts are not made here.**  Without `ia_starts` only muons with an electron are found.
+- **The starts are not made here** but by `ClusteringEntryPoints` ([entry_points.md](entry_points.md)).  Without `ia_starts` only muons with an electron are found.
 - **All parts are taken as cosmics.**  A beam particle that hangs from a start can give a row, too.
 - **Readout's edges:** `arrivals: 'sim'` are those of our simulation.  For data they must be given; without them no muon is left out for them.
 - A charge rise at the stop is not asked; `CheckSTM_Michel` does that on its own clusters.

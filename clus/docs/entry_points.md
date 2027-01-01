@@ -1,0 +1,47 @@
+# Where a cosmic muon or a beam particle enters (EntryPoints, ClusteringEntryPoints)
+
+pr_ml doc 123 (Xin's O1154, O1166, O1167).  `WireCellClus/EntryPoints.h`.  Status: a new component; no existing pipeline names it, so no output changes.
+
+The networks that build the particle tree are told where an interaction starts.  For a neutrino `ClusteringVertexFinder` finds it.  In a ProtoDUNE the particles come from outside, and there is no vertex network for it.  `ClusteringEntryPoints` takes the start from the image.
+
+## Repro
+
+```
+build/clus/wcdoctest-clus -tc='*entry points*'
+# in a ProtoDUNE job (wct-ext-graph-perevt.jsonnet): 'entry_points' between 'interactions' and 'particle_tree', with
+#   entry_points={}                                          cosmics only
+#   entry_points={ beam: 'all', beam_entry: 'sim' }          simulated beam events without cosmics, ProtoDUNE-VD     (pgrapher/common/entry_points.jsonnet)
+```
+
+## The rule
+
+| | start |
+|---|---|
+| cosmic | its image's two cells (10 mm) farthest from each other are its ends; the **upper** one is the start.  Up is y in ProtoDUNE-HD, x in ProtoDUNE-VD |
+| beam particle | the cell nearest to the nominal beam entry |
+
+Looked at are the pieces with a track's line; without such a piece, all pieces of the interaction.
+
+## The table `ia_starts`, in the fit file `T_particle_start`
+
+`group`, `found`, `x`, `y`, `z` (mm, the frame of the graph) as from the vertex finder; `neutrino` = 0; `finer` = 0: the networks are told the start, the image is not cut finer near it (O1121); `by`: 1 upper end, 2 beam entry, 0 no image point; `length` between a cosmic's ends (mm).  There is no `score` and no `nclusters`.
+
+## What the count said
+
+Simulated events that the tree networks never trained on, true grouping and true times (pr_ml doc 123, d123_PDENTRY_RESULT_r1.md):
+
+| | ProtoDUNE-HD | ProtoDUNE-VD |
+|---|---|---|
+| right end, muons of 500 mm or more | 99.5 % | 99.9 % |
+| right end, stopping muons of 1 m or more | 100 % | 99 % |
+| charge that hangs right, less that with the true start | +0.1 points | -0.04 points |
+| beam particle within 50, 100 mm | not released | 94.6 %, 100 % |
+
+**This C++ code was not run on those events.**  The count made its cells from finer pieces; an end can differ by the size of a cell.
+
+## What to know
+
+- **Which interaction is the beam's is not found here**; the setting `beam` says it.  Every other interaction is taken as a cosmic, also a shower or a piece that the light matching left alone.
+- **The upper end of a muon that enters from below is its exit.**  Such muons are rare.
+- **A muon's image can begin late** (readout window, dead wires).  Its start is then where the image begins.
+- The table must not be there yet: a job uses this step or the vertex finder, not both.

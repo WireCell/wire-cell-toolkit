@@ -41,6 +41,7 @@ local clus = import 'pgrapher/common/clus.jsonnet';
 local mlpr_lib = import 'pgrapher/common/mlpr.jsonnet';  // pr_ml doc 109
 local eg_lib = import 'pgrapher/common/eg_build.jsonnet';  // pr_ml doc 117
 local ia_lib = import 'pgrapher/common/interactions.jsonnet';  // pr_ml doc 123
+local ep_lib = import 'pgrapher/common/entry_points.jsonnet';  // pr_ml doc 123
 local pt_lib = import 'pgrapher/common/particle_tree.jsonnet';  // pr_ml doc 123
 local sm_lib = import 'pgrapher/common/stopping_muons.jsonnet';  // pr_ml doc 123
 local clus_mod = import 'pgrapher/experiment/protodunevd/clus.jsonnet';
@@ -736,6 +737,8 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
               // every piece hangs from, after the track fit) and "stopping_muons" (the calibration's muons, after particle_tree); see the files of these
               // names in pgrapher/common.  Each is used only when pipeline_names holds its name => byte-identical config otherwise.
               interactions=null,
+              // pr_ml doc 123: settings of the step "entry_points" (where each interaction starts; after "interactions", before "particle_tree")
+              entry_points=null,
               particle_tree=null,
               stopping_muons=null,
               // nu_skip_cosmic: tagger_check_neutrino skips in-window mains
@@ -1707,6 +1710,7 @@ function(output_dir='', runNo=1, subRunNo=1, eventNo=1, stepped_center_fallback=
             mlpr: mlpr_lib.step('pdvd', dv, mlpr),
             eg_build: eg_lib.step(eg_build, det='pdvd'),   // pr_ml doc 117: after 'mlpr'; tagger_check_neutrino then fits its file
             interactions: ia_lib.step('pdvd', interactions, graph=if eg_build == null then '' else std.get(eg_build, 'graph', '')),   // pr_ml doc 123: after 'eg_build'
+            entry_points: ep_lib.step('pdvd', entry_points),   // pr_ml doc 123: after 'interactions', before 'particle_tree'
             particle_tree: pt_lib.step('pdvd', particle_tree, graph=if eg_build == null then '' else std.get(eg_build, 'graph', '')),   // pr_ml doc 123: after the track fit, before its writer
             stopping_muons: sm_lib.step('pdvd', stopping_muons),   // pr_ml doc 123: after 'particle_tree', before the fit's writer
             switch_scope: cm_old.switch_scope(),
