@@ -294,7 +294,7 @@ namespace {
             auto& tree = m_tree[2 * b + flat];
             if (!tree) tree.emplace(points(b, flat));
             double d = kInf;
-            for (const auto& p : points(a, flat)) d = std::min(d, tree->nearest(p).second);
+            for (const auto& p : points(a, flat)) d = tree->nearer(p, d).second;
             return m_known[key] = d;
         }
 
@@ -450,7 +450,7 @@ namespace {
                 int hit = 0;
                 for (int k = 1; k <= m; ++k) {
                     const double t = static_cast<double>(k) / (m + 1);
-                    hit += image.nearest({pa[0] + ab[0] * t, pa[1] + ab[1] * t, pa[2] + ab[2] * t}).second <= 6.0;
+                    hit += image.any_within({pa[0] + ab[0] * t, pa[1] + ab[1] * t, pa[2] + ab[2] * t}, 6.0);
                 }
                 f[under_gap] = static_cast<double>(hit) / m;
             }
@@ -535,13 +535,53 @@ int Tree::build(size_t begin, size_t end)
 
 std::pair<size_t, double> Tree::nearest(const Point3& x) const
 {
+    const auto [i, d2] = search(x, kInf);
+    return {i, std::sqrt(d2)};
+}
+
+std::pair<size_t, double> Tree::nearer(const Point3& x, double bound) const
+{
+    // the squares are compared, so the bound is made a little wider and the root decides
+    const auto [i, d2] = search(x, bound * bound * (1 + 1e-12));
+    const double d = std::sqrt(d2);
+    if (i == m_points.size() || !(d < bound)) return {m_points.size(), bound};
+    return {i, d};
+}
+
+bool Tree::any_within(const Point3& x, double r) const
+{
+    const double wide = r * r * (1 + 1e-12);
+    std::array<std::pair<int, double>, 128> stack;    // node, square of the distance to its side of the splits passed
+    size_t n = 0;
+    stack[n++] = {0, 0.0};
+    while (n) {
+        const auto [at, d2] = stack[--n];
+        const Node& c = m_nodes[at];
+        if (c.axis < 0) {
+            for (size_t i = c.begin; i < c.end; ++i) {
+                const Point3 d = sub(m_points[m_order[i]], x);
+                if (std::sqrt(dot(d, d)) <= r) return true;
+            }
+            continue;
+        }
+        const double t = x[c.axis] - c.split;
+        const bool less = x[c.axis] < c.split;
+        const double far = std::max(d2, t * t);    // enough to leave cells out, and never too large
+        if (n + 2 > stack.size()) raise<RuntimeError>("InterPieces: search tree too deep");    // 128 levels hold any tree of halves
+        if (far <= wide) stack[n++] = {less ? c.more : c.less, far};
+        stack[n++] = {less ? c.less : c.more, d2};
+    }
+    return false;
+}
+
+std::pair<size_t, double> Tree::search(const Point3& x, double best) const
+{
     struct Cell {
         int node;
         double d2;       // smallest possible square of the distance
         Point3 side;     // its parts
     };
     size_t found = m_points.size();
-    double best = kInf;
     Cell c{0, 0, {}};
     for (size_t k = 0; k < 3; ++k) {
         const double t = std::max(0.0, std::max(x[k] - m_high[k], m_low[k] - x[k]));
@@ -591,7 +631,7 @@ std::pair<size_t, double> Tree::nearest(const Point3& x) const
         if (c.d2 > far.d2) std::swap(c, far);
         if (far.d2 <= best) push(far);
     }
-    return {found, std::sqrt(best)};
+    return {found, best};
 }
 
 // ---- step 1: d122_pieces_r1.pieces

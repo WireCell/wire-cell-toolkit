@@ -52,9 +52,15 @@ TEST_CASE("inter pieces: the tree finds a nearest point and keeps its choice")
         CHECK(d == doctest::Approx(best));
         CHECK(std::hypot(p[j][0] - x[0], p[j][1] - x[1], p[j][2] - x[2]) == doctest::Approx(best));
         CHECK(again.nearest(x).first == j);
+        CHECK(t.nearer(x, best + 1).first == j);
+        CHECK(t.nearer(x, best + 1).second == d);
+        CHECK(t.nearer(x, d).first == p.size());    // not nearer than itself
+        CHECK(t.nearer(x, d).second == d);
+        for (double r : {0.0, 2.0, 2.5, 4.0}) CHECK(t.any_within(x, r) == (d <= r));
     }
     CHECK(Tree({}).nearest({0, 0, 0}).first == 0);
     CHECK(std::isinf(Tree({}).nearest({0, 0, 0}).second));
+    CHECK_FALSE(Tree({}).any_within({0, 0, 0}, 1e9));
     // many points at one place do not stop it
     const Tree same(std::vector<Point3>(100, Point3{1, 2, 3}));
     CHECK(same.nearest({1, 2, 4}).second == doctest::Approx(1));

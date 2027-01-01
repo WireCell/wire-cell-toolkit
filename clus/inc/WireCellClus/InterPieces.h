@@ -31,8 +31,12 @@ namespace WireCell::Clus::InterPieces {
     class Tree {
       public:
         explicit Tree(std::vector<Point3> points);
-        /// Row and distance; row = number of points when there is none.
+        /// Row and distance; row = number of points when there is none.  With a bound: only places nearer than that, otherwise none and
+        /// the bound; the choice among places at equal distance is then the same.
         std::pair<size_t, double> nearest(const Point3& x) const;
+        std::pair<size_t, double> nearer(const Point3& x, double bound) const;
+        /// Is there a place at most r away?
+        bool any_within(const Point3& x, double r) const;
         size_t size() const { return m_points.size(); }
 
       private:
@@ -47,6 +51,7 @@ namespace WireCell::Clus::InterPieces {
         std::vector<Node> m_nodes;
         Point3 m_low{}, m_high{};
         int build(size_t begin, size_t end);
+        std::pair<size_t, double> search(const Point3& x, double best) const;    ///< best: square of the bound; gives the square
     };
 
     struct Volume {

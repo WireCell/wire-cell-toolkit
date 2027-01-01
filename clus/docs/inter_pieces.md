@@ -39,10 +39,10 @@ The networks were trained with numbers of Python programs. They have to be the s
 | values, 32 events of FD-HD, FD-VD and SBND, 20,549 pieces, 440,141 links | same links and ranks; largest difference of a value 3e-7 |
 | the same, 20 more SBND events | equal, largest difference 5e-8 |
 
-Time: 0.01 to 0.14 s for the pieces at the median of a detector, 1 s at most; 0.1 to 4.3 s for the values, 11.2 s at most. Memory of the test program: 0.34 GB at most.
+Time: 0.01 to 0.14 s for the pieces at the median of a detector, 1 s at most; 0.02 to 0.7 s for the values, 2.7 s at most. Memory of the test program: 0.34 GB at most.
 
 ## Known limits
 
 - Graph and image points have to stand in one frame. The Python programs had to find the shift between two files; that is not repeated here.
 - The values were not compared for the ProtoDUNEs, only the pieces.
-- No work on speed was done, and it was not measured where the time goes.
+- Speed: two searches ask only for what is needed (is there charge within 6 mm; is there a place nearer than the best one so far). Before that, 74 % of the time went into the first of them.
