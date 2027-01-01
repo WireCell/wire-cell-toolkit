@@ -2,7 +2,8 @@
 // joined: InterCut.h, FitValues.h, InterPieces.h, ParticleNet.h, ParticleTree.h, SecondPass.h, ParticleTable.h).
 //
 // Runs after ClusteringInteractions (ia_points, ia_pieces), the track fit, and ClusteringVertexFinder (ia_starts).
-//   Interactions with a found start: finer pieces, near the start finer still; values of the fit; possible parents; the first network and the
+//   Interactions with a found start: finer pieces, near the start finer still, if its column "finer" does not say 0 (an entry point, O1121);
+//     values of the fit; possible parents; the first network and the
 //     best tree of its answers; parts, the second network, and the tree of the parts put back onto the pieces.       chain = 1
 //   All others: the fallback network, which knows no start, once, on the pieces of ClusteringInteractions.           chain = 0
 // Result, lengths in mm, x in the frame of the graph and the fit:
@@ -157,7 +158,8 @@ class ClusteringParticleTree : public Aux::Logger, public IConfigurable, public 
         if (std::count(with.begin(), with.end(), 1)) {
             if (!m_first) raise<ValueError>("ClusteringParticleTree: an interaction has a start, but there are no networks \"first\" and \"second\"");
             std::vector<std::optional<Point3>> start;
-            for (int g : group) start.push_back(starts.at(g));
+            const auto finer_near = near_starts(grouping, starts.size());
+            for (int g : group) start.push_back(finer_near.at(g) ? starts.at(g) : std::nullopt);
             const auto finer = InterPieces::cut_pieces(whole, w.event.image, start);
             std::vector<int> of;
             for (int o : finer.old) of.push_back(group.at(o));
@@ -249,6 +251,21 @@ class ClusteringParticleTree : public Aux::Logger, public IConfigurable, public 
             if (!found[i]) continue;
             if (g[i] < 0 || size_t(g[i]) >= out.size()) raise<ValueError>("ClusteringParticleTree: \"%s\" names interaction %d of %d", m_ia_starts, g[i], out.size());
             out[g[i]] = Point3{x[i], y[i], z[i]};
+        }
+        return out;
+    }
+
+    // Is the image cut finer near the start of an interaction?  Yes, where a neutrino was found; an entry point of a cosmic muon or a beam particle
+    // is known to the networks only (O1121).  The column "finer" of the starts says so; without it every start is a neutrino's.
+    std::vector<char> near_starts(const Grouping& grouping, size_t interactions) const
+    {
+        std::vector<char> out(interactions, 1);
+        if (!grouping.has_pc(m_ia_starts)) return out;
+        const auto& ds = grouping.get_pc(m_ia_starts);
+        if (!ds.has("finer")) return out;
+        const auto g = column<int>(ds, m_ia_starts, "group"), finer = column<int>(ds, m_ia_starts, "finer");
+        for (size_t i = 0; i < g.size(); ++i) {
+            if (g[i] >= 0 && size_t(g[i]) < out.size()) out[g[i]] = finer[i] != 0;
         }
         return out;
     }

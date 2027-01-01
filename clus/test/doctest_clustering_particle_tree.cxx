@@ -351,6 +351,34 @@ TEST_CASE("clustering particle tree: near the start the pieces are finer")
     CHECK(treenets::asked["fallback"].at(0).pieces == 2);    // the others stay as they were
 }
 
+TEST_CASE("clustering particle tree: an entry point reaches the networks, but not the finer cut")
+{
+    Clean clean;
+    File g("entry", graph());
+    std::map<int, size_t> pieces;
+    for (int finer : {-1, 0, 1}) {    // -1: no such column
+        treenets::asked.clear();
+        Event e;
+        interactions(e, "tree_entry", g.name);
+        start(e, group_of(e, 0), {500, 300, -150});    // in the middle of the clump
+        if (finer >= 0) e.live->local_pcs()["ia_starts"].add("finer", Array(std::vector<int>{finer}));
+        component("ClusteringParticleTree", "entry", networks(g.name))->visit(*e.ensemble);
+        REQUIRE(treenets::asked["first"].size() == 1);    // the two passes in any case
+        CHECK(treenets::asked["second"].size() == 1);
+        CHECK(treenets::asked["fallback"].at(0).pieces == 2);
+        pieces[finer] = treenets::asked["first"][0].pieces;
+    }
+    CHECK(pieces[0] == 6);    // as with a start far from the clump
+    CHECK(pieces[1] > 2 + 300 / 25);
+    CHECK(pieces[1] == pieces[-1]);
+
+    Event e;    // a column of another type
+    interactions(e, "tree_entry", g.name);
+    start(e, group_of(e, 0), {500, 300, -150});
+    e.live->local_pcs()["ia_starts"].add("finer", Array(std::vector<double>{0}));
+    CHECK_THROWS_AS(component("ClusteringParticleTree", "entry", networks(g.name))->visit(*e.ensemble), ValueError);
+}
+
 TEST_CASE("clustering particle tree: without any start")
 {
     Clean clean;
