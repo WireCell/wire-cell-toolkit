@@ -8,6 +8,7 @@ A second network looks at whole parts and chooses a parent for each.
 | function | does | Python |
 |---|---|---|
 | `make_parts` | the parts, 68 numbers for each, and a row of 47 numbers for every possible parent | `make` in d123_parts2_r5.py |
+| `question` | the parts as the seven arrays that the second network's file takes | `parts_batch` in d123_ts_files_r2.py (mlpr_r1) |
 | `put_back` | the best tree of parts from the second network's scores, written back onto the pieces | `back` there |
 | `axes_of` | eigenvalues and vectors of a 3 x 3 matrix, as numpy gives them | `numpy.linalg.eigh` |
 

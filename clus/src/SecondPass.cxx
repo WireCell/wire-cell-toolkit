@@ -734,6 +734,30 @@ Parts SecondPass::make_parts(const Pieces& event, const Rows& rows, const Tree& 
     return out;
 }
 
+Question SecondPass::question(const Parts& parts)
+{
+    const size_t n = parts.first_piece.size(), m = parts.child.size();
+    if (parts.interaction.size() != n || parts.kind.size() != n || parts.values.size() != n || parts.parent.size() != m || parts.numbers.size() != m) raise<ValueError>("SecondPass: parts that do not fit together");
+    Question q;
+    q.parts = n;
+    q.rows = m;
+    for (size_t a = 0; a < n; ++a) {
+        if (parts.interaction[a] < 0) raise<ValueError>("SecondPass: interaction %d", parts.interaction[a]);
+        q.xn.insert(q.xn.end(), parts.values[a].begin(), parts.values[a].end());
+        q.kind.push_back(parts.kind[a]);
+        q.interactions = std::max<int64_t>(q.interactions, parts.interaction[a] + 1);
+    }
+    for (size_t r = 0; r < m; ++r) {
+        const int a = parts.child[r], b = parts.parent[r];
+        if (a < 0 || a >= int(n) || b < kNone || b >= int(n)) raise<ValueError>("SecondPass: a row that names a part that does not exist");
+        q.xe.insert(q.xe.end(), parts.numbers[r].begin(), parts.numbers[r].end());
+        q.c.push_back(a);
+        q.p.push_back(b >= 0 ? b : static_cast<int64_t>(n) + 2 * parts.interaction[a] + (b == kNone));
+        q.ck.push_back(b >= 0 ? 2 : b == kNone);
+    }
+    return q;
+}
+
 SecondPass::Tree SecondPass::put_back(const Parts& parts, const Tree& tree, const std::vector<float>& parent_score, const std::vector<float>& link_score)
 {
     const auto first = first_pieces(tree);

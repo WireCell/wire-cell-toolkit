@@ -174,6 +174,31 @@ TEST_CASE("second pass: interactions stay apart")
     CHECK_THROWS_AS(e.parts(), WireCell::ValueError);
 }
 
+TEST_CASE("second pass: what the network is asked")
+{
+    Event e;
+    e.pieces.starts = {{0, 0, 0}, {0, 0, 50}};
+    e.piece(1000, along_z(0, 100));
+    e.piece(100, along_z(110, 200), 1);
+    e.piece(10, {{0, 500, 0}}, 2, 1);
+    for (int i = 0; i < 3; ++i) e.row(i, kStart, 0, 5);
+    auto p = e.parts();
+    const auto q = question(p);
+    CHECK(q.parts == 3);
+    CHECK(q.interactions == 2);
+    CHECK(q.kind == std::vector<int64_t>{0, 1, 2});
+    CHECK(q.c == std::vector<int64_t>{0, 0, 1, 1, 1, 2, 2});
+    CHECK(q.p == std::vector<int64_t>{3, 4, 3, 4, 0, 5, 6});
+    CHECK(q.ck == std::vector<int64_t>{0, 1, 0, 1, 2, 0, 1});
+    CHECK(q.xn.size() == 3 * kPartValues);
+    CHECK(q.xe.size() == 7 * kRowValues);
+    CHECK(q.xn[kPartValues] == p.values[1][0]);
+    p.child[0] = 3;
+    CHECK_THROWS_AS(question(p), WireCell::ValueError);
+    p.child.pop_back();
+    CHECK_THROWS_AS(question(p), WireCell::ValueError);
+}
+
 TEST_CASE("second pass: the choice put back on the pieces")
 {
     const auto e = four();

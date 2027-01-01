@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,18 @@ namespace WireCell::Clus::SecondPass {
     /// tree: the first pass's own tree, ParticleTree::decode of the rows.
     /// Throws ValueError if sizes do not fit together, a part has no cell, or a score, cell, start or charge is not finite.
     Parts make_parts(const Pieces& pieces, const Rows& rows, const Tree& tree);
+
+    /// The parts as the arrays that the file of the second network takes, in the order of its arguments.  The file scales all values itself.
+    struct Question {
+        size_t parts{0}, rows{0};
+        std::vector<float> xn;         ///< parts x kPartValues
+        std::vector<int64_t> kind;     ///< parts
+        std::vector<float> xe;         ///< rows x kRowValues
+        std::vector<int64_t> c, p;     ///< rows: part; parent, where START and NONE of interaction a stand behind the parts, at 2 a and 2 a + 1
+        std::vector<int64_t> ck;       ///< rows: 0 START, 1 NONE, 2 a part
+        int64_t interactions{0};
+    };
+    Question question(const Parts& parts);
 
     /// The tree of pieces after the second pass.  A part that keeps its parent keeps the very piece it hung from; one that changes hangs
     /// from the first piece of its new parent.  row: the row of parts that was taken, at the first piece of a part, else -1.
