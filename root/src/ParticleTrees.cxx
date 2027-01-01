@@ -42,6 +42,7 @@ namespace {
             }
             tree->Fill();
         }
+        tree->ResetBranchAddresses();    // the tree lives on in the file, the numbers above do not
     }
 }  // namespace
 
