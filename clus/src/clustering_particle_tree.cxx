@@ -282,7 +282,9 @@ class ClusteringParticleTree : public Aux::Logger, public IConfigurable, public 
         const auto& im = w.event.image;
         const auto& geo = m_detector.geometry;
         std::vector<FitValues::Part> part;
-        for (const auto& a : p.pieces) part.push_back({a.line, a.arc});
+        // In 32 bits, as the trained programs store the ends of a piece: a fit point exactly 30 mm from an end belongs to that end or not by the
+        // last digit, and the median charge of the end then moves by some per cent
+        for (const auto& a : p.pieces) part.push_back({a.line, {Mlpr::through_float(a.arc[0]), Mlpr::through_float(a.arc[1])}});
         const auto fit = FitValues::piece_values(part, w.fits, w.profiles, w.graph.lines, w.graph.trunks);
         const auto parents = InterPieces::possible_parents(p, im, geo, w.graph, group, near);
         const auto values = InterPieces::particle_input(p, im, geo, w.graph, parents, fit.trunk_piece);
