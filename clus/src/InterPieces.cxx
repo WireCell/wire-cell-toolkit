@@ -1,0 +1,992 @@
+// Steps and numbers are those of pr_ml/docs/122_results/mlpr_r1/d122_pieces_r1.py, 121_results/scripts/d121_realpack_r{2,3,5}.py and
+// 106_results/scripts/d106_pack_r2.py; function names of the Python programs stand at each part.
+#include "WireCellClus/InterPieces.h"
+#include "WireCellUtil/Exceptions.h"
+
+#include <Eigen/Core>
+#include <Eigen/Eigenvalues>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <set>
+#include <tuple>
+
+using namespace WireCell;
+using namespace WireCell::Clus::InterPieces;
+
+namespace {
+    constexpr double kInf = std::numeric_limits<double>::infinity();
+    constexpr double kStep = 3.0;         // points along a line
+    constexpr double kTouch = 10.0;       // a clump's points, and a clump and its line
+    constexpr double kFar = 60.0;         // no point belongs to a line farther away
+    constexpr double kClumpPoint = 0.5;   // a point of a clump is found again
+    constexpr double kVoxel = 10.0;
+    constexpr double kEndLength = 30.0;   // direction and charge at the end of a line
+    constexpr double kTolDrift = 5.0, kTolClip = 10.0;
+    constexpr double kSameWall = 100.0;   // two volumes share a cathode or an anode
+    constexpr double kLargeShare = 0.01;
+    constexpr double kSmallToLarge = 2000.0, kSmallToSmall = 300.0;
+    constexpr size_t kSmallNear = 4, kRestAcross = 2, kPointTo = 4;
+    constexpr double kPointBack = 2000.0, kAtStart = 5.0;
+
+    Point3 sub(const Point3& a, const Point3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+    double dot(const Point3& a, const Point3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+    double norm(const Point3& a) { return std::sqrt(dot(a, a)); }
+    double norm_yz(const Point3& a) { return std::sqrt(a[1] * a[1] + a[2] * a[2]); }
+    Point3 cross(const Point3& a, const Point3& b)
+    {
+        return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    }
+
+    // numpy's sum: the order of the additions decides the last digit, and the order of the pieces can hang on it
+    double np_sum(const double* a, size_t n)
+    {
+        if (n < 8) {
+            double r = 0;
+            for (size_t i = 0; i < n; ++i) r += a[i];
+            return r;
+        }
+        if (n <= 128) {
+            double r[8];
+            std::copy(a, a + 8, r);
+            size_t i = 8;
+            for (; i < n - n % 8; i += 8) {
+                for (size_t k = 0; k < 8; ++k) r[k] += a[i + k];
+            }
+            double s = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+            for (; i < n; ++i) s += a[i];
+            return s;
+        }
+        size_t half = n / 2;
+        half -= half % 8;
+        return np_sum(a, half) + np_sum(a + half, n - half);
+    }
+    double np_sum(const std::vector<double>& a) { return np_sum(a.data(), a.size()); }
+
+    // Python's round(x, 3): right in the decimal sense, as printf
+    double round3(double x)
+    {
+        char s[400];
+        std::snprintf(s, sizeof s, "%.3f", x);
+        return std::strtod(s, nullptr);
+    }
+
+    // d121_realpack_r2.densify
+    void densify(const std::vector<Point3>& p, std::vector<Point3>& out)
+    {
+        if (p.empty()) return;
+        out.push_back(p[0]);
+        for (size_t i = 1; i < p.size(); ++i) {
+            const Point3 d = sub(p[i], p[i - 1]);
+            const int n = std::max(static_cast<int>(std::ceil(norm(d) / kStep)), 1);
+            for (int k = 1; k <= n; ++k) {
+                const double t = static_cast<double>(k) / n;
+                out.push_back({p[i - 1][0] + d[0] * t, p[i - 1][1] + d[1] * t, p[i - 1][2] + d[2] * t});
+            }
+        }
+    }
+
+    // d106_census.components: points joined within r; the groups in the order of their first rows, rows ascending
+    std::vector<std::vector<size_t>> components(const std::vector<Point3>& points, const std::vector<size_t>& rows, double r)
+    {
+        using Cell = std::array<int64_t, 3>;
+        const size_t n = rows.size();
+        std::vector<std::pair<Cell, size_t>> cells(n);
+        for (size_t i = 0; i < n; ++i) {
+            for (size_t k = 0; k < 3; ++k) cells[i].first[k] = static_cast<int64_t>(std::floor(points[rows[i]][k] / r));
+            cells[i].second = i;
+        }
+        std::sort(cells.begin(), cells.end());
+        std::vector<size_t> up(n);
+        std::iota(up.begin(), up.end(), 0);
+        auto find = [&](size_t a) {
+            while (up[a] != a) a = up[a] = up[up[a]];
+            return a;
+        };
+        std::vector<std::pair<Cell, std::pair<size_t, size_t>>> box;    // cell, its range
+        for (size_t i = 0; i < n;) {
+            size_t j = i;
+            while (j < n && cells[j].first == cells[i].first) ++j;
+            box.push_back({cells[i].first, {i, j}});
+            i = j;
+        }
+        for (size_t b = 0; b < box.size(); ++b) {
+            for (int dx = 0; dx <= 1; ++dx) {
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dz = -1; dz <= 1; ++dz) {
+                        const Cell c{box[b].first[0] + dx, box[b].first[1] + dy, box[b].first[2] + dz};
+                        if (c < box[b].first) continue;
+                        const auto it = std::lower_bound(box.begin() + b, box.end(), c, [](const auto& x, const Cell& y) { return x.first < y; });
+                        if (it == box.end() || it->first != c) continue;
+                        for (size_t i = box[b].second.first; i < box[b].second.second; ++i) {
+                            for (size_t j = it->second.first; j < it->second.second; ++j) {
+                                const size_t p = cells[i].second, q = cells[j].second;
+                                const Point3 d = sub(points[rows[p]], points[rows[q]]);
+                                if (p == q || dot(d, d) > r * r) continue;
+                                const size_t u = find(p), v = find(q);
+                                up[std::max(u, v)] = std::min(u, v);    // so a root is the first of its group
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        std::vector<std::vector<size_t>> out;
+        std::vector<size_t> at(n);
+        for (size_t i = 0; i < n; ++i) {
+            const size_t u = find(i);
+            if (u == i) {
+                at[i] = out.size();
+                out.emplace_back();
+            }
+            out[at[u]].push_back(rows[i]);
+        }
+        return out;
+    }
+
+    std::vector<Point3> graph_frame(const Image& image)
+    {
+        std::vector<Point3> p = image.points;
+        for (size_t i = 0; i < p.size(); ++i) p[i][0] = image.x[i];
+        return p;
+    }
+
+    void check(const Image& image, const Geometry& geometry)
+    {
+        const size_t n = image.points.size();
+        if (image.x.size() != n || image.q.size() != n || image.volume.size() != n) raise<ValueError>("InterPieces: image arrays of different length");
+        for (int v : image.volume) {
+            if (v < 0 || static_cast<size_t>(v) >= geometry.volumes.size()) raise<ValueError>("InterPieces: a point in no drift volume");
+        }
+    }
+
+    // what stands per piece while the values are made (the dicts of d106_pack_r2.build_nodes)
+    struct End {
+        Point3 p, dir;
+        double drift;    // from the anode
+        double dqdx;
+    };
+    struct Body_ {
+        int volume;
+        double Q, L, tlo, thi;
+        size_t n;
+        Point3 c, axis;
+        std::vector<End> ends;
+        std::vector<Point3> voxels;
+        std::optional<std::pair<Point3, Point3>> points_back;    // start and axis of a shower
+    };
+
+    Point3 centre(const Image& image, const std::vector<size_t>& rows, double& Q)
+    {
+        std::vector<double> w(rows.size());
+        for (size_t i = 0; i < rows.size(); ++i) w[i] = image.q[rows[i]];
+        Q = np_sum(w);
+        if (!(Q > 0)) std::fill(w.begin(), w.end(), 1.0);
+        Point3 c{0, 0, 0};
+        for (size_t i = 0; i < rows.size(); ++i) {
+            for (size_t k = 0; k < 3; ++k) c[k] += image.points[rows[i]][k] * w[i];
+        }
+        const double s = np_sum(w);
+        for (double& v : c) v /= s;
+        return c;
+    }
+
+    Point3 canon(Point3 a)
+    {
+        for (int k : {2, 1, 0}) {
+            if (std::fabs(a[k]) > 1e-9) return a[k] > 0 ? a : Point3{-a[0], -a[1], -a[2]};
+        }
+        return a;
+    }
+
+    double path_length(const std::vector<Point3>& p)
+    {
+        double s = 0;
+        for (size_t i = 1; i < p.size(); ++i) s += norm(sub(p[i], p[i - 1]));
+        return s;
+    }
+
+    // d92_step0.end_dir: an end of a line and the direction out of it
+    void end_direction(const std::vector<Point3>& path, bool first, Point3& e, Point3& d)
+    {
+        const size_t n = path.size();
+        auto at = [&](size_t i) -> const Point3& { return first ? path[i] : path[n - 1 - i]; };
+        e = at(0);
+        d = {0, 0, 0};
+        if (n < 2) return;
+        double s = 0;
+        size_t k = 0;
+        while (k < n - 1 && s < kEndLength) {
+            ++k;
+            s += norm(sub(at(k), at(k - 1)));
+        }
+        const Point3 v = sub(e, at(std::max<size_t>(k, 1)));
+        const double r = norm(v);
+        if (r > 0) d = {v[0] / r, v[1] / r, v[2] / r};
+    }
+
+    std::vector<Point3> voxels(const Image& image, const std::vector<size_t>& rows)
+    {
+        std::set<std::array<int64_t, 3>> seen;
+        std::vector<Point3> out;
+        for (size_t i : rows) {
+            const Point3& p = image.points[i];
+            if (seen.insert({static_cast<int64_t>(std::floor(p[0] / kVoxel)), static_cast<int64_t>(std::floor(p[1] / kVoxel)), static_cast<int64_t>(std::floor(p[2] / kVoxel))}).second) out.push_back(p);
+        }
+        return out;
+    }
+
+    struct Pointing {
+        double cosine, miss, distance;
+        bool operator<(const Pointing& o) const { return std::tie(cosine, miss, distance) < std::tie(o.cosine, o.miss, o.distance); }
+    };
+    // d121_realpack_r3.point_back: the place that lies best behind the start of a shower
+    std::optional<Pointing> point_back(const std::pair<Point3, Point3>& shower, const Body_& b)
+    {
+        std::optional<Pointing> best;
+        auto one = [&](const Point3& p) {
+            const Point3 v = sub(shower.first, p);
+            const double r = norm(v), al = dot(v, shower.second);
+            if (!(r <= kPointBack && (al > 0 || r <= kAtStart))) return;
+            const double c = r > kAtStart ? al / std::max(r, 1e-9) : 1.0;
+            if (!best || c > best->cosine) best = Pointing{c, std::sqrt(std::max(r * r - al * al, 0.0)), r};
+        };
+        if (b.ends.empty()) {
+            for (const auto& p : b.voxels) one(p);
+        }
+        else {
+            for (const auto& e : b.ends) one(e.p);
+        }
+        return best;
+    }
+
+    enum Wall { kApart, kSame, kCathode, kAnode };
+    Wall wall(const Geometry& g, int a, int b)
+    {
+        if (a == b) return kSame;
+        const Volume &u = g.volumes[a], &v = g.volumes[b];
+        if (u.drift_sign == v.drift_sign) return kApart;
+        if (std::fabs(u.cathode_x - v.cathode_x) <= kSameWall) return kCathode;
+        if (std::fabs(u.anode_x - v.anode_x) <= kSameWall) return kAnode;
+        return kApart;
+    }
+
+    // d106_pack_r2.Dist: closest distance of the voxel points, in y and z only across volumes
+    class Distance {
+      public:
+        explicit Distance(const std::vector<Body_>& b)
+          : m_b(b)
+          , m_tree(2 * b.size())
+        {
+        }
+        double operator()(size_t a, size_t b)
+        {
+            const auto key = std::minmax(a, b);
+            const auto it = m_known.find(key);
+            if (it != m_known.end()) return it->second;
+            const bool flat = m_b[a].volume != m_b[b].volume;
+            if (m_b[a].voxels.size() > m_b[b].voxels.size()) std::swap(a, b);
+            auto& tree = m_tree[2 * b + flat];
+            if (!tree) tree.emplace(points(b, flat));
+            double d = kInf;
+            for (const auto& p : points(a, flat)) d = std::min(d, tree->nearest(p).second);
+            return m_known[key] = d;
+        }
+
+      private:
+        const std::vector<Body_>& m_b;
+        std::vector<std::optional<Tree>> m_tree;
+        std::map<std::pair<size_t, size_t>, double> m_known;
+        std::vector<Point3> points(size_t i, bool flat) const
+        {
+            std::vector<Point3> p = m_b[i].voxels;
+            if (flat) {
+                for (auto& x : p) x[0] = 0;
+            }
+            return p;
+        }
+    };
+
+    // d121_realpack_r3.links: pair -> rank
+    std::map<std::pair<size_t, size_t>, int> make_links(const std::vector<Body_>& N, const std::vector<char>& large, const Geometry& g,
+                                                        const std::set<std::pair<size_t, size_t>>& shared, Distance& dist, size_t near, size_t across)
+    {
+        const size_t n = N.size();
+        std::map<std::pair<size_t, size_t>, int> out;
+        auto put = [&](size_t a, size_t b, int r) {
+            const auto it = out.emplace(std::minmax(a, b), r).first;
+            it->second = std::min(it->second, r);
+        };
+        std::vector<double> r3(n, 0), r2(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            for (const auto& p : N[i].voxels) {
+                r3[i] = std::max(r3[i], norm(sub(p, N[i].c)));
+                r2[i] = std::max(r2[i], norm_yz(sub(p, N[i].c)));
+            }
+        }
+        const size_t nv = g.volumes.size();
+        std::vector<std::vector<size_t>> big(nv), small(nv), all(nv);
+        for (size_t i = 0; i < n; ++i) {
+            (large[i] ? big : small)[N[i].volume].push_back(i);
+            all[N[i].volume].push_back(i);
+        }
+        // the k nearest of `pool` within R; pieces are looked at in the order of a lower bound of their distance
+        auto nearest = [&](size_t a, const std::vector<size_t>& pool, size_t k, double R, bool flat) {
+            std::vector<std::pair<double, size_t>> low, got;
+            for (size_t b : pool) {
+                if (b == a) continue;
+                const Point3 d = sub(N[b].c, N[a].c);
+                low.push_back({flat ? norm_yz(d) - r2[b] - r2[a] : norm(d) - r3[b] - r3[a], b});
+            }
+            std::stable_sort(low.begin(), low.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+            for (const auto& [l, b] : low) {
+                if (l > R || (got.size() >= k && l > got[k - 1].first)) break;
+                const double d = dist(a, b);
+                if (d <= R) got.insert(std::upper_bound(got.begin(), got.end(), std::make_pair(d, b)), {d, b});
+            }
+            if (got.size() > k) got.resize(k);
+            return got;
+        };
+        auto add = [&](size_t a, const std::vector<std::pair<double, size_t>>& got) {
+            for (size_t r = 0; r < got.size(); ++r) put(a, got[r].second, static_cast<int>(r) + 1);
+        };
+        for (size_t a = 0; a < n; ++a) {
+            add(a, nearest(a, big[N[a].volume], near, large[a] ? 1e9 : kSmallToLarge, false));
+            if (!large[a]) add(a, nearest(a, small[N[a].volume], kSmallNear, kSmallToSmall, false));
+        }
+        for (size_t v = 0; v < nv; ++v) {
+            for (size_t w = 0; w < nv; ++w) {
+                const Wall kind = wall(g, v, w);
+                if (v == w || kind == kApart || all[v].empty() || all[w].empty()) continue;
+                std::vector<size_t> with, without;
+                for (size_t b : big[w]) (N[b].ends.empty() ? without : with).push_back(b);
+                auto drift = [&](size_t i, const End& e) { return e.drift - (kind == kCathode ? N[i].L : 0.0); };
+                for (size_t a : all[v]) {
+                    const bool ends = large[a] && !N[a].ends.empty();
+                    if (ends && !with.empty()) {
+                        std::vector<std::pair<double, size_t>> m;    // best pair of ends: gap in y, z and difference of the drift
+                        for (size_t b : with) {
+                            double best = kInf;
+                            for (const End& e : N[a].ends) {
+                                for (const End& f : N[b].ends) best = std::min(best, norm_yz(sub(f.p, e.p)) + std::fabs(drift(b, f) - drift(a, e)));
+                            }
+                            m.push_back({best, b});
+                        }
+                        std::stable_sort(m.begin(), m.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+                        if (m.size() > across) m.resize(across);
+                        add(a, m);
+                    }
+                    add(a, nearest(a, ends ? without : big[w], kRestAcross, large[a] ? 1e9 : kSmallToLarge, true));
+                }
+            }
+        }
+        for (const auto& [a, b] : shared) put(a, b, 0);
+        for (size_t a = 0; a < n; ++a) {
+            if (!large[a] || !N[a].points_back) continue;
+            std::vector<std::pair<double, size_t>> c;
+            for (size_t b : big[N[a].volume]) {
+                if (b == a) continue;
+                if (const auto p = point_back(*N[a].points_back, N[b])) c.push_back({-p->cosine, b});
+            }
+            std::sort(c.begin(), c.end());
+            for (size_t i = 0; i < std::min(c.size(), kPointTo); ++i) put(a, c[i].second, 0);
+        }
+        return out;
+    }
+
+    // d106_pack_r2.pair_feats: the first 22 values of a link
+    std::array<double, kLinkValues> pair_values(const Body_& A, const Body_& B, Wall kind, double closest, const Tree& image)
+    {
+        enum { same_dv, adj_cathode, adj_anode, lg_dclose, lg_dcent, cos_axes, q_ratio, n_ratio, t_overlap, t_overlap_ok, has_ends, lg_end_gap, cos_facing, lg_pmiss_min,
+               lg_pmiss_max, under_gap, lg_oop_min, lg_oop_max, tstar, tstar_in, lg_dpierce, dqdx_ratio };
+        std::array<double, kLinkValues> f{};
+        const bool same = kind == kSame, cathode = kind == kCathode;
+        f[same_dv] = same;
+        f[adj_cathode] = cathode;
+        f[adj_anode] = kind == kAnode;
+        f[lg_dclose] = std::log1p(closest);
+        const Point3 dc = sub(A.c, B.c);
+        f[lg_dcent] = std::log1p(same ? norm(dc) : norm_yz(dc));
+        f[cos_axes] = std::fabs(dot(A.axis, B.axis));
+        f[q_ratio] = std::min(A.Q, B.Q) / std::max({A.Q, B.Q, 1e-9});
+        f[n_ratio] = static_cast<double>(std::min(A.n, B.n)) / std::max(A.n, B.n);
+        f[t_overlap] = std::min(A.thi, B.thi) - std::max(A.tlo, B.tlo);
+        f[t_overlap_ok] = f[t_overlap] >= 0;
+        if (A.ends.empty() || B.ends.empty()) return f;
+        f[has_ends] = 1;
+        auto drift = [&](const Body_& b, const End& e) { return cathode ? e.drift - b.L : e.drift; };
+        const End *ea = nullptr, *eb = nullptr;
+        double best = kInf;
+        for (const End& e : A.ends) {
+            for (const End& g : B.ends) {
+                const Point3 d = sub(e.p, g.p);
+                const double m = same ? norm(d) : norm_yz(d) + std::fabs(drift(A, e) - drift(B, g));
+                if (!ea || m < best) {
+                    best = m;
+                    ea = &e;
+                    eb = &g;
+                }
+            }
+        }
+        const Point3 &pa = ea->p, &pb = eb->p, ab = sub(pb, pa), ba = sub(pa, pb);
+        f[cos_facing] = -dot(ea->dir, eb->dir);
+        f[dqdx_ratio] = std::min(ea->dqdx, eb->dqdx) / std::max({ea->dqdx, eb->dqdx, 1e-9});
+        if (same) {
+            const double g = norm(ba);
+            f[lg_end_gap] = std::log1p(g);
+            const double la = norm(cross(ab, ea->dir)), lb = norm(cross(ba, eb->dir));
+            f[lg_pmiss_min] = std::log1p(std::min(la, lb));
+            f[lg_pmiss_max] = std::log1p(std::max(la, lb));
+            if (g <= 12.0) {
+                f[under_gap] = 1;
+            }
+            else {
+                const int m = std::max(static_cast<int>(std::floor(g / 5)), 1);
+                int hit = 0;
+                for (int k = 1; k <= m; ++k) {
+                    const double t = static_cast<double>(k) / (m + 1);
+                    hit += image.nearest({pa[0] + ab[0] * t, pa[1] + ab[1] * t, pa[2] + ab[2] * t}).second <= 6.0;
+                }
+                f[under_gap] = static_cast<double>(hit) / m;
+            }
+            return f;
+        }
+        f[lg_end_gap] = std::log1p(norm_yz(ba));
+        auto out_of_plane = [](const Point3& dir, const Point3& to) {    // the distance that no time can repair
+            const Point3 n = cross(dir, {1, 0, 0});
+            const double r = norm(n);
+            return r > 1e-6 ? std::fabs((n[0] / r) * to[0] + (n[1] / r) * to[1] + (n[2] / r) * to[2]) : norm_yz(to);
+        };
+        const double oa = out_of_plane(ea->dir, ab), ob = out_of_plane(eb->dir, ba);
+        f[lg_oop_min] = std::log1p(std::min(oa, ob));
+        f[lg_oop_max] = std::log1p(std::max(oa, ob));
+        const double ts = 0.5 * (drift(A, *ea) / A.L + drift(B, *eb) / B.L), tol = kTolDrift / (0.5 * (A.L + B.L));
+        f[tstar] = ts;
+        f[tstar_in] = A.tlo - tol <= ts && ts <= A.thi + tol && B.tlo - tol <= ts && ts <= B.thi + tol;
+        f[lg_dpierce] = std::log1p(std::fabs(drift(A, *ea) - drift(B, *eb)));
+        return f;
+    }
+}  // namespace
+
+// ---- the search tree: scipy/spatial/ckdtree, build and query, balanced and with compact nodes, 16 points in a leaf, one neighbour
+
+Tree::Tree(std::vector<Point3> points)
+  : m_points(std::move(points))
+  , m_order(m_points.size())
+{
+    std::iota(m_order.begin(), m_order.end(), 0);
+    if (!m_points.empty()) m_low = m_high = m_points[0];
+    for (const auto& p : m_points) {
+        for (size_t k = 0; k < 3; ++k) {
+            m_low[k] = std::min(m_low[k], p[k]);
+            m_high[k] = std::max(m_high[k], p[k]);
+        }
+    }
+    build(0, m_points.size());
+}
+
+int Tree::build(size_t begin, size_t end)
+{
+    const int me = m_nodes.size();
+    m_nodes.emplace_back();
+    m_nodes[me].begin = begin;
+    m_nodes[me].end = end;
+    if (end - begin <= 16) return me;
+    Point3 low = m_points[m_order[begin]], high = low;
+    for (size_t i = begin + 1; i < end; ++i) {
+        const Point3& p = m_points[m_order[i]];
+        for (size_t k = 0; k < 3; ++k) {
+            low[k] = std::min(low[k], p[k]);
+            high[k] = std::max(high[k], p[k]);
+        }
+    }
+    int axis = 0;
+    double size = 0;
+    for (int k = 0; k < 3; ++k) {
+        if (high[k] - low[k] > size) {
+            axis = k;
+            size = high[k] - low[k];
+        }
+    }
+    if (high[axis] == low[axis]) return me;
+    const auto b = m_order.begin() + begin, e = m_order.begin() + end, mid = b + (end - begin) / 2;
+    auto at = [&](size_t i) { return m_points[i][axis]; };
+    std::nth_element(b, mid, e, [&](size_t i, size_t j) { return at(i) < at(j); });
+    double split = at(*mid);
+    auto below = [&](size_t i) { return at(i) < split; };
+    auto p = std::partition(b, mid, below);
+    if (p == b) {    // no point below: the smallest ones go to one side
+        split = std::nextafter(low[axis], kInf);
+        p = std::partition(b, e, below);
+    }
+    const size_t cut = p - m_order.begin();
+    const int less = build(begin, cut), more = build(cut, end);
+    m_nodes[me].axis = axis;
+    m_nodes[me].split = split;
+    m_nodes[me].less = less;
+    m_nodes[me].more = more;
+    return me;
+}
+
+std::pair<size_t, double> Tree::nearest(const Point3& x) const
+{
+    struct Cell {
+        int node;
+        double d2;       // smallest possible square of the distance
+        Point3 side;     // its parts
+    };
+    size_t found = m_points.size();
+    double best = kInf;
+    Cell c{0, 0, {}};
+    for (size_t k = 0; k < 3; ++k) {
+        const double t = std::max(0.0, std::max(x[k] - m_high[k], m_low[k] - x[k]));
+        c.side[k] = t * t;
+        c.d2 += c.side[k];
+    }
+    std::vector<Cell> heap;    // the order of cells at equal distance matters, too: no std::priority_queue
+    auto push = [&](const Cell& v) {
+        heap.push_back(v);
+        for (size_t i = heap.size() - 1; i > 0 && heap[i].d2 < heap[(i - 1) / 2].d2; i = (i - 1) / 2) std::swap(heap[i], heap[(i - 1) / 2]);
+    };
+    auto pop = [&]() {
+        const Cell r = heap[0];
+        heap[0] = heap.back();
+        heap.pop_back();
+        const size_t n = heap.size();
+        for (size_t i = 0, j = 1, k = 2; (j < n && heap[i].d2 > heap[j].d2) || (k < n && heap[i].d2 > heap[k].d2); j = 2 * i + 1, k = 2 * i + 2) {
+            const size_t l = (k < n && heap[j].d2 > heap[k].d2) ? k : j;
+            std::swap(heap[l], heap[i]);
+            i = l;
+        }
+        return r;
+    };
+    while (true) {
+        const Node& n = m_nodes[c.node];
+        if (n.axis < 0) {
+            for (size_t i = n.begin; i < n.end; ++i) {
+                const Point3 d = sub(m_points[m_order[i]], x);
+                const double s = dot(d, d);
+                if (s < best) {
+                    best = s;
+                    found = m_order[i];
+                }
+            }
+            if (heap.empty()) break;
+            c = pop();
+            continue;
+        }
+        if (c.d2 > best) break;
+        Cell far = c;
+        const double t = std::fabs(x[n.axis] - n.split);
+        const bool less = x[n.axis] < n.split;
+        c.node = less ? n.less : n.more;
+        far.node = less ? n.more : n.less;
+        far.d2 += t * t - far.side[n.axis];
+        far.side[n.axis] = t * t;
+        if (c.d2 > far.d2) std::swap(c, far);
+        if (far.d2 <= best) push(far);
+    }
+    return {found, std::sqrt(best)};
+}
+
+// ---- step 1: d122_pieces_r1.pieces
+
+Pieces WireCell::Clus::InterPieces::make_pieces(const Image& image, const Geometry& geometry, const Graph& graph)
+{
+    check(image, geometry);
+    const size_t n = image.points.size(), nv = geometry.volumes.size();
+    const auto& X = image.points;
+    const auto& vol = image.volume;
+    const std::vector<Point3> framed = graph_frame(image);
+    const Tree here(framed);
+    Pieces out;
+    out.point_piece.assign(n, -1);
+    out.point_unit.assign(n, -1);
+
+    // points of a clump stay out; every other goes to its nearest line
+    std::vector<char> clump(n, 0);
+    if (n) {
+        for (const auto& p : graph.clumps) {
+            const auto [i, d] = here.nearest(p);
+            if (d < kClumpPoint) clump[i] = 1;
+        }
+    }
+    std::vector<Point3> dense;
+    std::vector<int> dense_line;
+    for (size_t l = 0; l < graph.lines.size(); ++l) {
+        densify(graph.lines[l].points, dense);
+        dense_line.resize(dense.size(), static_cast<int>(l));
+    }
+    std::vector<std::vector<size_t>> own(graph.lines.size());
+    if (!dense.empty()) {
+        const Tree lines(dense);
+        for (size_t i = 0; i < n; ++i) {
+            if (clump[i]) continue;
+            const auto [j, d] = lines.nearest(framed[i]);
+            if (!(d > kFar)) own[dense_line[j]].push_back(i);
+        }
+    }
+
+    // a line is cut at the walls of the drift volumes; of two stretches in one volume the longer one counts
+    struct Arc {
+        int id;
+        double from, to;
+    };
+    std::vector<Arc> arcs;
+    std::vector<int> unit(n, -1);
+    for (size_t l = 0; l < graph.lines.size() && n; ++l) {
+        const auto& P = graph.lines[l].points;
+        std::vector<Point3> raw = P;
+        std::vector<int> at(P.size());
+        std::vector<double> arc(P.size(), 0);
+        for (size_t i = 0; i < P.size(); ++i) {
+            const size_t j = here.nearest(P[i]).first;
+            raw[i][0] += X[j][0] - framed[j][0];
+            at[i] = vol[j];
+            if (i) arc[i] = arc[i - 1] + norm(sub(P[i], P[i - 1]));
+        }
+        std::vector<std::tuple<size_t, size_t, size_t>> stretch;    // number of points, from, to
+        for (size_t i = 0; i < P.size();) {
+            size_t j = i;
+            while (j < P.size() && at[j] == at[i]) ++j;
+            stretch.push_back({j - i, i, j});
+            i = j;
+        }
+        std::sort(stretch.rbegin(), stretch.rend());
+        std::set<int> done;
+        for (const auto& [m, a, b] : stretch) {
+            const int v = at[a];
+            if (done.count(v) || m < 2) continue;
+            Unit u;
+            for (size_t i : own[l]) {
+                if (vol[i] == v) u.points.push_back(i);
+            }
+            if (u.points.empty()) continue;
+            done.insert(v);
+            u.kind = graph.lines[l].track ? kTrack : kShower;
+            u.path.assign(raw.begin() + a, raw.begin() + b);
+            u.line = l;
+            u.whole = {a == 0, b == P.size()};
+            for (size_t i : u.points) unit[i] = out.units.size();
+            arcs.push_back({graph.lines[l].id, arc[a], arc[b - 1]});
+            out.units.push_back(std::move(u));
+        }
+    }
+    const size_t nline = out.units.size();
+
+    // the rest is clumped anew; a clump that touches a line goes to it
+    std::vector<size_t> home(nline);
+    std::iota(home.begin(), home.end(), 0);    // group of each unit, here the unit that leads it
+    for (size_t v = 0; v < nv; ++v) {
+        std::vector<size_t> rest, lined;
+        std::vector<Point3> lined_points;
+        for (size_t i = 0; i < n; ++i) {
+            if (vol[i] != static_cast<int>(v)) continue;
+            if (unit[i] < 0) {
+                rest.push_back(i);
+            }
+            else {
+                lined.push_back(i);
+                lined_points.push_back(X[i]);
+            }
+        }
+        if (rest.empty()) continue;
+        const Tree tree(lined_points);
+        for (auto& p : components(X, rest, kTouch)) {
+            size_t to = out.units.size();
+            if (!lined.empty()) {
+                double best = kInf;
+                size_t j = 0;
+                for (size_t i : p) {
+                    const auto [k, d] = tree.nearest(X[i]);
+                    if (d < best) {
+                        best = d;
+                        j = k;
+                    }
+                }
+                if (best <= kTouch) to = unit[lined[j]];
+            }
+            home.push_back(to);
+            Unit u;
+            u.points = std::move(p);
+            out.units.push_back(std::move(u));
+        }
+    }
+
+    // pieces in the order of place and charge (d106_pack_r2.build_nodes)
+    std::vector<std::vector<size_t>> group(out.units.size());
+    for (size_t k = 0; k < out.units.size(); ++k) group[home[k]].push_back(k);
+    using Key = std::tuple<double, double, double, size_t, size_t>;
+    std::vector<std::pair<Key, Piece>> pieces;
+    for (auto& g : group) {
+        if (g.empty()) continue;
+        Piece p;
+        for (size_t k : g) p.points.insert(p.points.end(), out.units[k].points.begin(), out.units[k].points.end());
+        std::sort(p.points.begin(), p.points.end());
+        p.volume = vol[p.points[0]];
+        const Point3 c = centre(image, p.points, p.q);
+        if (g[0] < nline) {
+            p.kind = out.units[g[0]].kind;
+            p.line = arcs[g[0]].id;
+            p.arc = {arcs[g[0]].from, arcs[g[0]].to};
+        }
+        p.units = std::move(g);
+        const Key key{round3(c[2]), round3(c[1]), round3(p.q), p.points.size(), p.points[0]};
+        pieces.push_back({key, std::move(p)});
+    }
+    std::sort(pieces.begin(), pieces.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto& [key, p] : pieces) {
+        const int i = out.pieces.size();
+        for (size_t k : p.units) {
+            out.units[k].piece = i;
+            for (size_t j : out.units[k].points) {
+                out.point_piece[j] = i;
+                out.point_unit[j] = static_cast<int>(k);
+            }
+        }
+        out.pieces.push_back(std::move(p));
+    }
+    return out;
+}
+
+// ---- step 2: d121_realpack_r3.event
+
+const std::array<std::string, kPieceValues>& WireCell::Clus::InterPieces::piece_names()
+{
+    static const std::array<std::string, kPieceValues> names{
+        "lg_n_track", "lg_n_shower", "lg_n_clump", "lg_q", "lg_npts", "lg_trk_len", "lg_seg_len", "lg_sd1", "lg_sd2", "lg_sd3", "ax_x", "ax_y",
+        "ax_z", "lg_extent", "linearity", "cy_m", "cz_m", "drift_sign", "tlo", "thi", "t_width", "late", "early", "clip_end", "lg_free_ends", "lg_units",
+        "leftover_share", "vtx_degree", "in_body", "has_trunk", "trunk_found", "lg_trunk_len", "lg_to_core", "has_body", "lg_body_len", "lg_body_width"};
+    return names;
+}
+
+const std::array<std::string, kLinkValues>& WireCell::Clus::InterPieces::link_names()
+{
+    static const std::array<std::string, kLinkValues> names{
+        "same_dv", "adj_cathode", "adj_anode", "lg_dclose", "lg_dcent", "cos_axes", "q_ratio", "n_ratio", "t_overlap", "t_overlap_ok", "has_ends", "lg_end_gap",
+        "cos_facing", "lg_pmiss_min", "lg_pmiss_max", "under_gap", "lg_oop_min", "lg_oop_max", "tstar", "tstar_in", "lg_dpierce", "dqdx_ratio", "share_vtx",
+        "same_body", "n_point", "lg_point_miss", "lg_point_behind", "cos_point"};
+    return names;
+}
+
+Values WireCell::Clus::InterPieces::make_values(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph, size_t near, size_t across)
+{
+    check(image, geometry);
+    const auto& X = image.points;
+    const size_t n = pieces.pieces.size();
+    Values out;
+    out.pieces.resize(n);
+    std::vector<Body_> N(n);
+    std::vector<std::array<double, kPieceValues>> x(n);
+    double total = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const Piece& p = pieces.pieces[i];
+        const Volume& v = geometry.volumes[p.volume];
+        Body_& b = N[i];
+        b.volume = p.volume;
+        b.n = p.points.size();
+        b.c = centre(image, p.points, b.Q);
+        b.L = std::fabs(v.cathode_x - v.anode_x);
+        total += b.Q;
+
+        // widths and main axis, by charge
+        Point3 sd{0, 0, 0};
+        b.axis = {0, 0, 1};
+        if (b.n >= 3) {
+            Eigen::Matrix3d C = Eigen::Matrix3d::Zero();
+            double s = 0;
+            for (size_t j : p.points) {
+                const Point3 d = sub(X[j], b.c);
+                const double w = b.Q > 0 ? image.q[j] : 1.0;
+                s += w;
+                for (int k = 0; k < 3; ++k) {
+                    for (int l = 0; l < 3; ++l) C(k, l) += d[k] * w * d[l];
+                }
+            }
+            C /= s;
+            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> e(C);
+            for (int k = 0; k < 3; ++k) sd[k] = std::sqrt(std::max(e.eigenvalues()[2 - k], 0.0));
+            b.axis = canon({e.eigenvectors()(0, 2), e.eigenvectors()(1, 2), e.eigenvectors()(2, 2)});
+        }
+        else if (b.n == 2) {
+            const Point3 d = sub(X[p.points[1]], X[p.points[0]]);
+            const double r = norm(d);
+            if (r > 0) b.axis = canon({d[0] / r, d[1] / r, d[2] / r});
+            sd[0] = r / 2;
+        }
+        double tmin = kInf, tmax = -kInf, dmin = kInf, dmax = -kInf;
+        for (size_t j : p.points) {
+            const double t = dot(sub(X[j], b.c), b.axis), d = v.drift_sign * (X[j][0] - v.anode_x);
+            tmin = std::min(tmin, t);
+            tmax = std::max(tmax, t);
+            dmin = std::min(dmin, d);
+            dmax = std::max(dmax, d);
+        }
+        b.tlo = (dmax - b.L) / b.L;
+        b.thi = dmin / b.L;
+        b.voxels = voxels(image, p.points);
+
+        std::array<int, 3> count{};
+        double track = 0, line = 0;
+        for (size_t k : p.units) {
+            const Unit& u = pieces.units[k];
+            ++count[u.kind];
+            if (u.kind == kClump) continue;
+            const double l = path_length(u.path);
+            line += l;
+            if (u.kind == kTrack) track += l;
+            for (bool first : {true, false}) {
+                End e;
+                end_direction(u.path, first, e.p, e.dir);
+                e.drift = v.drift_sign * (e.p[0] - v.anode_x);
+                double q = 0, lo = kInf, hi = -kInf;
+                size_t m = 0;
+                for (size_t j : u.points) {
+                    const Point3 d = sub(X[j], e.p);
+                    if (norm(d) > kEndLength) continue;
+                    ++m;
+                    q += image.q[j];
+                    const double t = dot(d, e.dir);
+                    lo = std::min(lo, t);
+                    hi = std::max(hi, t);
+                }
+                e.dqdx = q / std::max(m > 1 && norm(e.dir) > 0 ? hi - lo : 0.0, 5.0);
+                b.ends.push_back(e);
+            }
+        }
+        size_t k = 0;
+        for (double y : {std::log1p(count[kTrack]), std::log1p(count[kShower]), std::log1p(count[kClump]), std::log1p(b.Q), std::log1p(static_cast<double>(b.n)), std::log1p(track),
+                         std::log1p(line), std::log1p(sd[0]), std::log1p(sd[1]), std::log1p(sd[2]), b.axis[0], b.axis[1], b.axis[2], std::log1p(tmax - tmin),
+                         sd[0] > 0 ? (sd[0] - sd[1]) / sd[0] : 0.0, b.c[1] / 1000, b.c[2] / 1000, v.drift_sign, b.tlo, b.thi, b.thi - b.tlo, double(dmax > b.L + kTolDrift),
+                         double(dmin < -kTolDrift), double(geometry.past_cathode && dmax >= b.L + *geometry.past_cathode - kTolClip), std::log1p(static_cast<double>(b.ends.size())),
+                         std::log1p(static_cast<double>(p.units.size())), 0.0}) {
+            x[i][k++] = y;
+        }
+    }
+
+    // what the graph says of vertices and showers
+    enum { vtx_degree = 27, in_body, has_trunk, trunk_found, lg_trunk_len, lg_to_core, has_body, lg_body_len, lg_body_width };
+    std::map<int, int> degree;
+    for (const auto& l : graph.lines) {
+        for (int v : l.ends) ++degree[v];
+    }
+    std::map<int, size_t> body_row;
+    for (size_t b = 0; b < graph.bodies.size(); ++b) body_row[graph.bodies[b].id] = b;    // one body per number, the last one
+    std::vector<size_t> body_order;
+    {
+        std::set<int> seen;
+        for (const auto& b : graph.bodies) {
+            if (seen.insert(b.id).second) body_order.push_back(body_row[b.id]);
+        }
+    }
+    std::map<int, int> body_of;
+    for (size_t b : body_order) {
+        for (int l : graph.bodies[b].lines) body_of[l] = graph.bodies[b].id;
+    }
+    std::vector<int> body(n, -1);
+    std::map<int, std::vector<size_t>> of_line;                       // number of a line -> its pieces
+    std::map<std::pair<int, int>, std::vector<size_t>> at_vertex;     // vertex and volume -> pieces
+    for (const Unit& u : pieces.units) {
+        if (u.kind == kClump) continue;
+        const Line& l = graph.lines[u.line];
+        double d = 0;
+        for (size_t e : {0, 1}) {
+            if (!u.whole[e]) continue;
+            d += degree[l.ends[e]] - 1;
+            at_vertex[{l.ends[e], N[u.piece].volume}].push_back(u.piece);
+        }
+        const auto it = body_of.find(l.id);
+        x[u.piece][vtx_degree] = std::log1p(d);
+        if (it != body_of.end()) body[u.piece] = it->second;
+        x[u.piece][in_body] = it != body_of.end() && it->second >= 0;
+        of_line[l.id].push_back(u.piece);
+    }
+    const std::vector<Point3> framed = graph_frame(image);
+    const Tree here(framed), all(X);
+    auto raw = [&](Point3 p) {
+        const size_t j = here.nearest(p).first;
+        p[0] += X[j][0] - framed[j][0];
+        return std::make_pair(p, image.volume[j]);
+    };
+    std::vector<const Trunk*> trunks;
+    for (const auto& t : graph.trunks) trunks.push_back(&t);
+    std::stable_sort(trunks.begin(), trunks.end(), [](const Trunk* a, const Trunk* b) { return a->id < b->id; });
+    for (const Trunk* t : trunks) {
+        if (!n) break;
+        const auto [start, v] = raw(t->start);
+        std::optional<size_t> i;
+        for (int l : t->lines) {
+            for (size_t p : of_line[l]) {
+                if (!i && N[p].volume == v) i = p;
+            }
+        }
+        if (!i || x[*i][has_trunk] != 0) continue;
+        N[*i].points_back = {start, t->axis};
+        x[*i][has_trunk] = 1;
+        x[*i][trunk_found] = t->found;
+        x[*i][lg_trunk_len] = std::log1p(t->length);
+        x[*i][lg_to_core] = std::log1p(std::max(t->to_core, 0.0));
+    }
+    for (size_t k : body_order) {    // the line with most charge carries the size; it points only if the shower has no trunk
+        const Body& b = graph.bodies[k];
+        std::optional<size_t> i;
+        for (int l : b.lines) {
+            for (size_t p : of_line[l]) {
+                if (!i || N[p].Q > N[*i].Q || (N[p].Q == N[*i].Q && p < *i)) i = p;
+            }
+        }
+        if (!i) continue;
+        x[*i][has_body] = 1;
+        x[*i][lg_body_len] = std::log1p(b.length);
+        x[*i][lg_body_width] = std::log1p(b.width);
+        const auto [start, v] = raw(b.start);
+        if (b.trunk < 0 && !N[*i].points_back && N[*i].volume == v) N[*i].points_back = {start, b.axis};
+    }
+
+    out.large.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        out.large[i] = pieces.pieces[i].line >= 0 || !N[i].ends.empty() || N[i].Q >= kLargeShare * total;
+        for (size_t k = 0; k < kPieceValues; ++k) out.pieces[i][k] = static_cast<float>(x[i][k]);
+    }
+    std::set<std::pair<size_t, size_t>> shared;
+    for (const auto& [at, p] : at_vertex) {
+        for (size_t i = 0; i < p.size(); ++i) {
+            for (size_t j = i + 1; j < p.size(); ++j) {
+                if (p[i] != p[j]) shared.insert(std::minmax(p[i], p[j]));
+            }
+        }
+    }
+    Distance dist(N);
+    for (const auto& [ab, rank] : make_links(N, out.large, geometry, shared, dist, near, across)) {
+        const auto [a, b] = ab;
+        const Wall kind = wall(geometry, N[a].volume, N[b].volume);
+        auto f = pair_values(N[a], N[b], kind, dist(a, b), all);
+        if (kind == kSame) {
+            std::optional<Pointing> best;
+            int count = 0;
+            for (const auto& p : {N[a].points_back ? point_back(*N[a].points_back, N[b]) : std::nullopt, N[b].points_back ? point_back(*N[b].points_back, N[a]) : std::nullopt}) {
+                if (!p) continue;
+                ++count;
+                if (!best || *best < *p) best = p;
+            }
+            f[22] = shared.count(ab);
+            f[23] = body[a] >= 0 && body[a] == body[b];
+            f[24] = count;
+            if (best) {
+                f[25] = std::log1p(best->miss);
+                f[26] = std::log1p(best->distance);
+                f[27] = best->cosine;
+            }
+        }
+        out.links.push_back({static_cast<int>(a), static_cast<int>(b)});
+        out.rank.push_back(rank);
+        out.link_values.emplace_back();
+        for (size_t k = 0; k < kLinkValues; ++k) out.link_values.back()[k] = static_cast<float>(f[k]);
+    }
+    return out;
+}
