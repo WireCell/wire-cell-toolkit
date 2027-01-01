@@ -23,6 +23,7 @@ codebase. Start with the overview, then follow the links to each deep-dive docum
 | [vertex_tracks.md](vertex_tracks.md) | Input points of the neutrino vertex network with the numbers of the fitted tracks: `ClusteringVertexTracks` |
 | [particle_tree.md](particle_tree.md) | One particle tree from the scores of a network: `ParticleTree`, pure functions, not called yet |
 | [inter_pieces.md](inter_pieces.md) | Pieces of an event and their numbers for the interaction network: `InterPieces`, pure functions, not called yet |
+| [fit_values.md](fit_values.md) | what the track fit says about a piece: the 32 fit numbers of the particle tree network (pr_ml doc 123, O1139) |
 | [external_graph_builder.md](external_graph_builder.md) | From the network to the track fit: `ClusteringEgBuild`, the path of held track ends, which clusters are fitted |
 | [trajectory_tie.md](trajectory_tie.md) | Smoothing of the fitted path (`traj_tie_len_2nd`) |
 
