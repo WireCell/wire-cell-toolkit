@@ -886,16 +886,28 @@ const std::array<std::string, kLinkValues>& WireCell::Clus::InterPieces::link_na
     return names;
 }
 
-Values WireCell::Clus::InterPieces::make_values(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph, size_t near, size_t across)
+namespace {
+    // the pieces as the link rule sees them, and their values
+    struct Described {
+        std::vector<Body_> bodies;
+        std::vector<std::array<double, kPieceValues>> values;
+        std::vector<int> shower;                            // number of the body each piece belongs to, -1 none
+        std::set<std::pair<size_t, size_t>> shared;         // pairs of pieces that meet in a vertex
+        double total{0};
+    };
+}
+
+static Described describe(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph)
 {
     check(image, geometry);
     const auto& X = image.points;
     const size_t n = pieces.pieces.size();
-    Values out;
-    out.pieces.resize(n);
-    std::vector<Body_> N(n);
-    std::vector<std::array<double, kPieceValues>> x(n);
-    double total = 0;
+    Described out;
+    auto& N = out.bodies;
+    auto& x = out.values;
+    double& total = out.total;
+    N.resize(n);
+    x.resize(n);
     for (size_t i = 0; i < n; ++i) {
         const Piece& p = pieces.pieces[i];
         const Volume& v = geometry.volumes[p.volume];
@@ -1000,7 +1012,8 @@ Values WireCell::Clus::InterPieces::make_values(const Pieces& pieces, const Imag
     for (size_t b : body_order) {
         for (int l : graph.bodies[b].lines) body_of[l] = graph.bodies[b].id;
     }
-    std::vector<int> body(n, -1);
+    auto& body = out.shower;
+    body.assign(n, -1);
     std::map<int, std::vector<size_t>> of_line;                       // number of a line -> its pieces
     std::map<std::pair<int, int>, std::vector<size_t>> at_vertex;     // vertex and volume -> pieces
     for (const Unit& u : pieces.units) {
@@ -1019,7 +1032,7 @@ Values WireCell::Clus::InterPieces::make_values(const Pieces& pieces, const Imag
         of_line[l.id].push_back(u.piece);
     }
     const std::vector<Point3> framed = graph_frame(image);
-    const Tree here(framed), all(X);
+    const Tree here(framed);
     auto raw = [&](Point3 p) {
         const size_t j = here.nearest(p).first;
         p[0] += X[j][0] - framed[j][0];
@@ -1060,18 +1073,30 @@ Values WireCell::Clus::InterPieces::make_values(const Pieces& pieces, const Imag
         if (b.trunk < 0 && !N[*i].points_back && N[*i].volume == v) N[*i].points_back = {start, b.axis};
     }
 
-    out.large.resize(n);
-    for (size_t i = 0; i < n; ++i) {
-        out.large[i] = pieces.pieces[i].line >= 0 || !N[i].ends.empty() || N[i].Q >= kLargeShare * total;
-        for (size_t k = 0; k < kPieceValues; ++k) out.pieces[i][k] = static_cast<float>(x[i][k]);
-    }
-    std::set<std::pair<size_t, size_t>> shared;
     for (const auto& [at, p] : at_vertex) {
         for (size_t i = 0; i < p.size(); ++i) {
             for (size_t j = i + 1; j < p.size(); ++j) {
-                if (p[i] != p[j]) shared.insert(std::minmax(p[i], p[j]));
+                if (p[i] != p[j]) out.shared.insert(std::minmax(p[i], p[j]));
             }
         }
+    }
+    return out;
+}
+
+Values WireCell::Clus::InterPieces::make_values(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph, size_t near, size_t across)
+{
+    const Described D = describe(pieces, image, geometry, graph);
+    const auto& N = D.bodies;
+    const auto& body = D.shower;
+    const auto& shared = D.shared;
+    const Tree all(image.points);
+    const size_t n = N.size();
+    Values out;
+    out.pieces.resize(n);
+    out.large.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        out.large[i] = pieces.pieces[i].line >= 0 || !N[i].ends.empty() || N[i].Q >= kLargeShare * D.total;
+        for (size_t k = 0; k < kPieceValues; ++k) out.pieces[i][k] = static_cast<float>(D.values[i][k]);
     }
     Distance dist(N);
     for (const auto& [ab, rank] : make_links(N, out.large, geometry, shared, dist, near, across)) {
@@ -1100,5 +1125,182 @@ Values WireCell::Clus::InterPieces::make_values(const Pieces& pieces, const Imag
         out.link_values.emplace_back();
         for (size_t k = 0; k < kLinkValues; ++k) out.link_values.back()[k] = static_cast<float>(f[k]);
     }
+    return out;
+}
+
+// ---- step 10: d122_candidates_r1.table, d123_cand_r2
+
+namespace {
+    constexpr double kWindowNear = 1000.0, kWindowFar = 2000.0;    // a trunk's window: 45 degrees to 1 m, 30 degrees to 2 m
+
+    double degrees(double radian) { return radian * (180.0 / 3.14159265358979323846); }
+    // the arc of a line stands as a 32-bit number in Python's files; volatile, as a compiler may drop the rounding
+    double through_float(double x)
+    {
+        volatile float f = static_cast<float>(x);
+        return f;
+    }
+    Point3 unit(const Point3& v)
+    {
+        const double r = std::max(norm(v), 1e-9);
+        return {v[0] / r, v[1] / r, v[2] / r};
+    }
+
+    // d122_walk_r1.part: a line between two places along it, a point every 5 mm at most
+    std::vector<Point3> stretch(const std::vector<Point3>& P, double a, double b)
+    {
+        std::vector<double> s(P.size(), 0);
+        for (size_t i = 1; i < P.size(); ++i) s[i] = s[i - 1] + norm(sub(P[i], P[i - 1]));
+        const int m = std::max(static_cast<int>((b - a) / 5) + 1, 2);
+        std::vector<double> t;
+        const double step = (b - a) / (m - 1);
+        for (int i = 0; i < m; ++i) t.push_back(i == m - 1 ? b : i * step + a);
+        for (double v : s) {
+            if (v > a && v < b) t.push_back(v);
+        }
+        std::sort(t.begin(), t.end());
+        t.erase(std::unique(t.begin(), t.end()), t.end());
+        std::vector<Point3> out;
+        for (double v : t) {
+            if (v <= s.front()) {
+                out.push_back(P.front());
+                continue;
+            }
+            if (v >= s.back()) {
+                out.push_back(P.back());
+                continue;
+            }
+            const size_t j = std::upper_bound(s.begin(), s.end(), v) - s.begin() - 1;
+            Point3 p;
+            for (int k = 0; k < 3; ++k) p[k] = (P[j + 1][k] - P[j][k]) / (s[j + 1] - s[j]) * (v - s[j]) + P[j][k];
+            out.push_back(p);
+        }
+        return out;
+    }
+}
+
+std::vector<Parent> WireCell::Clus::InterPieces::possible_parents(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph,
+                                                                  const std::vector<int>& group, size_t near, size_t across, size_t trunks)
+{
+    const size_t n = pieces.pieces.size();
+    if (group.size() != n) raise<ValueError>("InterPieces: %d groups for %d pieces", group.size(), n);
+    const Described D = describe(pieces, image, geometry, graph);
+    const std::vector<Point3> X = graph_frame(image);
+    std::map<int, const Line*> line;
+    for (const auto& l : graph.lines) line[l.id] = &l;
+    std::map<int, std::vector<size_t>> members;
+    for (size_t i = 0; i < n; ++i) members[group[i]].push_back(i);
+
+    std::vector<Parent> out;
+    for (const auto& [number, I] : members) {
+        std::map<std::pair<size_t, size_t>, Parent> row;
+        for (size_t c : I) {
+            out.push_back({static_cast<int>(c), Parent::kStart, Parent::start});
+            out.push_back({static_cast<int>(c), Parent::kNone, Parent::none});
+        }
+
+        // neighbours: the link rule of step 2, as if the interaction were alone
+        {
+            std::vector<Body_> N;
+            std::map<size_t, size_t> at;
+            double Q = 0;
+            for (size_t c : I) {
+                at[c] = N.size();
+                N.push_back(D.bodies[c]);
+                Q += N.back().Q;
+            }
+            std::vector<char> large;
+            for (size_t j = 0; j < I.size(); ++j) large.push_back(pieces.pieces[I[j]].line >= 0 || N[j].Q >= kLargeShare * Q);
+            std::set<std::pair<size_t, size_t>> shared;
+            for (const auto& [a, b] : D.shared) {
+                const auto i = at.find(a), j = at.find(b);
+                if (i != at.end() && j != at.end()) shared.insert({i->second, j->second});
+            }
+            Distance dist(N);
+            for (const auto& [ab, rank] : make_links(N, large, geometry, shared, dist, near, across)) {
+                const double d = dist(ab.first, ab.second);
+                const size_t a = I[ab.first], b = I[ab.second];
+                row[{a, b}] = {static_cast<int>(a), static_cast<int>(b), Parent::neighbour, -1, -1, rank, static_cast<float>(d)};
+                row[{b, a}] = {static_cast<int>(b), static_cast<int>(a), Parent::neighbour, -1, -1, rank, static_cast<float>(d)};
+            }
+        }
+
+        // trunks whose window a piece enters; lines a trunk points back to
+        std::map<size_t, std::vector<Point3>> path;
+        for (size_t c : I) {
+            const Piece& p = pieces.pieces[c];
+            if (p.line >= 0) path[c] = stretch(line.at(p.line)->points, through_float(p.arc[0]), through_float(p.arc[1]));
+        }
+        using Seen = std::tuple<double, int>;                                     // distance, trunk
+        using Behind = std::tuple<double, double, int>;                           // angle, distance, trunk
+        std::map<size_t, std::map<size_t, Seen>> seen;                            // piece -> holder of a trunk
+        std::map<size_t, std::map<size_t, Behind>> behind;                        // holder -> line
+        for (size_t t = 0; t < graph.trunks.size(); ++t) {
+            const Trunk& T = graph.trunks[t];
+            std::optional<std::pair<double, size_t>> holder;
+            for (const auto& [c, P] : path) {
+                if (std::find(T.lines.begin(), T.lines.end(), pieces.pieces[c].line) == T.lines.end()) continue;
+                double d = kInf;
+                for (const auto& p : P) d = std::min(d, norm(sub(p, T.start)));
+                if (!holder || std::make_pair(d, c) < *holder) holder = {d, c};
+            }
+            if (!holder) continue;
+            const size_t h = holder->second;
+            const Point3 axis = unit(T.axis);
+            for (size_t c : I) {
+                if (c == h) continue;
+                double best = kInf;
+                for (size_t i : pieces.pieces[c].points) {
+                    const Point3 v = sub(X[i], T.start);
+                    const double r = norm(v), al = dot(v, axis);
+                    if (!(r < best && r <= kWindowFar)) continue;
+                    const double angle = degrees(std::atan2(std::sqrt(std::max(r * r - al * al, 0.0)), al));
+                    if (angle <= 30 || (angle <= 45 && r <= kWindowNear)) best = r;
+                }
+                if (!(best < kInf)) continue;
+                const Seen s{best, static_cast<int>(t)};
+                const auto it = seen[c].emplace(h, s).first;
+                it->second = std::min(it->second, s);
+            }
+            for (const auto& [c, P] : path) {
+                if (c == h) continue;
+                std::optional<Behind> best;
+                for (const auto& p : P) {
+                    const Point3 v = sub(T.start, p);
+                    const double r = norm(v), al = dot(v, axis);
+                    if (!(r <= kPointBack && (al > 0 || r <= kAtStart))) continue;
+                    const double angle = degrees(std::acos(std::clamp(al / std::max(r, 1e-9), -1.0, 1.0)));
+                    if (!best || angle < std::get<0>(*best)) best = Behind{angle, r, static_cast<int>(t)};
+                }
+                if (!best) continue;
+                const auto it = behind[h].emplace(c, *best).first;
+                it->second = std::min(it->second, *best);
+            }
+        }
+        for (const auto& [c, holders] : seen) {
+            std::vector<std::tuple<double, int, size_t>> s;
+            for (const auto& [h, v] : holders) s.push_back({std::get<0>(v), std::get<1>(v), h});
+            std::sort(s.begin(), s.end());
+            for (size_t j = 0; j < std::min(s.size(), trunks); ++j) {
+                const auto& [d, t, h] = s[j];
+                const auto it = row.find({c, h});
+                if (it != row.end()) it->second.trunk = t;
+                else row[{c, h}] = {static_cast<int>(c), static_cast<int>(h), Parent::trunk_window, t, -1, static_cast<int>(j), static_cast<float>(d)};
+            }
+        }
+        for (const auto& [h, lines] : behind) {
+            std::vector<std::tuple<double, size_t, double, int>> s;
+            for (const auto& [c, v] : lines) s.push_back({std::get<0>(v), c, std::get<1>(v), std::get<2>(v)});
+            std::sort(s.begin(), s.end());
+            for (size_t j = 0; j < std::min(s.size(), trunks); ++j) {
+                const auto& [angle, c, d, t] = s[j];
+                const auto it = row.find({h, c});
+                if (it != row.end()) it->second.back = t;
+                else row[{h, c}] = {static_cast<int>(h), static_cast<int>(c), Parent::pointed_back, -1, t, static_cast<int>(j), static_cast<float>(d)};
+            }
+        }
+        for (const auto& [ab, p] : row) out.push_back(p);
+    }
+    std::sort(out.begin(), out.end(), [](const Parent& a, const Parent& b) { return std::tie(a.piece, a.kind, a.parent) < std::tie(b.piece, b.kind, b.parent); });
     return out;
 }

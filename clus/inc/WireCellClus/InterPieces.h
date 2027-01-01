@@ -146,6 +146,24 @@ namespace WireCell::Clus::InterPieces {
     /// Step 2: links to the `near` nearest large pieces of the volume and the `across` best ones across cathode or anode.
     Values make_values(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph, size_t near = 24, size_t across = 8);
 
+    /// One piece and one parent it may choose
+    struct Parent {
+        enum Kind { start = 0, none = 1, neighbour = 2, trunk_window = 3, pointed_back = 4 };    ///< the first that holds
+        static constexpr int kStart = -1, kNone = -2;    ///< in place of a parent's number
+        int piece{0}, parent{0};
+        int kind{start};
+        int trunk{-1};        ///< row of Graph::trunks: the parent holds this trunk and the piece lies in its window
+        int back{-1};         ///< row of Graph::trunks: the piece holds this trunk and it points back to the parent
+        int rank{0};          ///< neighbour: as Values::rank; else the place in its list, from 0
+        float distance{0};    ///< neighbour: of the two pieces, in y and z only across volumes; else to the trunk's start
+    };
+
+    /// Step 10: the parents every piece may choose, for the network that builds the particle tree.  `group`: the interaction of each piece;
+    /// parents stand in the same one.  `near`, `across`: neighbours in the volume and in others; `trunks`: at most so many of the last two kinds.
+    /// Sorted by piece, kind, parent.  Throws ValueError when sizes do not fit.
+    std::vector<Parent> possible_parents(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph, const std::vector<int>& group,
+                                         size_t near = 20, size_t across = 8, size_t trunks = 16);
+
 }  // namespace WireCell::Clus::InterPieces
 
 #endif
