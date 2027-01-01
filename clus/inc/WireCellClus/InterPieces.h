@@ -164,6 +164,23 @@ namespace WireCell::Clus::InterPieces {
     std::vector<Parent> possible_parents(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph, const std::vector<int>& group,
                                          size_t near = 20, size_t across = 8, size_t trunks = 16);
 
+    constexpr size_t kParticlePieceValues = 31, kParticleRowValues = 46;
+    const std::array<std::string, kParticleRowValues>& particle_row_names();
+
+    /// What the particle network reads of the pieces and of the rows of possible_parents, beside the values of the track fit
+    struct ParticleInput {
+        std::vector<std::array<float, kParticlePieceValues>> pieces;    ///< the first values of make_values, with zeros for kinds that do not occur
+        std::vector<std::array<float, kParticleRowValues>> rows;        ///< rounded to 16 bits, as the network was trained; 0 for "start" and "none"
+        std::vector<int> cell_piece;                                    ///< one point per 10 mm cell of a piece, in the frame of the graph
+        std::vector<std::array<float, 3>> cells;
+        std::vector<int> end_piece;                                     ///< the two ends of a piece with a line, and the direction from there into it
+        std::vector<std::array<float, 3>> end_point, end_direction;
+    };
+    /// Step 11.  `holder`: per row of Graph::trunks the piece that holds the trunk, -1 none (the step that reads the track fit says which).
+    /// Nothing here depends on the start of the interaction.  Throws ValueError when sizes do not fit.
+    ParticleInput particle_input(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph, const std::vector<Parent>& parents,
+                                 const std::vector<int>& holder);
+
 }  // namespace WireCell::Clus::InterPieces
 
 #endif

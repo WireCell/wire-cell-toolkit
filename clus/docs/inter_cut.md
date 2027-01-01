@@ -11,6 +11,10 @@
 
 `possible_parents` (`InterPieces.h`) lists for every piece of an interaction the pieces it may hang on: near neighbours by the link rule of `make_values`, the holder of a trunk whose window the piece enters, and for a trunk the lines it points back to. "Start" and "none" are always on the list. Rows, ranks and choices equal the Python programs d122_candidates_r1.py and d123_cand_r2.py; pages d123_PORT_E_RULES_r1.md and d123_PORT_E_RESULT_r1.md.
 
+## What the particle network reads
+
+`particle_input` (`InterPieces.h`) works out 31 values per piece, 46 values per row of `possible_parents` (how the two pieces meet, how the child lies in the window of a trunk the parent holds, whether a trunk of the child points back to the parent), one point per 10 mm cell and the two ends of every line. The rows are rounded to 16 bits, as the network was trained. The caller says which piece holds each trunk. Python: d122_input_r1.py, d123_input_r1.py; page d123_PORT_F_RESULT_r1.md.
+
 Pure functions, not called by any component yet.
 
 ```

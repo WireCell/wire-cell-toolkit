@@ -1332,3 +1332,297 @@ std::vector<Parent> WireCell::Clus::InterPieces::possible_parents(const Pieces& 
     std::sort(out.begin(), out.end(), [](const Parent& a, const Parent& b) { return std::tie(a.piece, a.kind, a.parent) < std::tie(b.piece, b.kind, b.parent); });
     return out;
 }
+
+// ---- step 11: d122_input_r1 (Line, contact, pairs, job), d123_input_r1
+
+namespace {
+    constexpr double kAtEnd = 15.0;    // a contact this near to an end of a line counts as the end
+
+    /// Names of the values that no piece has in common with a link of step 2
+    enum {
+        r_share = 22, r_body, lg_gap, lg_end_c, lg_end_p, frac_p, both_end, cos_end, cos_tan, cos_gap, dir_c, dir_p,
+        tk_any, tk_in, tk_share, tk_lg_r, tk_ang, tk_lg_off, tk_lg_along, bk_any, bk_ok, bk_ang, bk_lg_miss, bk_lg_behind
+    };
+
+    /// v as a 16-bit number holds it: nearest, ties to even
+    float through_half(float v)
+    {
+        const double a = std::fabs(static_cast<double>(v));
+        if (!(a > 0)) return v;
+        double r;
+        if (a < 6.103515625e-05) {
+            r = std::nearbyint(a * 16777216.0) / 16777216.0;
+        }
+        else {
+            int e;
+            const double m = std::frexp(a, &e);
+            r = std::ldexp(std::nearbyint(m * 2048.0), e - 11);
+            if (r > 65504.0) r = kInf;
+        }
+        return static_cast<float>(std::copysign(r, v));
+    }
+
+    /// The line of a piece: points, way along it, direction from each end into it
+    struct Way {
+        std::vector<Point3> points;
+        std::vector<double> way;
+        std::array<Point3, 2> into{};
+        struct Place {
+            double to_end;
+            Point3 from_end, tangent;
+        };
+        explicit Way(std::vector<Point3> p)
+          : points(std::move(p))
+          , way(points.size(), 0)
+        {
+            for (size_t i = 1; i < points.size(); ++i) way[i] = way[i - 1] + norm(sub(points[i], points[i - 1]));
+            const size_t n = points.size();
+            if (n < 2) return;
+            const size_t k = std::max<size_t>(std::min(at(30.0), n - 1), 1);
+            into = {unit(sub(points[k], points[0])), unit(sub(points[n - 1 - k], points[n - 1]))};
+        }
+        size_t at(double s) const { return std::lower_bound(way.begin(), way.end(), s) - way.begin(); }
+        Place place(size_t i) const
+        {
+            const size_t n = points.size();
+            const double s = way[i], rest = way.back() - s;
+            if (n < 2) return {0, into[0], into[0]};
+            const size_t a = std::min(at(s - 15), n - 2), b = std::max(std::min(at(s + 15), n - 1), a + 1);
+            return {std::min(s, rest), into[s > rest], unit(sub(points[b], points[a]))};
+        }
+    };
+
+    struct Contact {
+        double gap;
+        size_t i, j;    // places in the two pieces
+    };
+    /// Nearest points of two sets, with the choice Python makes: each point of the smaller set asks the tree of the other
+    Contact contact(const std::vector<Point3>& a, const std::vector<Point3>& b, std::optional<Tree>& ta, std::optional<Tree>& tb)
+    {
+        const bool turn = a.size() > b.size();
+        const auto& few = turn ? b : a;
+        auto& tree = turn ? ta : tb;
+        if (!tree) tree.emplace(turn ? a : b);
+        Contact c{kInf, 0, 0};
+        for (size_t i = 0; i < few.size() && c.gap > 0; ++i) {
+            const auto [j, d] = i ? tree->nearer(few[i], c.gap) : tree->nearest(few[i]);
+            if (d < c.gap) c = {d, i, j};
+        }
+        if (turn) std::swap(c.i, c.j);
+        return c;
+    }
+}  // namespace
+
+const std::array<std::string, kParticleRowValues>& WireCell::Clus::InterPieces::particle_row_names()
+{
+    static const auto names = [] {
+        std::array<std::string, kParticleRowValues> n;
+        std::copy_n(link_names().begin(), 24, n.begin());
+        const std::array<std::string, 22> more{"lg_gap", "lg_end_c", "lg_end_p", "frac_p", "both_end", "cos_end", "cos_tan", "cos_gap", "dir_c", "dir_p", "tk_any",
+                                               "tk_in", "tk_share", "tk_lg_r", "tk_ang", "tk_lg_off", "tk_lg_along", "bk_any", "bk_ok", "bk_ang", "bk_lg_miss", "bk_lg_behind"};
+        std::copy(more.begin(), more.end(), n.begin() + 24);
+        return n;
+    }();
+    return names;
+}
+
+ParticleInput WireCell::Clus::InterPieces::particle_input(const Pieces& pieces, const Image& image, const Geometry& geometry, const Graph& graph,
+                                                          const std::vector<Parent>& parents, const std::vector<int>& holder)
+{
+    const size_t n = pieces.pieces.size();
+    if (holder.size() != graph.trunks.size()) raise<ValueError>("InterPieces: %d holders for %d trunks", holder.size(), graph.trunks.size());
+    for (int h : holder) {
+        if (h >= static_cast<int>(n)) raise<ValueError>("InterPieces: a trunk in a piece that is none");
+    }
+    const Described D = describe(pieces, image, geometry, graph);
+    const auto& N = D.bodies;
+    const std::vector<Point3> X = graph_frame(image);
+    ParticleInput out;
+
+    // values of the pieces: this network knows more kinds of lines than there are
+    out.pieces.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        const auto& v = D.values[i];
+        auto& w = out.pieces[i];
+        w.fill(0);
+        w[0] = static_cast<float>(v[0]);
+        w[2] = static_cast<float>(v[1]);
+        w[6] = static_cast<float>(v[2]);
+        for (size_t k = 3; k < 27; ++k) w[k + 4] = static_cast<float>(v[k]);
+    }
+
+    // cells, lines and ends, all in the frame of the graph
+    auto floats = [](const Point3& p) { return std::array<float, 3>{static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])}; };
+    std::map<int, const Line*> by_id;
+    for (const auto& l : graph.lines) by_id[l.id] = &l;
+    Image framed = image;
+    framed.points = X;
+    std::vector<std::vector<Point3>> cells(n);
+    std::vector<std::optional<Way>> line(n);
+    for (size_t i = 0; i < n; ++i) {
+        const Piece& p = pieces.pieces[i];
+        cells[i] = p.points.size() > 1 ? voxels(framed, p.points) : std::vector<Point3>{X[p.points.at(0)]};
+        for (const auto& c : cells[i]) {
+            out.cell_piece.push_back(static_cast<int>(i));
+            out.cells.push_back(floats(c));
+        }
+        if (p.line < 0) continue;
+        line[i].emplace(stretch(by_id.at(p.line)->points, through_float(p.arc[0]), through_float(p.arc[1])));
+        for (int e : {0, 1}) {
+            out.end_piece.push_back(static_cast<int>(i));
+            out.end_point.push_back(floats(e ? line[i]->points.back() : line[i]->points.front()));
+            out.end_direction.push_back(floats(line[i]->into[e]));
+        }
+    }
+    auto skeleton = [&](size_t i) -> const std::vector<Point3>& { return line[i] ? line[i]->points : cells[i]; };
+
+    // trunks; several on one piece: the longest one speaks, unless the row names its own
+    std::vector<int> longest(n, -1);
+    for (size_t t = 0; t < holder.size(); ++t) {
+        if (holder[t] < 0) continue;
+        int& l = longest[holder[t]];
+        if (l < 0 || graph.trunks[t].length > graph.trunks[l].length) l = static_cast<int>(t);
+    }
+    struct Cone {
+        double share, nearest, off, along;
+    };
+    struct Back {
+        bool ok{false};
+        double angle{0}, miss{0}, behind{0};
+    };
+    std::map<std::pair<int, size_t>, Cone> cones;    // trunk, piece that may hang on it
+    std::map<std::pair<int, size_t>, Back> backs;    // trunk, piece it may hang on
+    std::vector<Point3> middle(n, Point3{0, 0, 0});
+    for (size_t i = 0; i < n; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            for (const auto& c : cells[i]) middle[i][k] += c[k];
+            middle[i][k] /= static_cast<double>(cells[i].size());
+        }
+    }
+    auto cone = [&](int t, size_t i) -> const Cone& {
+        const auto [it, fresh] = cones.try_emplace({t, i});
+        if (!fresh) return it->second;
+        const Point3 axis = unit(graph.trunks[t].axis), &a = graph.trunks[t].start;
+        size_t in = 0;
+        double best = kInf;
+        for (const auto& c : cells[i]) {
+            const Point3 v = sub(c, a);
+            const double r = norm(v), al = dot(v, axis);
+            best = std::min(best, r);
+            if (r > kWindowFar || al < 0.7 * r) continue;    // cos 45 = .7071
+            const double angle = degrees(std::atan2(std::sqrt(std::max(r * r - al * al, 0.0)), al));
+            in += angle <= 30 || (angle <= 45 && r <= kWindowNear);
+        }
+        const Point3 v = sub(middle[i], a);
+        const double r = norm(v), al = dot(v, axis);
+        return it->second = {static_cast<double>(in) / cells[i].size(), best, std::sqrt(std::max(r * r - al * al, 0.0)), al};
+    };
+    auto back = [&](int t, size_t i) -> const Back& {
+        const auto [it, fresh] = backs.try_emplace({t, i});
+        if (!fresh) return it->second;
+        const Point3 axis = unit(graph.trunks[t].axis), &a = graph.trunks[t].start;
+        Back& b = it->second;
+        double cosine = -2;
+        for (const auto& p : skeleton(i)) {
+            const Point3 v = sub(a, p);
+            const double r = norm(v), al = dot(v, axis);
+            if (!(r <= kPointBack && (al > 0 || r <= kAtStart))) continue;
+            const double x = std::clamp(al / std::max(r, 1e-9), -1.0, 1.0);
+            if (b.ok && !(x > cosine)) continue;    // a smaller cosine has no smaller angle
+            cosine = x;
+            const double angle = degrees(std::acos(x));
+            if (!b.ok || angle < b.angle) b = {true, angle, std::sqrt(std::max(r * r - al * al, 0.0)), r};
+        }
+        return b;
+    };
+
+    // rows
+    const Tree all(image.points);
+    Distance dist(N);
+    std::vector<std::optional<Tree>> trees(n);
+    struct Pair {
+        std::array<double, 24> f;
+        Contact c;
+    };
+    std::map<std::pair<size_t, size_t>, Pair> known;
+    out.rows.resize(parents.size());
+    for (size_t r = 0; r < parents.size(); ++r) {
+        auto& row = out.rows[r];
+        row.fill(0);
+        const Parent& R = parents[r];
+        if (R.piece < 0 || R.piece >= static_cast<int>(n) || R.parent >= static_cast<int>(n)) raise<ValueError>("InterPieces: a row with a piece that is none");
+        if (R.kind == Parent::start || R.kind == Parent::none) continue;
+        const size_t a = R.piece, b = R.parent;
+        const auto key = std::minmax(a, b);
+        auto it = known.find(key);
+        if (it == known.end()) {
+            const auto [u, v] = key;
+            Pair p;
+            p.f.fill(0);
+            const Wall kind = wall(geometry, N[u].volume, N[v].volume);
+            if (kind != kApart) {
+                const auto f = pair_values(N[u], N[v], kind, dist(u, v), all);
+                std::copy_n(f.begin(), 22, p.f.begin());
+            }
+            p.f[r_share] = D.shared.count(key);
+            p.f[r_body] = D.shower[u] >= 0 && D.shower[u] == D.shower[v];
+            p.c = contact(skeleton(u), skeleton(v), trees[u], trees[v]);
+            it = known.emplace(key, p).first;
+        }
+        std::array<double, kParticleRowValues> f{};
+        std::copy(it->second.f.begin(), it->second.f.end(), f.begin());
+        Contact c = it->second.c;
+        if (a != key.first) std::swap(c.i, c.j);
+
+        // the contact, child a and parent b
+        f[lg_gap] = std::log1p(c.gap);
+        std::optional<Way::Place> pa, pb;
+        if (line[a]) {
+            pa = line[a]->place(c.i);
+            f[lg_end_c] = std::log1p(pa->to_end);
+            f[dir_c] = 1;
+        }
+        if (line[b]) {
+            pb = line[b]->place(c.j);
+            f[lg_end_p] = std::log1p(pb->to_end);
+            f[frac_p] = line[b]->way[c.j] / std::max(line[b]->way.back(), 1e-9);
+            f[dir_p] = 1;
+        }
+        const bool ea = pa && pa->to_end <= kAtEnd, eb = pb && pb->to_end <= kAtEnd;
+        if (pa && pb) {
+            f[cos_tan] = std::fabs(dot(ea ? pa->from_end : pa->tangent, pb->tangent));
+            if (ea && eb) {
+                f[both_end] = 1;
+                f[cos_end] = -dot(pa->from_end, pb->from_end);
+            }
+        }
+        if (ea && c.gap > 3) f[cos_gap] = dot(sub(skeleton(a)[c.i], skeleton(b)[c.j]), pa->from_end) / c.gap;
+
+        // the parent holds a trunk; the child holds one
+        if (const int t = R.trunk >= 0 ? R.trunk : longest[b]; t >= 0 && holder.at(t) >= 0) {
+            const Cone& k = cone(t, a);
+            f[tk_any] = 1;
+            f[tk_in] = R.trunk >= 0;
+            f[tk_share] = k.share;
+            f[tk_lg_r] = std::log1p(k.nearest);
+            f[tk_ang] = degrees(std::atan2(k.off, k.along)) / 180;
+            f[tk_lg_off] = std::log1p(k.off);
+            f[tk_lg_along] = std::copysign(std::log1p(std::fabs(k.along)), k.along);
+        }
+        if (const int t = R.back >= 0 ? R.back : longest[a]; t >= 0 && holder.at(t) >= 0) {
+            const Back& k = back(t, b);
+            f[bk_any] = 1;
+            if (k.ok) {
+                f[bk_ok] = 1;
+                f[bk_ang] = k.angle / 180;
+                f[bk_lg_miss] = std::log1p(k.miss);
+                f[bk_lg_behind] = std::log1p(k.behind);
+            }
+        }
+        for (size_t k = 0; k < kParticleRowValues; ++k) {
+            volatile float x = static_cast<float>(f[k]);
+            row[k] = through_half(x);
+        }
+    }
+    return out;
+}
