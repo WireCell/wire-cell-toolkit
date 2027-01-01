@@ -13,8 +13,8 @@
 // The numbers belong to the networks' training and are those of its Python chain (geometry.json of pr_ml doc 123); do not take them from elsewhere:
 //   volumes       anode, cathode and drift direction (+1: the cathode lies at larger x), and the faces [apa, face] of its anode.  The order counts
 //   past_cathode  longest drift beyond the cathode inside the readout window; not given where there is no such end
-//   strictness    fixed for each detector.  ProtoDUNE: 0, the value of the stored counts on events these networks did not train on (pr_ml doc 92,
-//                 entry R, addition 53); A PROPOSAL, Xin decides with the count of the entry points.  Only simulation with true times was counted
+//   strictness    fixed for each detector.  ProtoDUNE: 0, a working setting under test on real events (pr_ml doc 92, O1168), from counts on
+//                 simulated events with true times that these networks did not train on
 local wc = import 'wirecell.jsonnet';
 {
     local both(n, face) = [[a, face] for a in std.range(0, n - 1)],

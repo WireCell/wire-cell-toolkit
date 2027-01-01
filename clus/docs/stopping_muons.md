@@ -34,7 +34,7 @@ A part is a set of pieces joined by "same".  Its ends are its two cells (10 mm) 
 | `muon`, `electron` | the pieces that lead the two parts (rows of `pf_pieces`); `electron` -1: the sample without it |
 | `strict` | with an electron: the muon is 1 m or longer and the electron at most 50 mm from one of its ends |
 | `direct` | the muon hangs from the start by "primary".  Condition P of the counts |
-| `along` | share of the 100 mm steps between its ends that hold a cell of a track's line.  Condition K: .5 or more |
+| `along` | its length is divided into equal steps of at most 100 mm; share of the steps that hold a cell of a track's line.  Condition K: .5 or more |
 | `stop_by` | 2 the electron, 1 the start |
 | `length`, `gap` | of the muon; from the electron to the nearer end, -1 without one (mm) |
 | `face`, `edge` | from the stop to the nearest face, negative outside; to the nearer arrival of the readout in raw x, -1 not known (mm) |
