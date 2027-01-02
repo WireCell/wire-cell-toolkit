@@ -87,7 +87,7 @@ namespace {
         }
         b.value().local_pcs()["3d"] = points;
         c.set_scope_filter(kScope, true);
-        c.local_pcs()["ia_points"] = Dataset({{"x", Array(x)}, {"y", Array(ys)}, {"z", Array(z)}, {"group", Array(std::vector<int>(kPoints, group))}});
+        c.local_pcs()["ia_points"] = Dataset({{"x", Array(x)}, {"y", Array(ys)}, {"z", Array(z)}, {"group", Array(std::vector<int>(kPoints, group))}, {"piece", Array(std::vector<int>(kPoints, group))}});
         return c;
     }
 
@@ -231,6 +231,14 @@ TEST_CASE("clustering vertex finder: a second neutrino in the candidate's flash"
         CHECK(column<int>(e, "neutrino")[0] == 1);    // the candidate's, however small
         CHECK(column<int>(e, "found")[0] == 1);
         CHECK(column<int>(e, "found")[1] == column<int>(e, "neutrino")[1]);
+        // the marks: two tracks along z, 1 m apart
+        const bool asked = column<int>(e, "neutrino")[1];
+        CHECK(column<int>(e, "further") == Ints{0, asked ? 1 : -1});
+        CHECK(column<double>(e, "charge") == std::vector<double>{500, charge});
+        CHECK(column<double>(e, "gap")[0] == -1);
+        CHECK(column<double>(e, "miss")[0] == -1);
+        CHECK(column<double>(e, "gap")[1] == doctest::Approx(asked ? 1000 : -1));
+        CHECK(std::abs(column<double>(e, "miss")[1] - (asked ? 1000 : -1)) < 1);    // the start is a cell's place
         return column<int>(e, "neutrino")[1];
     };
     CHECK(second(3, 5000, "") == 1);
@@ -243,6 +251,51 @@ TEST_CASE("clustering vertex finder: a second neutrino in the candidate's flash"
 
     Event e;    // no table with the charges
     CHECK_THROWS_AS(finder("bundle2", c)->visit(*e.ensemble), ValueError);
+
+    Event plain;    // without the rule the table has no marks
+    finder("plain", networks())->visit(*plain.ensemble);
+    for (const std::string k : {"further", "charge", "gap", "miss"}) CHECK(!plain.live->get_pc("ia_starts").has(k));
+}
+
+TEST_CASE("clustering vertex finder: the marks with two candidates, and with a candidate that has no start")
+{
+    auto c = networks();
+    c["ask"] = "bundle";
+    c["min_charge"] = 1000;
+    const auto one_flash = [](Event& e, int second) {
+        auto clusters = e.live->children();
+        clusters[0]->set_scalar<int>("matched_flash_gid", 3);
+        clusters[1]->set_scalar<int>("matched_flash_gid", second);
+        e.live->local_pcs()["ia_pieces"] = Dataset({{"group", Array(Ints{0, 2})}, {"q", Array(std::vector<double>{5000, 6000})}});
+    };
+    const auto lines = [](Event& e, int main, const std::vector<int>& which) {
+        auto fit = std::make_shared<TrackFitting>();
+        auto graph = std::make_shared<PR::Graph>();
+        fit->add_graph(graph);
+        for (int i : which) Event::add_line(*graph, *e.live->children()[i], i ? 1002.5 : 2.5);
+        fit->set_main_cluster_id(main);
+        return fit;
+    };
+    for (const int flash : {4, 3}) {    // two candidates in two flashes, and even in one: both are first ones
+        Event e;
+        one_flash(e, flash);
+        e.live->set_track_fitting("nu0", lines(e, 5, {0, 1}));
+        e.live->set_track_fitting("nu1", lines(e, 6, {1, 0}));
+        finder("marks", c)->visit(*e.ensemble);
+        CHECK(column<int>(e, "further") == Ints{0, 0});
+        CHECK(column<double>(e, "charge") == std::vector<double>{5000, 6000});
+        CHECK(column<double>(e, "gap") == std::vector<double>{-1, -1});
+        CHECK(column<double>(e, "miss") == std::vector<double>{-1, -1});
+    }
+    Event e(false);    // the candidate's own cluster has no line in the fit
+    one_flash(e, 3);
+    e.live->set_track_fitting("nu0", lines(e, 5, {1}));
+    finder("marks", c)->visit(*e.ensemble);
+    CHECK(column<int>(e, "neutrino") == Ints{1, 1});
+    CHECK(column<int>(e, "found") == Ints{0, 1});
+    CHECK(column<int>(e, "further") == Ints{0, 1});
+    CHECK(column<double>(e, "gap")[1] == doctest::Approx(1000));
+    CHECK(column<double>(e, "miss") == std::vector<double>{-1, -1});
 }
 
 TEST_CASE("clustering vertex finder: nobody is asked")

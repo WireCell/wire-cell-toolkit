@@ -49,6 +49,12 @@ flash (`matched_flash_gid`), no cluster with a cosmic tag (through-going or stop
 one of them is enough.  The tags exist only if the taggers run in the same job before the fit.  A neutrino split into two groups gets a second,
 false start if its smaller part has enough charge: that is what `min_charge` is for.
 
+With `bundle` the table has four more columns, so that an analysis can choose (Xin's O1160, `FurtherMarks.h`): `further` (0 the candidate's group, 1 a
+further one that was asked, -1 not asked), `charge` of the group (electrons), and for a further one `gap`, the smallest distance between its cells and those of the candidate's group,
+and `miss`, the distance at which its axis passes the candidate's found start (mm; -1: does not apply).  `score` and `found` are there for every asked
+group.  On simulated events the gap told a true second neutrino from a false one best, and only just (d123_FURTHER2_RESULT_r1, most of them from the networks' own
+training); no cut is made here.  `min_charge`: 1 million electrons is the working value for SBND, under test (O1188).
+
 **Off, by decision (O1150).** Measured on open simulated SBND events without light: with the smallest charge that gives 1 % of the events used in the
 training a false second start (4.24 million electrons), 2.5 % of other one-neutrino events got one, and 52 % of the true second neutrinos their start.
 
@@ -63,5 +69,6 @@ training a false second start (4.24 million electrons), 2.5 % of other one-neutr
 ## Tests
 
 - `doctest_clustering_vertex_finder`: the component with two stand-in networks: who is asked, the table and its units, refusals.
+- `doctest_further_marks`: cells, gap and miss by hand.
 - `doctest_vertex_finder`: small cases worked out by hand with made-up answers, refusals.
 - `check_vertex_finder <first network> <second network> <list>`: whole events with both networks (118 events of pr_ml doc 123): the same cells, and the first place within 0.00001 cm of Python's.

@@ -9,7 +9,10 @@
 //   - both networks (ITensorForward, TorchTensorSetService with the exported files), and from their answers the place.
 // Result: on the grouping a table (default "ia_starts"), a row per group, by rising number:
 //   group, neutrino (1: was asked), found, x, y, z (mm, the frame of the graph and the fit), score, nclusters
-// Without a found place x, y, z and score are 0.
+// Without a found place x, y, z and score are 0.  With ask "bundle" also the marks of Xin's O1160 (FurtherMarks.h):
+//   further   0 the candidate's group, 1 a further one of its flash that was asked, -1 not asked
+//   charge    of the group, electrons
+//   gap, miss how a further one lies to the candidate's group, mm; -1: no further one, or (miss) the candidate's group has no found place
 //
 // Which group is a neutrino's: "ask".  "candidate": the track fit is made for a neutrino candidate, whose main cluster TaggerCheckNeutrino
 // chose (flash in the beam window, no cosmic tag, the longest); the group that holds this cluster is asked, with the rows of this fit.  That a
@@ -24,6 +27,7 @@
 #include "WireCellClus/ClusteringFuncs.h"
 #include "WireCellClus/Facade_Cluster.h"
 #include "WireCellClus/Facade_Grouping.h"
+#include "WireCellClus/FurtherMarks.h"
 #include "WireCellClus/IEnsembleVisitor.h"
 #include "WireCellClus/PRGraph.h"
 #include "WireCellClus/PRSegment.h"
@@ -87,7 +91,8 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
     // detector   sbnd, fdhd or fdvd: the numbers the networks were trained with (VertexFinder::detector)
     // first, second  type:name of the two networks, each an ITensorForward; needed unless ask is "none"
     // ask        "candidate" (default), "bundle", "none" or a list of group numbers
-    // min_charge smallest charge of a further group, electrons; needed for "bundle", which has no default for it
+    // min_charge smallest charge of a further group, electrons; needed for "bundle", which has no default for it.  Working value for SBND: 1 million,
+    //            under test (O1188)
     // pieces     name of the grouping's table with the charge of the pieces: group and q; read for "bundle" only; default "ia_pieces"
     // points     name of the clusters' cloud with the image points: x, y, z (mm, corrected) and group; default "ia_points"
     // table      name of the result on the grouping; default "ia_starts"
@@ -151,6 +156,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
 
         std::map<std::string, std::vector<int>> whole;
         std::map<std::string, std::vector<double>> number;
+        std::vector<int> first;    // of a further one: the main cluster of the candidate whose flash it shares; -1: no further one
         for (const int g : groups) {
             const auto it = clusters.find(g);
             const std::set<int> own = it == clusters.end() ? std::set<int>{} : std::set<int>(it->second.begin(), it->second.end());
@@ -159,7 +165,11 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
                 const auto f = std::find_if(fits.begin(), fits.end(), [&](const FitOf& x) { return own.count(x.main_cluster) > 0; });
                 if (f != fits.end()) fit = &*f;
             }
-            if (m_ask == Ask::kBundle && !fit) fit = of_bundle(grouping, fits, own, charge.count(g) ? charge.at(g) : 0);
+            first.push_back(-1);
+            if (m_ask == Ask::kBundle && !fit) {
+                fit = of_bundle(grouping, fits, own, charge.count(g) ? charge.at(g) : 0);
+                if (fit) first.back() = fit->main_cluster;
+            }
             const bool ask = fit || (m_ask == Ask::kList && m_list.count(g));
             if (ask && !fit && !fits.empty()) fit = &fits.front();
             VertexFinder::Place place;
@@ -171,6 +181,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
             for (int k = 0; k < 3; ++k) number[std::string(1, "xyz"[k])].push_back(found ? place.at[k] * 10 : 0.0);
             number["score"].push_back(found ? place.score : 0.0);
         }
+        if (m_ask == Ask::kBundle) marks(grouping, clusters, charge, first, whole, number);
         std::map<std::string, PointCloud::Array> columns;
         for (const auto& [k, v] : whole) columns.emplace(k, PointCloud::Array(v));
         for (const auto& [k, v] : number) columns.emplace(k, PointCloud::Array(v));
@@ -199,6 +210,46 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         std::map<int, double> out;
         for (size_t i = 0; i < gv.size(); ++i) out[gv[i]] += qv[i];
         return out;
+    }
+    // Columns further, charge, gap, miss; rows as the others.  first: see visit().
+    void marks(const Grouping& grouping, const std::map<int, std::vector<int>>& clusters, const std::map<int, double>& charge, const std::vector<int>& first,
+               std::map<std::string, std::vector<int>>& whole, std::map<std::string, std::vector<double>>& number) const
+    {
+        const auto group = whole["group"], asked = whole["neutrino"], found = whole["found"];
+        const auto cells = cells_of_groups(grouping);
+        for (size_t i = 0; i < group.size(); ++i) {
+            number["charge"].push_back(charge.count(group[i]) ? charge.at(group[i]) : 0);
+            whole["further"].push_back(!asked[i] ? -1 : first[i] >= 0);
+            double gap = -1, miss = -1;
+            for (size_t j = 0; first[i] >= 0 && j < group.size(); ++j) {
+                const auto it = clusters.find(group[j]);
+                if (it == clusters.end() || !std::count(it->second.begin(), it->second.end(), first[i])) continue;
+                gap = FurtherMarks::gap(cells.at(group[j]), cells.at(group[i]));
+                if (found[j]) miss = FurtherMarks::miss(cells.at(group[i]), {number["x"][j], number["y"][j], number["z"][j]});
+                break;
+            }
+            number["gap"].push_back(gap);
+            number["miss"].push_back(miss);
+        }
+    }
+    std::map<int, std::vector<FurtherMarks::Point3>> cells_of_groups(const Grouping& grouping) const
+    {
+        std::vector<FurtherMarks::Point3> points;
+        std::vector<int> piece, group;
+        for (const bool in_graph : {false, true}) {    // the order of the saved records, as in grouped_points
+            for (const auto* cluster : grouping.children()) {
+                if (!cluster->has_pc(m_points) || cluster->has_pc("graph_pc") != in_graph) continue;
+                const auto& own = cluster->get_pc(m_points);
+                const auto p = own.get("piece"), g = own.get("group"), x = own.get("x"), y = own.get("y"), z = own.get("z");
+                if (!p || !g || !x || !y || !z) raise<ValueError>("ClusteringVertexFinder: cluster %d: '%s' needs x, y, z, piece and group for the marks", cluster->get_cluster_id(), m_points);
+                const auto pv = p->elements<int>(), gv = g->elements<int>();
+                const auto xv = x->elements<double>(), yv = y->elements<double>(), zv = z->elements<double>();
+                piece.insert(piece.end(), pv.begin(), pv.end());
+                group.insert(group.end(), gv.begin(), gv.end());
+                for (size_t i = 0; i < xv.size(); ++i) points.push_back({xv[i], yv[i], zv[i]});
+            }
+        }
+        return FurtherMarks::cells(points, piece, group);
     }
     // The first fit in whose candidate's flash this further group stands; none: it is not asked.
     const FitOf* of_bundle(const Grouping& grouping, const std::vector<FitOf>& fits, const std::set<int>& own, double charge) const
