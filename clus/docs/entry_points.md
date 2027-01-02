@@ -9,8 +9,8 @@ The networks that build the particle tree are told where an interaction starts. 
 ```
 build/clus/wcdoctest-clus -tc='*entry points*'
 # in a ProtoDUNE job (wct-ext-graph-perevt.jsonnet): 'entry_points' between 'interactions' and 'particle_tree', with
-#   entry_points={}                                          cosmics only
-#   entry_points={ cut_lower_end: true }                     cosmics, and finer pieces near their lower ends (below)
+#   entry_points={}                                          cosmics only, with finer pieces near their lower ends (below)
+#   entry_points={ cut_lower_end: false }                    cosmics only, without the finer pieces
 #   entry_points={ beam: 'all', beam_entry: 'sim' }          simulated beam events without cosmics, ProtoDUNE-VD     (pgrapher/common/entry_points.jsonnet)
 ```
 
@@ -27,11 +27,15 @@ Looked at are the pieces with a track's line; without such a piece, all pieces o
 
 `group`, `found`, `x`, `y`, `z` (mm, the frame of the graph) as from the vertex finder; `neutrino` = 0; `finer` = 0: the networks are told the start, the image is not cut finer near it (O1121); `by`: 1 upper end, 2 beam entry, 0 no image point; `length` between a cosmic's ends (mm).  There is no `score` and no `nclusters`.
 
-## Finer pieces near a cosmic's lower end (`cut_lower_end`, off unless a job names it; O1187)
+## Finer pieces near a cosmic's lower end (`cut_lower_end`, O1187; on in the cosmic job, O1208)
 
 A muon that stops inside leaves the electron of its decay at its lower end, often in one piece with charge of the muon.  With the setting the table also has `cut` (1 for a cosmic), `cut_x`, `cut_y`, `cut_z`, the lower of its two ends, and `ClusteringParticleTree` cuts every clump of this interaction with a point within 150 mm of it to 25 mm, as near a neutrino's start ([inter_cut.md](inter_cut.md), `cut_again`).  Lines stay whole, the start that the networks are told does not move, and the beam particle's interaction is not cut.
 
-On 80 simulated events with true grouping and true times 84 % of the electrons were found with the cut, 70 % without it, on ProtoDUNE-HD (found: a part 80 % complete and 80 % pure that hangs from the muon's); 86 and 87 % on ProtoDUNE-VD (d123_MICHELCUT_RESULT_r1, arm C).  **Not shown yet on fresh events with the job's own groups.**  In that test the ends were looked for among pieces with charge of a simulated particle; here every piece counts.
+On 80 simulated events with true grouping and true times 84 % of the electrons were found with the cut, 70 % without it, on ProtoDUNE-HD (found: a part 80 % complete and 80 % pure that hangs from the muon's); 86 and 87 % on ProtoDUNE-VD (d123_MICHELCUT_RESULT_r1, arm C).  In that test the ends were looked for among pieces with charge of a simulated particle; here every piece counts.
+
+**On 314 fresh simulated cosmics, as whole jobs with their own groups** (d123_MICHEL315_RESULT_r1), electrons found without and with the cut: ProtoDUNE-HD 68.8 and 77.7 % (+8.9 [+6.0, +11.8] points, 628 electrons), ProtoDUNE-VD 77.0 and 80.6 % (+3.6 [+1.6, +5.7], 392).  Charge that hangs right, over all cosmics: -.07 and -.06 points.  Simulation with true times and without light; most of these events had trained the grouping networks (on the others +6.2 [+1.7, +10.8], 224 electrons, ProtoDUNE-HD).  Nothing is said for real events.
+
+**Default (Xin's O1208): on in the cosmic job of both detectors,** that is without a beam (`beam` absent or 'none').  With a beam it is off unless `cut_lower_end: true` is given.  `cut_lower_end: false` gives the job as it was before.  The default stands in `pgrapher/common/entry_points.jsonnet`; the C++ components keep theirs, off.
 
 ## What the count said
 

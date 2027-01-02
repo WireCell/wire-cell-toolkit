@@ -6,9 +6,10 @@
 //   beam        'none' (default), 'all' (simulated beam events without cosmics) or a list of interaction numbers.  The step that finds the beam's
 //               interaction among cosmics is not written yet
 //   beam_entry  the nominal entry, needed with beam: 'sim', 'data' (below) or [x, y, z]
-//   cut_lower_end   false (default, and the key then stays out of the compiled job: the same bytes as without it) or true: near the lower end of every
-//               cosmic the clumps are cut to 25 mm, as near a neutrino's start, so that the electron of a muon's decay gets pieces of its own
-//               (O1187; d123_MICHELCUT_RESULT_r1: simulation, true groups and times; not tested on fresh events)
+//   cut_lower_end   true or false: near the lower end of every cosmic the clumps are cut to 25 mm, as near a neutrino's start, so that the electron of
+//               a muon's decay gets pieces of its own (O1187).  Default (Xin's O1208): true in the cosmic job, that is with beam 'none'; false with
+//               a beam.  false keeps the key out of the compiled job: the same bytes as before the cut was there.  The C++ default is false.
+//               Tested on 314 fresh simulated cosmics (d123_MICHEL315_RESULT_r1: true times, no light); nothing is said for real events
 // A key that is not known stops the compilation.
 //
 // up: a cosmic always starts at the upper of its two ends (O1166).
@@ -35,7 +36,7 @@ local wc = import 'wirecell.jsonnet';
         data: {
             up: $.detectors[det].up,
             [if std.objectHas(s, 'beam') then 'beam']: s.beam,
-            [if std.get(s, 'cut_lower_end', false) then 'cut_lower_end']: true,
+            [if std.get(s, 'cut_lower_end', std.get(s, 'beam', 'none') == 'none') then 'cut_lower_end']: true,
             [if std.objectHas(s, 'beam_entry') then 'beam_entry']:
                 [x * wc.mm for x in (if std.isString(s.beam_entry) then $.detectors[det].beam_entry[s.beam_entry] else s.beam_entry)],
         },

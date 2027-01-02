@@ -16,7 +16,7 @@
 // Interactions, particle tree and stopping muons (pr_ml doc 123): 'interactions' after 'eg_build', 'particle_tree' and then 'stopping_muons' after
 // 'tagger_check_neutrino' and before 'tracking_visitor', with interactions={ links: [...] }, particle_tree={ fallback:, first:, second: } and
 // stopping_muons={ arrivals: 'sim' } (the files of these names in pgrapher/common).  'entry_points' with entry_points={} between 'interactions' and
-// 'particle_tree' gives every interaction a start: a cosmic its upper end.
+// 'particle_tree' gives every interaction a start: a cosmic its upper end; near its lower end the pieces are finer (O1208; off with { cut_lower_end: false }).
 // steady  true (default): the steady rules of network, graph builder and track fit (Xin's O821).  false: those rules off (the whole state before 24 December 2026 also needs eg_build={..., ends:'', bodies:'', branches:'', core:'', end_charge:''})
 // A new file: no existing job changes.
 //
