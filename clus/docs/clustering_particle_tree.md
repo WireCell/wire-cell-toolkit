@@ -16,7 +16,7 @@ build/clus/wcdoctest-clus -tc='clustering particle tree*'
 
 | | interactions with a found start | all others |
 |---|---|---|
-| pieces | finer: clumps halved to 100 mm, near the start to 25 mm (not with `finer` = 0, below) | those of `ClusteringInteractions` |
+| pieces | finer: clumps halved to 100 mm, near the start to 25 mm (not with `finer` = 0, below), near a place that the table of starts names (`cut`, [entry_points.md](entry_points.md)) to 25 mm as well | those of `ClusteringInteractions` |
 | networks | `first`, then `second` on the parts that the first tree makes | `fallback`, which knows no start, once |
 | neighbours that may be a parent | 20 (`near`) | 12 (`near_fallback`) |
 | column `chain` of the table | 1 | 0 |

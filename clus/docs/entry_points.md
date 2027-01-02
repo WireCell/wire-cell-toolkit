@@ -10,6 +10,7 @@ The networks that build the particle tree are told where an interaction starts. 
 build/clus/wcdoctest-clus -tc='*entry points*'
 # in a ProtoDUNE job (wct-ext-graph-perevt.jsonnet): 'entry_points' between 'interactions' and 'particle_tree', with
 #   entry_points={}                                          cosmics only
+#   entry_points={ cut_lower_end: true }                     cosmics, and finer pieces near their lower ends (below)
 #   entry_points={ beam: 'all', beam_entry: 'sim' }          simulated beam events without cosmics, ProtoDUNE-VD     (pgrapher/common/entry_points.jsonnet)
 ```
 
@@ -25,6 +26,12 @@ Looked at are the pieces with a track's line; without such a piece, all pieces o
 ## The table `ia_starts`, in the fit file `T_particle_start`
 
 `group`, `found`, `x`, `y`, `z` (mm, the frame of the graph) as from the vertex finder; `neutrino` = 0; `finer` = 0: the networks are told the start, the image is not cut finer near it (O1121); `by`: 1 upper end, 2 beam entry, 0 no image point; `length` between a cosmic's ends (mm).  There is no `score` and no `nclusters`.
+
+## Finer pieces near a cosmic's lower end (`cut_lower_end`, off unless a job names it; O1187)
+
+A muon that stops inside leaves the electron of its decay at its lower end, often in one piece with charge of the muon.  With the setting the table also has `cut` (1 for a cosmic), `cut_x`, `cut_y`, `cut_z`, the lower of its two ends, and `ClusteringParticleTree` cuts every clump of this interaction with a point within 150 mm of it to 25 mm, as near a neutrino's start ([inter_cut.md](inter_cut.md), `cut_again`).  Lines stay whole, the start that the networks are told does not move, and the beam particle's interaction is not cut.
+
+On 80 simulated events with true grouping and true times 84 % of the electrons were found with the cut, 70 % without it, on ProtoDUNE-HD (found: a part 80 % complete and 80 % pure that hangs from the muon's); 86 and 87 % on ProtoDUNE-VD (d123_MICHELCUT_RESULT_r1, arm C).  **Not shown yet on fresh events with the job's own groups.**  In that test the ends were looked for among pieces with charge of a simulated particle; here every piece counts.
 
 ## What the count said
 
