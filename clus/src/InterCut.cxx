@@ -137,3 +137,11 @@ FinerPieces WireCell::Clus::InterPieces::cut_pieces(const Pieces& in, const Imag
     out.pieces.point_unit = out.pieces.point_piece;
     return out;
 }
+
+FinerPieces WireCell::Clus::InterPieces::cut_again(const FinerPieces& first, const Image& image, const std::vector<std::optional<Point3>>& place, CutSizes sizes)
+{
+    sizes.length = HUGE_VAL;
+    auto out = cut_pieces(first.pieces, image, place, sizes);
+    for (int& o : out.old) o = first.old.at(o);
+    return out;
+}

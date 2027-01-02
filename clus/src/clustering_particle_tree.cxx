@@ -159,9 +159,16 @@ class ClusteringParticleTree : public Aux::Logger, public IConfigurable, public 
         if (std::count(with.begin(), with.end(), 1)) {
             if (!m_first) raise<ValueError>("ClusteringParticleTree: an interaction has a start, but there are no networks \"first\" and \"second\"");
             std::vector<std::optional<Point3>> start;
-            const auto places = cut_places(grouping, starts);
-            for (int g : group) start.push_back(places.at(g));
-            const auto finer = InterPieces::cut_pieces(whole, w.event.image, start);
+            const auto finer_near = near_starts(grouping, starts.size());
+            for (int g : group) start.push_back(finer_near.at(g) ? starts.at(g) : std::nullopt);
+            auto finer = InterPieces::cut_pieces(whole, w.event.image, start);
+            if (const auto places = cut_places(grouping, starts.size()); !places.empty()) {
+                std::vector<std::optional<Point3>> place;
+                for (int o : finer.old) place.push_back(places.at(group.at(o)));
+                auto again = InterPieces::cut_again(finer, w.event.image, place);
+                log->debug("finer near the lower ends of cosmics: {} pieces in place of {}", again.old.size(), finer.old.size());
+                finer = std::move(again);
+            }
             std::vector<int> of;
             for (int o : finer.old) of.push_back(group.at(o));
             const auto pass = first_pass(w, finer.pieces, of, with, starts, m_near, m_first);
@@ -256,26 +263,33 @@ class ClusteringParticleTree : public Aux::Logger, public IConfigurable, public 
         return out;
     }
 
-    // By number of the interaction: the place near which its clumps are cut finer, if any.  Near a neutrino's start, yes; an entry point of a cosmic
-    // muon or a beam particle is known to the networks only (O1121): the column "finer" of the starts says so, and without it every start is a
-    // neutrino's.  The table can name another place, a cosmic's lower end (columns "cut", "cut_x", "cut_y", "cut_z"; O1187).
-    std::vector<std::optional<Point3>> cut_places(const Grouping& grouping, const std::vector<std::optional<Point3>>& starts) const
+    // Is the image cut finer near the start of an interaction?  Yes, where a neutrino was found; an entry point of a cosmic muon or a beam particle
+    // is known to the networks only (O1121).  The column "finer" of the starts says so; without it every start is a neutrino's.
+    std::vector<char> near_starts(const Grouping& grouping, size_t interactions) const
     {
-        auto out = starts;
+        std::vector<char> out(interactions, 1);
         if (!grouping.has_pc(m_ia_starts)) return out;
         const auto& ds = grouping.get_pc(m_ia_starts);
-        if (ds.has("finer")) {
-            const auto g = column<int>(ds, m_ia_starts, "group"), finer = column<int>(ds, m_ia_starts, "finer");
-            for (size_t i = 0; i < g.size(); ++i) {
-                if (g[i] >= 0 && size_t(g[i]) < out.size() && !finer[i]) out[g[i]].reset();
-            }
+        if (!ds.has("finer")) return out;
+        const auto g = column<int>(ds, m_ia_starts, "group"), finer = column<int>(ds, m_ia_starts, "finer");
+        for (size_t i = 0; i < g.size(); ++i) {
+            if (g[i] >= 0 && size_t(g[i]) < out.size()) out[g[i]] = finer[i] != 0;
         }
-        if (ds.has("cut")) {
-            const auto g = column<int>(ds, m_ia_starts, "group"), cut = column<int>(ds, m_ia_starts, "cut");
-            const auto x = column<double>(ds, m_ia_starts, "cut_x"), y = column<double>(ds, m_ia_starts, "cut_y"), z = column<double>(ds, m_ia_starts, "cut_z");
-            for (size_t i = 0; i < g.size(); ++i) {
-                if (g[i] >= 0 && size_t(g[i]) < out.size() && cut[i]) out[g[i]] = Point3{x[i], y[i], z[i]};
-            }
+        return out;
+    }
+
+    // By number of the interaction: another place near which its clumps are cut finer, a cosmic's lower end (O1187).  Empty if the table of starts
+    // has no column "cut", that is unless ClusteringEntryPoints was asked for it.
+    std::vector<std::optional<Point3>> cut_places(const Grouping& grouping, size_t interactions) const
+    {
+        if (!grouping.has_pc(m_ia_starts)) return {};
+        const auto& ds = grouping.get_pc(m_ia_starts);
+        if (!ds.has("cut")) return {};
+        std::vector<std::optional<Point3>> out(interactions);
+        const auto g = column<int>(ds, m_ia_starts, "group"), cut = column<int>(ds, m_ia_starts, "cut");
+        const auto x = column<double>(ds, m_ia_starts, "cut_x"), y = column<double>(ds, m_ia_starts, "cut_y"), z = column<double>(ds, m_ia_starts, "cut_z");
+        for (size_t i = 0; i < g.size(); ++i) {
+            if (g[i] >= 0 && size_t(g[i]) < out.size() && cut[i]) out[g[i]] = Point3{x[i], y[i], z[i]};
         }
         return out;
     }

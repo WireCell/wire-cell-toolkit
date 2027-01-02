@@ -35,6 +35,11 @@ namespace WireCell::Clus::InterPieces {
     /// Each new piece is one unit.  Throws ValueError when sizes do not fit.
     FinerPieces cut_pieces(const Pieces& pieces, const Image& image, const std::vector<std::optional<Point3>>& start, const CutSizes& sizes = {});
 
+    /// Pieces cut before, cut once more: a clump with a point within `near` of the place given for it is halved to `length_near`; all else stays.
+    /// For the lower end of a cosmic (O1187; d123_michelcut_r1.py, arm C).  A second time and not in one go with the first, as it was tested: in one
+    /// go the parts below `least` points would go back to other pieces.  `place`: per piece of `first`; `old` of the result: as in `first`.
+    FinerPieces cut_again(const FinerPieces& first, const Image& image, const std::vector<std::optional<Point3>>& place, CutSizes sizes = {});
+
 }  // namespace WireCell::Clus::InterPieces
 
 #endif
