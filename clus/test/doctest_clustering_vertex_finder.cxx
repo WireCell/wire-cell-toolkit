@@ -298,6 +298,83 @@ TEST_CASE("clustering vertex finder: the marks with two candidates, and with a c
     CHECK(column<double>(e, "miss") == std::vector<double>{-1, -1});
 }
 
+TEST_CASE("clustering vertex finder: the flashes of two detector halves are one flash if they come together")
+{
+    // the candidate's track (flash 9, half 0), and two more groups with other flashes; flash table as QLMatching leaves it
+    struct Light {
+        int gid, half;
+        double us;
+    };
+    const auto light = [](Event& e, const std::vector<Light>& flashes) {
+        std::vector<int> gid, apa, ch;
+        std::vector<double> time, pe;
+        for (const auto& f : flashes) {
+            for (int c : {1, 0}) {    // a row per flash and light channel
+                gid.push_back(f.gid);
+                apa.push_back(f.half);
+                ch.push_back(c);
+                time.push_back(f.us * units::us);
+                pe.push_back(50);
+            }
+        }
+        e.live->local_pcs()["opflash"] = Dataset({{"gid", Array(gid)}, {"apa", Array(apa)}, {"ch", Array(ch)}, {"time", Array(time)}, {"pe", Array(pe)}});
+    };
+    const auto flash_of = [](Event& e, const std::vector<int>& flash) {
+        auto clusters = e.live->children();
+        for (size_t i = 0; i < flash.size(); ++i) clusters[i]->set_scalar<int>("matched_flash_gid", flash[i]);
+        e.live->local_pcs()["ia_pieces"] = Dataset({{"group", Array(Ints{0, 2, 3})}, {"q", Array(std::vector<double>{5000, 6000, 7000})}});
+    };
+    auto c = networks();
+    c["ask"] = "bundle";
+    c["min_charge"] = 1000;
+    const auto further = [&](const std::vector<int>& flash, const std::vector<Light>& flashes) {
+        Event e;
+        flash_of(e, flash);
+        if (!flashes.empty()) light(e, flashes);
+        finder("halves", c)->visit(*e.ensemble);
+        CHECK(column<int>(e, "further")[0] == 0);
+        CHECK((column<double>(e, "gap")[1] >= 0) == (column<int>(e, "further")[1] == 1));
+        return column<int>(e, "further")[1];
+    };
+    CHECK(further({9, 1000009}, {{9, 0, 1.000}, {1000009, 1, 1.040}}) == 1);     // the other half, 40 ns
+    CHECK(further({9, 1000009}, {{9, 0, 1.000}, {1000009, 1, 1.060}}) == -1);    // too late
+    CHECK(further({9, 10}, {{9, 0, 1.000}, {10, 0, 1.001}}) == -1);              // the same half: two flashes
+    CHECK(further({9, 10}, {{9, 0, 1.000}, {10, 0, 1.060}, {1000009, 1, 1.030}}) == 1);    // joined by one of the other half
+    CHECK(further({9, 9}, {{9, 0, 1.000}, {1000009, 1, 1.040}}) == 1);           // the same number, as before
+    CHECK(further({9, 1000009}, {}) == -1);                                      // no flash table: the number decides
+    CHECK(further({0, 0}, {}) == 1);                                             // an event without light: one number for all
+    CHECK(further({9, 1000009}, {{9, 0, 1.000}}) == -1);                         // a flash that the table does not hold
+    c["flash_pair_dt"] = 0;
+    CHECK(further({9, 1000009}, {{9, 0, 1.000}, {1000009, 1, 1.040}}) == -1);    // by number, as it was
+    CHECK(further({9, 9}, {{9, 0, 1.000}, {1000009, 1, 1.040}}) == 1);
+    c["flash_pair_dt"] = 100 * units::ns;    // in the toolkit's unit
+    CHECK(further({9, 1000009}, {{9, 0, 1.000}, {1000009, 1, 1.060}}) == 1);
+    c.removeMember("flash_pair_dt");
+
+    // two candidates, one per half, and a further group in each half and in a third flash of the group
+    for (const int flash : {9, 1000009, 1000010}) {
+        Event e(false);
+        auto& more = add_track(*e.live, 8, 1402.5, 3);    // 1.4 m from the first candidate, .4 m from the second
+        flash_of(e, {9, 1000009});
+        more.set_scalar<int>("matched_flash_gid", flash);
+        light(e, {{9, 0, 1.000}, {1000009, 1, 1.010}, {1000010, 1, 1.020}});
+        for (int i : {0, 1}) {
+            auto fit = std::make_shared<TrackFitting>();
+            auto graph = std::make_shared<PR::Graph>();
+            fit->add_graph(graph);
+            Event::add_line(*graph, *e.live->children()[0], 2.5);
+            Event::add_line(*graph, *e.live->children()[1], 1002.5);
+            Event::add_line(*graph, more, 1402.5);
+            fit->set_main_cluster_id(5 + i);
+            e.live->set_track_fitting("nu" + std::to_string(i), fit);
+        }
+        finder("two halves", c)->visit(*e.ensemble);
+        CHECK(column<int>(e, "group") == Ints{0, 2, 3});
+        CHECK(column<int>(e, "further") == Ints{0, 0, 1});    // asked once
+        CHECK(column<double>(e, "gap")[2] == doctest::Approx(flash == 1000009 ? 400 : 1400));    // to the candidate of its own flash, else to the first
+    }
+}
+
 TEST_CASE("clustering vertex finder: nobody is asked")
 {
     upstream::calls = 0;

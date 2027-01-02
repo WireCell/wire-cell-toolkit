@@ -18,7 +18,8 @@
 // chose (flash in the beam window, no cosmic tag, the longest); the group that holds this cluster is asked, with the rows of this fit.  That a
 // cluster was fitted says nothing: with pr_external_all_clusters the cosmics are fitted, too.  "bundle" (Xin's O1146, for two neutrinos in one
 // flash): the candidates' groups, and with them every other group that has a cluster of a candidate's flash, no cluster with a cosmic tag, and at
-// least min_charge electrons; asked with the rows of this candidate's fit.  A list of numbers: these (for tests), with the
+// least min_charge electrons; asked with the rows of this candidate's fit.  "The same flash" is the same flash group (Xin's O1196): flashes of
+// different drift sides less than flash_pair_dt apart are one flash, which SBND's two halves number apart (PR::group_flashes).  A list of numbers: these (for tests), with the
 // rows of the first fit.  "none": nobody is asked, every row says not found (detectors without these networks).
 //
 // A NEW component: absent from every existing pipeline => no output changes unless a config names it.  It changes nothing in the event but for
@@ -29,6 +30,7 @@
 #include "WireCellClus/Facade_Grouping.h"
 #include "WireCellClus/FurtherMarks.h"
 #include "WireCellClus/IEnsembleVisitor.h"
+#include "WireCellClus/NuBundleCensus.h"
 #include "WireCellClus/PRGraph.h"
 #include "WireCellClus/PRSegment.h"
 #include "WireCellClus/PRVertex.h"
@@ -80,6 +82,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         cfg["table"] = m_table;
         cfg["pieces"] = m_pieces;
         cfg["ask"] = "candidate";
+        cfg["flash_pair_dt"] = m_flash_pair_dt;
         cfg["touch"] = m_touch;
         cfg["digits"] = m_digits;
         cfg["pcname"] = m_scope.pcname;
@@ -93,6 +96,8 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
     // ask        "candidate" (default), "bundle", "none" or a list of group numbers
     // min_charge smallest charge of a further group, electrons; needed for "bundle", which has no default for it.  Working value for SBND: 1 million,
     //            under test (O1188)
+    // flash_pair_dt  two flashes of different drift sides closer than this in time are one flash, read for "bundle" only; default .05 us, as
+    //            TaggerCheckNeutrino's flash_pair_dt_us.  0: every flash by itself, "the same flash" is the same number
     // pieces     name of the grouping's table with the charge of the pieces: group and q; read for "bundle" only; default "ia_pieces"
     // points     name of the clusters' cloud with the image points: x, y, z (mm, corrected) and group; default "ia_points"
     // table      name of the result on the grouping; default "ia_starts"
@@ -103,6 +108,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         m_points = get(cfg, "points", m_points);
         m_table = get(cfg, "table", m_table);
         m_pieces = get(cfg, "pieces", m_pieces);
+        m_flash_pair_dt = get(cfg, "flash_pair_dt", m_flash_pair_dt);
         m_touch = get(cfg, "touch", m_touch);
         m_digits = get(cfg, "digits", m_digits);
         m_scope.pcname = get(cfg, "pcname", m_scope.pcname);
@@ -153,6 +159,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         const auto clusters = VertexTracks::clusters_of_groups(image.points, image.cluster, points, group);
 
         const auto charge = m_ask == Ask::kBundle ? charge_of_groups(grouping) : std::map<int, double>{};
+        const auto pairs = m_ask == Ask::kBundle ? flash_groups(grouping) : std::map<int, int>{};
 
         std::map<std::string, std::vector<int>> whole;
         std::map<std::string, std::vector<double>> number;
@@ -167,7 +174,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
             }
             first.push_back(-1);
             if (m_ask == Ask::kBundle && !fit) {
-                fit = of_bundle(grouping, fits, own, charge.count(g) ? charge.at(g) : 0);
+                fit = of_bundle(grouping, fits, own, charge.count(g) ? charge.at(g) : 0, pairs);
                 if (fit) first.back() = fit->main_cluster;
             }
             const bool ask = fit || (m_ask == Ask::kList && m_list.count(g));
@@ -251,8 +258,29 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
         }
         return FurtherMarks::cells(points, piece, group);
     }
-    // The first fit in whose candidate's flash this further group stands; none: it is not asked.
-    const FitOf* of_bundle(const Grouping& grouping, const std::vector<FitOf>& fits, const std::set<int>& own, double charge) const
+    // Flash number -> flash group; empty without a flash table (an event without light).  A number that is not in it stands for itself.
+    std::map<int, int> flash_groups(const Grouping& grouping) const
+    {
+        std::map<int, int> out;
+        if (!(m_flash_pair_dt > 0) || !grouping.has_pc("opflash") || !grouping.has_pcarray("gid", "opflash") || !grouping.has_pcarray("apa", "opflash")) return out;
+        const auto gid = grouping.get_pcarray<int>("gid", "opflash"), apa = grouping.get_pcarray<int>("apa", "opflash");    // a row per flash and light channel
+        std::map<int, int> side;
+        for (size_t i = 0; i < gid.size(); ++i) side.emplace(gid[i], apa[i]);
+        std::vector<int> number, where;
+        std::vector<double> time;
+        for (const auto& [g, a] : side) {
+            const auto flash = grouping.flash_by_gid(g);
+            number.push_back(g);
+            where.push_back(a);
+            time.push_back(flash ? flash.time() / units::us : std::nan(""));    // one that cannot be resolved has no partner
+        }
+        const auto group = PR::group_flashes(number, where, time, m_flash_pair_dt / units::us);
+        for (size_t i = 0; i < number.size(); ++i) out[number[i]] = group[i];
+        return out;
+    }
+    // The fit in whose candidate's flash this further group stands: the same number first, else the first one of the same flash group; none: it
+    // is not asked.
+    const FitOf* of_bundle(const Grouping& grouping, const std::vector<FitOf>& fits, const std::set<int>& own, double charge, const std::map<int, int>& pairs) const
     {
         if (charge < m_min_charge) return nullptr;
         std::set<int> flashes;
@@ -264,9 +292,18 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
             if (c->get_flag(Flags::TGM) || c->get_flag(Flags::STM)) return nullptr;    // one cluster with a cosmic tag: out
             if (flash >= 0) flashes.insert(flash);
         }
-        for (const auto& f : fits) {
-            const auto it = flash_of.find(f.main_cluster);
-            if (it != flash_of.end() && flashes.count(it->second)) return &f;
+        const auto pair = [&](int flash) {
+            const auto it = pairs.find(flash);
+            return it == pairs.end() ? flash : it->second;
+        };
+        std::set<int> groups;
+        for (int f : flashes) groups.insert(pair(f));
+        for (const bool by_number : {true, false}) {
+            for (const auto& f : fits) {
+                const auto it = flash_of.find(f.main_cluster);
+                if (it == flash_of.end() || it->second < 0) continue;
+                if (by_number ? flashes.count(it->second) : groups.count(pair(it->second))) return &f;
+            }
         }
         return nullptr;
     }
@@ -489,7 +526,7 @@ class ClusteringVertexFinder : public Aux::Logger, public IConfigurable, public 
     }
 
     std::string m_grouping{"live"}, m_points{"ia_points"}, m_table{"ia_starts"}, m_pieces{"ia_pieces"};
-    double m_min_charge{0};
+    double m_min_charge{0}, m_flash_pair_dt{0.05 * units::us};
     Ask m_ask{Ask::kCandidate};
     std::set<int> m_list;
     VertexFinder::Detector m_detector;

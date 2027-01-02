@@ -28,6 +28,7 @@ off: no existing configuration names it, so no output changes.
 | `first`, `second` | none | type:name of the two networks (`ITensorForward`) |
 | `ask` | `candidate` | which groups are asked: the one that holds the main cluster of a neutrino candidate of the track fit; with `bundle` further ones of its flash (below); `none`; or a list of group numbers |
 | `min_charge` | none | smallest charge (electrons) of a further group; `bundle` does not run without it |
+| `flash_pair_dt` | 0.05 us | two flashes of different drift sides closer than this are one flash; read for `bundle` only; 0: every flash by itself |
 | `pieces` | `ia_pieces` | the grouping's table with group and charge of the pieces, read for `bundle` only |
 | `points` | `ia_points` | cloud on the clusters: x, y, z (mm, the frame of graph and fit), group |
 | `table` | `ia_starts` | the result |
@@ -47,7 +48,10 @@ cluster was fitted is no sign of a neutrino:** with `pr_external_all_clusters` a
 **`bundle` (Xin's O1146), for two neutrinos in one flash:** beside the candidate's group every other group is asked that has a cluster of the candidate's
 flash (`matched_flash_gid`), no cluster with a cosmic tag (through-going or stopping muon) and at least `min_charge`.  A group can hold two flashes;
 one of them is enough.  **Clusters outside the detector volume at their time (not in scope) count for no group here:** a group with no other clusters is never asked, whatever its charge.  That is right for a second neutrino of this flash; after a wrong flash match it would be missed.
-**The same flash is asked by its number, and SBND numbers the flashes of its two halves apart:** a second neutrino of the same spill in the other half is not asked, unless its flash has a candidate of its own.
+**"The same flash" is the same flash group** (Xin's O1196): SBND's two halves number their flashes apart, and two flashes of different halves less than
+`flash_pair_dt` apart (default 0.05 us) are one flash (`PR::group_flashes`, as for the candidates).  With two candidates in one group each keeps its own group of points, and a
+further one goes with the candidate that has its flash number, else with the first.  0 gives the rule by number back.  A neutrino that crosses the cathode can leave a piece in the other half; if
+the grouping has not joined it, it is asked as a further one, with a small `gap`.
 On simulated events without light all clusters carry the same flash number, so `bundle` would ask cosmics, too: do not use it there as it is.  The tags exist only if the taggers run in the same job before the fit.  A neutrino split into two groups gets a second,
 false start if its smaller part has enough charge: that is what `min_charge` is for.
 
