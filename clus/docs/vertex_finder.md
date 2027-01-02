@@ -46,7 +46,8 @@ cluster was fitted is no sign of a neutrino:** with `pr_external_all_clusters` a
 
 **`bundle` (Xin's O1146), for two neutrinos in one flash:** beside the candidate's group every other group is asked that has a cluster of the candidate's
 flash (`matched_flash_gid`), no cluster with a cosmic tag (through-going or stopping muon) and at least `min_charge`.  A group can hold two flashes;
-one of them is enough.  The tags exist only if the taggers run in the same job before the fit.  A neutrino split into two groups gets a second,
+one of them is enough.  **Clusters outside the detector volume at their time (not in scope) count for no group here:** a group with no other clusters is never asked, whatever its charge.  That is right for a second neutrino of this flash; after a wrong flash match it would be missed.
+On simulated events without light all clusters carry the same flash number, so `bundle` would ask cosmics, too: do not use it there as it is.  The tags exist only if the taggers run in the same job before the fit.  A neutrino split into two groups gets a second,
 false start if its smaller part has enough charge: that is what `min_charge` is for.
 
 With `bundle` the table has four more columns, so that an analysis can choose (Xin's O1160, `FurtherMarks.h`): `further` (0 the candidate's group, 1 a
