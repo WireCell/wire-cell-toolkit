@@ -4,6 +4,8 @@
 #include "WireCellClus/ParticleTable.h"
 #include "WireCellClus/ParticleTree.h"
 #include "WireCellClus/StoppingMuons.h"
+#include "WireCellIface/IAnodeFace.h"
+#include "WireCellIface/IAnodePlane.h"
 #include "WireCellIface/IConfigurable.h"
 #include "WireCellUtil/Exceptions.h"
 #include "WireCellUtil/NamedFactory.h"
@@ -15,6 +17,7 @@
 #include <cmath>
 #include <map>
 #include <random>
+#include <tuple>
 #include <vector>
 
 using namespace WireCell;
@@ -238,6 +241,54 @@ TEST_CASE("stopping muons: without the electron")
     }
 }
 
+TEST_CASE("stopping muons: the marks say where stop and entry lie, and change nothing else")
+{
+    using StopMarks::Point2;
+    Made m;
+    const int muon = m.piece({1000, 6000, 2000}, {1000, 3000, 2000}, kStart, kPrimary, 0);
+    m.piece({1010, 2980, 2000}, {1200, 2900, 2000}, muon, kMichel, 0, 2);
+    m.piece({-1000, 6100, 1000}, {-1000, 4000, 1000}, kStart, kPrimary, 1);    // comes in from outside the box
+    m.piece({700, 5000, 500}, {-200, 2000, 500}, kStart, kPrimary, 2);         // its time puts the stop behind the cathode
+    for (size_t i = 0; i < m.image.volume.size(); ++i) {
+        if (m.image.piece[i] == 3) m.image.volume[i] = 1;
+    }
+    m.starts = {{1, {-1000, 6100, 1000}}, {2, {700, 5000, 500}}};
+    const auto plain = m.find();
+    REQUIRE(plain.size() == 3);
+    auto s = settings();
+    StopMarks::Ground left, right;
+    left.cathode_x = -5;
+    left.drift_sign = 1;
+    right.cathode_x = 5;
+    right.drift_sign = -1;
+    right.seams.push_back({{0, 2010}, {6000, 2030}});
+    left.dead.push_back({{3900, 900}, {4100, 900}, {4100, 1100}, {3900, 1100}});
+    s.grounds = {left, right};
+    auto rows = m.find(s);
+    REQUIRE(rows.size() == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK(std::tie(rows[i].group, rows[i].muon, rows[i].electron, rows[i].strict, rows[i].length, rows[i].face, rows[i].edge, rows[i].gap, rows[i].stop_x, rows[i].entry_y) ==
+              std::tie(plain[i].group, plain[i].muon, plain[i].electron, plain[i].strict, plain[i].length, plain[i].face, plain[i].edge, plain[i].gap, plain[i].stop_x, plain[i].entry_y));
+        CHECK(plain[i].seam == -1);
+    }
+    CHECK(rows[0].electron >= 0);
+    CHECK(rows[0].seam == doctest::Approx(10));
+    CHECK(rows[0].dead == -1);    // a dead area on the other side only
+    CHECK(rows[0].cathode == doctest::Approx(995));
+    CHECK(rows[0].entry_face == doctest::Approx(0));    // on a face
+    CHECK(rows[1].electron == -1);
+    CHECK(rows[1].seam == -1);    // one area alone on this side
+    CHECK(rows[1].dead == 0);     // inside
+    CHECK(rows[1].cathode == doctest::Approx(995));
+    CHECK(rows[1].entry_face == doctest::Approx(-100));    // outside
+    CHECK(rows[2].cathode == rows[2].stop_x - 5);          // behind it; the stop is a cell, up to 10 mm from the last point
+    CHECK(rows[2].cathode < -190);
+    CHECK(rows[2].seam == doctest::Approx(1510));
+    CHECK(rows[2].entry_face == doctest::Approx(500));
+    s.grounds.pop_back();
+    CHECK_THROWS_AS(m.find(s), ValueError);
+}
+
 TEST_CASE("stopping muons: what does not fit is refused")
 {
     Made m;
@@ -301,6 +352,64 @@ namespace {
         for (const auto& key : change.getMemberNames()) cfg[key] = change[key];
         c->configure(cfg);
         return Factory::find_tn<IEnsembleVisitor>("ClusteringStoppingMuons:doctest");
+    }
+    /// Anodes that know nothing but their faces' areas
+    struct Face : public IAnodeFace {
+        int a, f;
+        BoundingBox box;
+        RayGrid::Coordinates grid;
+        Face(int anode, int face, const Point& low, const Point& high)
+          : a(anode)
+          , f(face)
+          , box(Ray(low, high))
+        {
+        }
+        int ident() const override { return f; }
+        int which() const override { return f; }
+        int dirx() const override { return 1; }
+        int anode() const override { return a; }
+        int nplanes() const override { return 0; }
+        IWirePlane::pointer plane(int) const override { return nullptr; }
+        IWirePlane::vector planes() const override { return {}; }
+        BoundingBox sensitive() const override { return box; }
+        const RayGrid::Coordinates& raygrid() const override { return grid; }
+    };
+    struct Anode : public IAnodePlane {
+        int a;
+        IAnodeFace::vector own;
+        Anode(int anode, const IAnodeFace::vector& faces)
+          : a(anode)
+          , own(faces)
+        {
+        }
+        int ident() const override { return a; }
+        int nfaces() const override { return own.size(); }
+        IAnodeFace::pointer face(int ident) const override
+        {
+            for (const auto& x : own) {
+                if (x->ident() == ident) return x;
+            }
+            return nullptr;
+        }
+        IAnodeFace::vector faces() const override { return own; }
+        WirePlaneId resolve(int) const override { return WirePlaneId(0); }
+        std::vector<int> channels() const override { return {}; }
+        IChannel::pointer channel(int) const override { return nullptr; }
+        IWire::vector wires(int) const override { return {}; }
+    };
+    /// A dead area of this face
+    void dead_area(Facade::Grouping& g, const WirePlaneId& wpid, const std::vector<double>& y, const std::vector<double>& z)
+    {
+        using PointCloud::Array;
+        auto& c = g.make_child();
+        auto& b = c.make_child();
+        const std::vector<Facade::float_t> nought{0};
+        const std::vector<Facade::int_t> zero{0};
+        PointCloud::Dataset scalar({{"charge", Array(nought)}, {"center_x", Array(nought)}, {"center_y", Array(nought)}, {"center_z", Array(nought)}, {"npoints", Array(zero)}, {"wpid", Array(std::vector<Facade::int_t>{wpid.ident()})}});
+        for (const std::string k : {"slice_index_min", "slice_index_max", "u_wire_index_min", "u_wire_index_max", "v_wire_index_min", "v_wire_index_max", "w_wire_index_min", "w_wire_index_max", "max_wire_interval",
+                                    "min_wire_interval", "max_wire_type", "min_wire_type"}) scalar.add(k, Array(zero));
+        b.value().local_pcs()["scalar"] = scalar;
+        b.value().local_pcs()["corner"] = PointCloud::Dataset({{"x", Array(std::vector<double>(y.size(), 0.0))}, {"y", Array(y)}, {"z", Array(z)}});
     }
     /// The made-up image as clusters of the graph, one per piece
     void fill(Facade::Grouping& g, const Made& m)
@@ -376,4 +485,48 @@ TEST_CASE("clustering stopping muons: the component gives the library's rows")
     CHECK_THROWS_AS(component(bad), ValueError);
     g.children()[0]->local_pcs().erase("pf_points");
     CHECK_THROWS_AS(component(config())->visit(*ensemble), ValueError);
+}
+
+TEST_CASE("clustering stopping muons: the marks come from the anodes and the dead areas, if asked for")
+{
+    Made m;
+    const int muon = m.piece({1000, 6000, 2000}, {1000, 3000, 2000}, kStart, kPrimary, 0);
+    m.piece({1010, 2980, 2000}, {1200, 2900, 2000}, muon, kMichel, 0, 2);
+    PointCloud::Tree::Points::node_t root;
+    auto* ensemble = root.value.facade<Facade::Ensemble>();
+    auto& g = ensemble->make_grouping("live");
+    fill(g, m);
+    component(config())->visit(*ensemble);
+    for (const char* k : {"seam", "dead", "cathode", "entry_face"}) CHECK(!g.get_pc("stopping_muons").has(k));    // not asked for, not there
+    const auto keys = g.get_pc("stopping_muons").keys();
+
+    auto cfg = config();
+    cfg["marks"] = true;
+    Configuration face;    // the side at positive x gets a second anode; its first one is 1, face 1
+    face.append(3);
+    face.append(1);
+    cfg["volumes"][1]["faces"].append(face);
+    const auto area = [](int a, int f, double z0, double z1) { return IAnodeFace::pointer(new Face(a, f, Point(0, 0, z0), Point(1, 6000, z1))); };
+    g.set_anodes({std::make_shared<Anode>(0, IAnodeFace::vector{area(0, 0, 0, 4000)}), std::make_shared<Anode>(1, IAnodeFace::vector{area(1, 1, 0, 2010)}), std::make_shared<Anode>(3, IAnodeFace::vector{area(3, 1, 2030, 4000)})});
+    component(cfg)->visit(*ensemble);    // no dead grouping at all
+    auto got = StoppingMuons::load(g);
+    REQUIRE(got.size() == 1);
+    CHECK(got[0].seam == doctest::Approx(10));
+    CHECK(got[0].dead == -1);
+    CHECK(got[0].cathode == doctest::Approx(1000));
+    CHECK(got[0].entry_face == doctest::Approx(0));
+    CHECK(g.get_pc("stopping_muons").keys().size() == keys.size() + 4);
+
+    auto& dead = ensemble->make_grouping("dead");
+    dead_area(dead, WirePlaneId(kAllLayers, 0, 0), {2900, 3100, 3100, 2900}, {1900, 1900, 2100, 2100});    // around the stop, on the other side
+    component(cfg)->visit(*ensemble);
+    CHECK(StoppingMuons::load(g)[0].dead == -1);
+    dead_area(dead, WirePlaneId(kAllLayers, 1, 3), {2900, 3100, 3100, 2900}, {2030, 2030, 2100, 2100});
+    component(cfg)->visit(*ensemble);
+    CHECK(StoppingMuons::load(g)[0].dead == doctest::Approx(30));
+    dead_area(dead, WirePlaneId(kAllLayers, 1, 1), {2900, 3100, 2900}, {1900, 2000, 2100});
+    component(cfg)->visit(*ensemble);
+    CHECK(StoppingMuons::load(g)[0].dead == 0);
+    dead_area(dead, WirePlaneId(kAllLayers, 1, 0), {0, 1, 1}, {0, 0, 1});    // of a face in no volume
+    CHECK_THROWS_AS(component(cfg)->visit(*ensemble), ValueError);
 }

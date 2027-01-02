@@ -7,7 +7,7 @@ A muon that stops in the detector gives the charge per length against the way th
 ## Repro
 
 ```
-build/clus/wcdoctest-clus -tc='*stopping muons*,clustering particle tree*'
+build/clus/wcdoctest-clus -tc='*stopping muons*,stop marks*,clustering particle tree*'
 build/root/wcdoctest-root -tc='particle trees*'
 # in a ProtoDUNE job (wct-ext-graph-perevt.jsonnet): 'interactions' after 'eg_build'; 'particle_tree', 'stopping_muons' after 'tagger_check_neutrino'
 #   and before 'tracking_visitor', with stopping_muons={ arrivals: 'sim' }                          (pgrapher/common/stopping_muons.jsonnet)
@@ -42,6 +42,19 @@ A part is a set of pieces joined by "same".  Its ends are its two cells (10 mm) 
 | `entry_x` ... `stop_z` | the two ends (mm, the frame of the graph) |
 
 The component leaves the choice between P and K to the user.
+
+**With `marks` four further columns** (Xin's O1189, "mark, do not cut"; off unless a job names it; `StopMarks.h`; d123_STOPMARKS_RULES_r2).  No row and no other column changes, and no limit is recommended.
+
+| column | meaning (mm) |
+|---|---|
+| `seam` | from the stop to the nearest seam between two anodes of its drift volume, in y and z; -1: this side has one anode |
+| `dead` | from the stop to the nearest dead area of its drift volume (two or more wire planes dead, whatever the time), in y and z; 0 inside; -1: none there |
+| `cathode` | from the stop to the cathode's surface on its side, along x; negative behind it, which a wrong time can do |
+| `entry_face` | from the entry to the nearest face of the box; negative outside |
+
+- The seams come from the job's own anodes: ProtoDUNE-HD one per side, 21 mm wide at z = 2313 mm; ProtoDUNE-VD at y = 0 (12 mm) and z = 1496 mm (1 or 2.6 mm).  The dead areas come from the event's "dead" grouping.
+- **A small distance to a seam says where the end lies, not that the track does not end there.**
+- The two faces of one ProtoDUNE-VD anode meet at y = +-1685 mm (.2 mm).  The imaging treats them by themselves, so a track could break there, too; it is not counted as a seam.
 
 ## What the counts said
 

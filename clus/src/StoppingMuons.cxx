@@ -57,6 +57,7 @@ namespace {
     const std::vector<std::pair<std::string, double Row::*>> kNumber{{"length", &Row::length}, {"along", &Row::along}, {"face", &Row::face}, {"edge", &Row::edge}, {"gap", &Row::gap}, {"q", &Row::q},
                                                                      {"q_electron", &Row::q_electron}, {"entry_x", &Row::entry_x}, {"entry_y", &Row::entry_y}, {"entry_z", &Row::entry_z},
                                                                      {"stop_x", &Row::stop_x}, {"stop_y", &Row::stop_y}, {"stop_z", &Row::stop_z}};
+    const std::vector<std::pair<std::string, double Row::*>> kMark{{"seam", &Row::seam}, {"dead", &Row::dead}, {"cathode", &Row::cathode}, {"entry_face", &Row::entry_face}};
 }  // namespace
 
 StoppingMuons::Ends StoppingMuons::ends(const std::vector<Point3>& points)
@@ -107,6 +108,7 @@ std::vector<Row> StoppingMuons::find(const std::vector<ParticleTable::Row>& tree
         if (p < -1 || p >= np) raise<ValueError>("StoppingMuons: point %d stands in piece %d of %d", i, p, np);
         if (p < 0) continue;
         if (!set.arrivals.empty() && (image.volume[i] < 0 || size_t(image.volume[i]) >= set.arrivals.size())) raise<ValueError>("StoppingMuons: no arrivals for drift volume %d", image.volume[i]);
+        if (!set.grounds.empty() && (image.volume[i] < 0 || size_t(image.volume[i]) >= set.grounds.size())) raise<ValueError>("StoppingMuons: nothing known about drift volume %d", image.volume[i]);
         points[p].push_back(i);
     }
 
@@ -161,6 +163,15 @@ std::vector<Row> StoppingMuons::find(const std::vector<ParticleTable::Row>& tree
                 const auto& t = set.arrivals[image.volume[row]];
                 r.edge = std::min(std::abs(image.raw_x[row] - t[0]), std::abs(image.raw_x[row] - t[1]));
             }
+            if (!set.grounds.empty()) {
+                const auto& g = set.grounds[image.volume[muon.rows[stops_at_a ? muon.ends.a : muon.ends.b]]];
+                const StopMarks::Point2 p{stop[1], stop[2]};
+                r.seam = StopMarks::nearest(p, g.seams);
+                r.dead = StopMarks::nearest(p, g.dead);
+                r.cathode = (g.cathode_x - stop[0]) * g.drift_sign;
+                r.entry_face = HUGE_VAL;
+                for (int k = 0; k < 3; ++k) r.entry_face = std::min({r.entry_face, entry[k] - set.low[k], set.high[k] - entry[k]});
+            }
         };
 
         const auto with = electrons.find(m);
@@ -192,7 +203,7 @@ std::vector<Row> StoppingMuons::find(const std::vector<ParticleTable::Row>& tree
     return out;
 }
 
-void StoppingMuons::store(Facade::Grouping& grouping, const std::vector<Row>& rows, const std::string& name)
+void StoppingMuons::store(Facade::Grouping& grouping, const std::vector<Row>& rows, const std::string& name, bool marks)
 {
     std::map<std::string, PointCloud::Array> columns;
     for (const auto& [key, member] : kWhole) {
@@ -200,7 +211,9 @@ void StoppingMuons::store(Facade::Grouping& grouping, const std::vector<Row>& ro
         for (const auto& r : rows) v.push_back(r.*member);
         columns.emplace(key, PointCloud::Array(v));
     }
-    for (const auto& [key, member] : kNumber) {
+    auto numbers = kNumber;
+    if (marks) numbers.insert(numbers.end(), kMark.begin(), kMark.end());
+    for (const auto& [key, member] : numbers) {
         std::vector<double> v;
         for (const auto& r : rows) v.push_back(r.*member);
         columns.emplace(key, PointCloud::Array(v));
@@ -222,7 +235,9 @@ std::vector<Row> StoppingMuons::load(const Facade::Grouping& grouping, const std
         const auto v = column(key)->elements<int>();
         for (size_t i = 0; i < rows.size(); ++i) rows[i].*member = v[i];
     }
-    for (const auto& [key, member] : kNumber) {
+    auto numbers = kNumber;
+    if (pc.has(kMark.front().first)) numbers.insert(numbers.end(), kMark.begin(), kMark.end());
+    for (const auto& [key, member] : numbers) {
         const auto v = column(key)->elements<double>();
         for (size_t i = 0; i < rows.size(); ++i) rows[i].*member = v[i];
     }

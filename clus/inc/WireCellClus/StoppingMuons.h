@@ -22,6 +22,7 @@
 #include "WireCellClus/Facade_Grouping.h"
 #include "WireCellClus/InterPieces.h"
 #include "WireCellClus/ParticleTable.h"
+#include "WireCellClus/StopMarks.h"
 
 #include <array>
 #include <map>
@@ -41,6 +42,7 @@ namespace WireCell::Clus::StoppingMuons {
         double edge{50};             ///< without an electron: the stop lies farther than this from both arrivals, if they are known
         double near{50};             ///< strict: the electron begins at most this far from an end of the muon
         double step{100};            ///< for Row::along
+        std::vector<StopMarks::Ground> grounds;    ///< per drift volume, for the marks of O1189; empty: no marks
     };
 
     struct Image {
@@ -67,9 +69,15 @@ namespace WireCell::Clus::StoppingMuons {
         double gap{-1};         ///< from the electron to the nearer end of the muon; -1: no electron
         double q{0}, q_electron{0};
         double entry_x{0}, entry_y{0}, entry_z{0}, stop_x{0}, stop_y{0}, stop_z{0};
+        // the marks (O1189), only with Settings::grounds; they change no row and no other column
+        double seam{-1};        ///< from the stop to the nearest seam of its drift volume, in y and z; -1: this volume has none
+        double dead{-1};        ///< from the stop to the nearest dead area of its drift volume, in y and z, 0 inside; -1: none there
+        double cathode{0};      ///< from the stop to the cathode's surface on the side of its drift volume, along x; negative behind it
+        double entry_face{0};   ///< from the entry to the nearest face, negative outside the box
     };
 
     /// starts: by number of the interaction.  Rows by group, muon, electron.
+    /// The drift volume of a stop is that of the image point there; x stands after the time, so a stop can lie behind the cathode.
     /// Throws ValueError if sizes do not fit, a point names a piece or a volume that does not exist, or the box is empty.
     std::vector<Row> find(const std::vector<ParticleTable::Row>& tree, const Image& image, const std::map<int, Point3>& starts, const Settings& settings);
 
@@ -80,8 +88,8 @@ namespace WireCell::Clus::StoppingMuons {
     };
     Ends ends(const std::vector<Point3>& points);
 
-    /// Puts the rows on the grouping as a cloud, and reads them back; empty without one.
-    void store(Facade::Grouping& grouping, const std::vector<Row>& rows, const std::string& name = "stopping_muons");
+    /// Puts the rows on the grouping as a cloud, and reads them back; empty without one.  The columns of the marks only if asked for.
+    void store(Facade::Grouping& grouping, const std::vector<Row>& rows, const std::string& name = "stopping_muons", bool marks = false);
     std::vector<Row> load(const Facade::Grouping& grouping, const std::string& name = "stopping_muons");
 
 }  // namespace WireCell::Clus::StoppingMuons

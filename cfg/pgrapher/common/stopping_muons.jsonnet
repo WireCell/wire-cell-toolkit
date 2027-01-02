@@ -7,6 +7,8 @@
 //             Without it the edges are not known: no muon is left out for them, and the rows say edge = -1
 //   box       [[low x, y, z], [high x, y, z]], the faces of the active volume; default: below
 //   length, face, edge, near   see StoppingMuons.h; the defaults are the values of the counts
+//   marks     false (default, and the key then stays out of the compiled job: the same bytes as without it) or true: four further columns, where
+//             the stop and the entry lie (O1189; StopMarks.h).  They come from the job's anodes and the event's dead areas; nothing else is needed
 // A key that is not known stops the compilation.
 //
 // box: the active volume; x the anodes of interactions.jsonnet, y and z as named in this detector's clus.jsonnet.  The counts of pr_ml doc 123 had the
@@ -31,7 +33,7 @@ local ia = import 'pgrapher/common/interactions.jsonnet';
 
     checked(set)::
         assert std.isObject(set) : "the step 'stopping_muons' needs stopping_muons={}, with settings or without";
-        assert std.length(std.setDiff(std.objectFields(set), ['arrivals', 'box', 'edge', 'face', 'length', 'near'])) == 0 : 'stopping_muons: unknown key among ' + std.toString(std.objectFields(set));
+        assert std.length(std.setDiff(std.objectFields(set), ['arrivals', 'box', 'edge', 'face', 'length', 'marks', 'near'])) == 0 : 'stopping_muons: unknown key among ' + std.toString(std.objectFields(set));
         assert !std.objectHas(set, 'arrivals') || set.arrivals == 'sim' || std.isArray(set.arrivals) : "stopping_muons: arrivals is 'sim' or [[first, last], ...]";
         set,
 
@@ -41,7 +43,7 @@ local ia = import 'pgrapher/common/interactions.jsonnet';
         name: name,
         data: {
             box: $.detectors[det].box,
-        } + { [k]: s[k] for k in std.objectFields(s) if k != 'arrivals' }
+        } + { [k]: s[k] for k in std.objectFields(s) if k != 'arrivals' && !(k == 'marks' && !s.marks) }
           + (if std.objectHas(s, 'arrivals') then { arrivals: if s.arrivals == 'sim' then $.detectors[det].arrivals else s.arrivals } else {})
           + { [k]: ia.detectors[det][k] for k in std.objectFields(ia.detectors[det]) if k != 'strictness' },
     },
