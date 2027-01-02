@@ -8,6 +8,9 @@
  *   a cosmic    its two looked-at cells farthest from each other are its ends; it enters at the UPPER one (equally high: the lower number)
  *   the beam    it enters at the looked-at cell nearest to the nominal beam entry (equally near: the lower number)
  *
+ * The other, lower end of a cosmic is where a stopping muon stops and its electron begins.  Kept only if asked for (O1187): the clumps near it
+ * are then cut finer than elsewhere, as near the start of a neutrino (d123_MICHELCUT_RULES_r1, arm C).
+ *
  * Lengths in mm.
  */
 #ifndef WIRECELLCLUS_ENTRYPOINTS_H
@@ -46,6 +49,7 @@ namespace WireCell::Clus::EntryPoints {
         int by{kNothing};    ///< By; kNothing: the interaction has no image point, and no start
         Point3 at{};
         double length{0};    ///< between the two ends of a cosmic; 0 for the beam
+        Point3 other{};      ///< a cosmic's other end, the lower one; only for kUpperEnd
     };
 
     /// One row per interaction, by rising number.  beam: the interactions that are the beam's; all others are taken as cosmics.
@@ -53,8 +57,9 @@ namespace WireCell::Clus::EntryPoints {
     std::vector<Row> find(const Image& image, const std::set<int>& beam, const Settings& settings);
 
     /// Leaves the rows on the grouping as the table that ClusteringVertexFinder makes for neutrinos, with more columns: finer = 0 (the networks are
-    /// told the start, the pieces near it stay as they are, O1121), by, length.
-    void store(Facade::Grouping& grouping, const std::vector<Row>& rows, const std::string& name = "ia_starts");
+    /// told the start, the pieces near it stay as they are, O1121), by, length.  cut_lower_end: also cut (1 for a cosmic), cut_x, cut_y, cut_z, the
+    /// place near which ClusteringParticleTree cuts the clumps finer; without it these columns are not there.
+    void store(Facade::Grouping& grouping, const std::vector<Row>& rows, const std::string& name = "ia_starts", bool cut_lower_end = false);
 
 }  // namespace WireCell::Clus::EntryPoints
 

@@ -58,6 +58,8 @@ TEST_CASE("entry points: a cosmic starts at its upper end")
     CHECK(rows[1].group == 2);    // numbers need not be dense
     check_at(rows[0].at, {-500, 5000, 800});
     check_at(rows[1].at, {2000, 5900, 100});
+    check_at(rows[0].other, {1000, 2000, 300});    // the lower end
+    check_at(rows[1].other, {2100, 400, 4000});
     CHECK(rows[0].by == EntryPoints::kUpperEnd);
     CHECK(rows[0].length == doctest::Approx(std::sqrt(1500. * 1500 + 3000. * 3000 + 500. * 500)));
     rows = EntryPoints::find(m.image, {}, up(0));    // x grows upwards
@@ -217,6 +219,16 @@ TEST_CASE("clustering entry points: the component leaves the table of starts")
     CHECK(whole("by") == std::vector<int>{1, 2});
     check_at({number("x")[0], number("y")[0], number("z")[0]}, {2500, 500, 1500});
     check_at({number("x")[1], number("y")[1], number("z")[1]}, {948, 1420, 50});
+    for (const char* k : {"cut", "cut_x", "cut_y", "cut_z"}) CHECK(!g.get_pc("ia_starts").has(k));    // not asked for, not there
+
+    g.local_pcs().erase("ia_starts");
+    cfg["cut_lower_end"] = true;
+    component(cfg)->visit(*ensemble);
+    CHECK(whole("finer") == std::vector<int>{0, 0});    // the pieces near the start stay as they are
+    CHECK(whole("cut") == std::vector<int>{1, 0});      // not the beam's
+    check_at({number("cut_x")[0], number("cut_y")[0], number("cut_z")[0]}, {-3000, 0, 1000});
+    check_at({number("x")[0], number("y")[0], number("z")[0]}, {2500, 500, 1500});
+    cfg.removeMember("cut_lower_end");
 
     CHECK_THROWS_AS(component(cfg)->visit(*ensemble), ValueError);    // the table is there already
     g.local_pcs().erase("ia_starts");

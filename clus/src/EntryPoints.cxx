@@ -74,7 +74,9 @@ std::vector<Row> EntryPoints::find(const Image& image, const std::set<int>& beam
         else {
             const auto ends = StoppingMuons::ends(look);    // the lower number first
             row.by = kUpperEnd;
-            row.at = look[ends.a][set.up] >= look[ends.b][set.up] ? look[ends.a] : look[ends.b];
+            const bool a_up = look[ends.a][set.up] >= look[ends.b][set.up];
+            row.at = a_up ? look[ends.a] : look[ends.b];
+            row.other = a_up ? look[ends.b] : look[ends.a];
             row.length = ends.length;
         }
         out.push_back(row);
@@ -82,12 +84,16 @@ std::vector<Row> EntryPoints::find(const Image& image, const std::set<int>& beam
     return out;
 }
 
-void EntryPoints::store(Facade::Grouping& grouping, const std::vector<Row>& rows, const std::string& name)
+void EntryPoints::store(Facade::Grouping& grouping, const std::vector<Row>& rows, const std::string& name, bool cut_lower_end)
 {
     std::map<std::string, std::vector<int>> whole;
     std::map<std::string, std::vector<double>> number;
     for (const char* k : {"group", "neutrino", "found", "finer", "by"}) whole[k];
     for (const char* k : {"x", "y", "z", "length"}) number[k];
+    if (cut_lower_end) {
+        whole["cut"];
+        for (const char* k : {"cut_x", "cut_y", "cut_z"}) number[k];
+    }
     for (const auto& r : rows) {
         whole["group"].push_back(r.group);
         whole["neutrino"].push_back(0);
@@ -96,6 +102,10 @@ void EntryPoints::store(Facade::Grouping& grouping, const std::vector<Row>& rows
         whole["by"].push_back(r.by);
         for (int k = 0; k < 3; ++k) number[std::string(1, "xyz"[k])].push_back(r.at[k]);
         number["length"].push_back(r.length);
+        if (cut_lower_end) {
+            whole["cut"].push_back(r.by == kUpperEnd);
+            for (int k = 0; k < 3; ++k) number[std::string("cut_") + "xyz"[k]].push_back(r.other[k]);
+        }
     }
     std::map<std::string, PointCloud::Array> columns;
     for (const auto& [k, v] : whole) columns.emplace(k, PointCloud::Array(v));

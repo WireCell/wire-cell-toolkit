@@ -379,6 +379,28 @@ TEST_CASE("clustering particle tree: an entry point reaches the networks, but no
     CHECK_THROWS_AS(component("ClusteringParticleTree", "entry", networks(g.name))->visit(*e.ensemble), ValueError);
 }
 
+TEST_CASE("clustering particle tree: the finer cut stands at the place that the table names")
+{
+    Clean clean;
+    File g("lower", graph());
+    const auto pieces = [&](std::array<double, 3> at, int cut, std::array<double, 3> place) {
+        treenets::asked.clear();
+        Event e;
+        interactions(e, "tree_lower", g.name);
+        start(e, group_of(e, 0), at);
+        auto& ds = e.live->local_pcs()["ia_starts"];
+        ds.add("finer", Array(std::vector<int>{0}));
+        ds.add("cut", Array(std::vector<int>{cut}));
+        for (int k = 0; k < 3; ++k) ds.add(std::string("cut_") + "xyz"[k], Array(std::vector<double>{place[k]}));
+        component("ClusteringParticleTree", "lower", networks(g.name))->visit(*e.ensemble);
+        return treenets::asked["first"].at(0).pieces;
+    };
+    const std::array<double, 3> clump{500, 300, -150}, far{5000, 3000, 2000};
+    CHECK(pieces(far, 1, clump) > 2 + 300 / 25);    // the start is far away, the lower end lies in the clump
+    CHECK(pieces(clump, 1, far) == 6);              // the start in the clump makes no finer pieces
+    CHECK(pieces(far, 0, clump) == 6);              // an interaction without a place
+}
+
 TEST_CASE("clustering particle tree: without any start")
 {
     Clean clean;

@@ -5,6 +5,8 @@
 // Result: on the grouping the table of starts (default "ia_starts"), a row per interaction:
 //   group, found, x, y, z (mm, the frame of the graph), neutrino = 0, finer = 0, by (1 upper end, 2 nearest to the nominal beam entry),
 //   length (between a cosmic's two ends, mm)
+//   with cut_lower_end also: cut (1 for a cosmic), cut_x, cut_y, cut_z: the lower end, near which ClusteringParticleTree then cuts the clumps
+//   finer, so that the electron of a muon's decay stands in pieces of its own (pr_ml doc 123, O1187)
 // The fit file's writers turn it into T_particle_start.
 //
 // Which interactions are the beam's is not found here: "beam" says it.  Every other interaction is taken as a cosmic.
@@ -53,6 +55,7 @@ class ClusteringEntryPoints : public Aux::Logger, public IConfigurable, public C
         cfg["pieces"] = m_pieces;
         cfg["table"] = m_table;
         cfg["beam"] = "none";
+        cfg["cut_lower_end"] = m_cut;
         return cfg;
     }
 
@@ -60,6 +63,7 @@ class ClusteringEntryPoints : public Aux::Logger, public IConfigurable, public C
     // up          "x" or "y": the coordinate that grows upwards; needed
     // beam        "none" (default), "all" (simulated beam events without cosmics) or a list of interaction numbers
     // beam_entry  [x, y, z] of the nominal beam entry in the frame of the graph, in the toolkit's unit; needed unless beam is "none"
+    // cut_lower_end    (bool, false) the clumps near the lower end of every cosmic are to be cut finer; false: the table is as without the key
     // points, pieces   the results of ClusteringInteractions
     // table       name of the result; it must not be there yet (ClusteringVertexFinder writes the same one for neutrinos)
     virtual void configure(const Configuration& cfg)
@@ -68,6 +72,7 @@ class ClusteringEntryPoints : public Aux::Logger, public IConfigurable, public C
         m_points = get(cfg, "points", m_points);
         m_pieces = get(cfg, "pieces", m_pieces);
         m_table = get(cfg, "table", m_table);
+        m_cut = get(cfg, "cut_lower_end", m_cut);
         const auto up = get<std::string>(cfg, "up", "");
         if (up != "x" && up != "y") raise<ValueError>("ClusteringEntryPoints: up is \"x\" or \"y\"");
         m_set.up = up == "x" ? 0 : 1;
@@ -116,7 +121,7 @@ class ClusteringEntryPoints : public Aux::Logger, public IConfigurable, public C
         }
         const auto beam = m_all ? std::set<int>(image.group.begin(), image.group.end()) : m_list;
         const auto rows = EntryPoints::find(image, beam, m_set);
-        EntryPoints::store(grouping, rows, m_table);
+        EntryPoints::store(grouping, rows, m_table, m_cut);
         const auto count = [&](int by) { return std::count_if(rows.begin(), rows.end(), [&](const auto& r) { return r.by == by; }); };
         log->debug("{} interactions: {} start at their upper end, {} at the beam's entry, {} without an image point", rows.size(), count(EntryPoints::kUpperEnd), count(EntryPoints::kBeamEntry),
                    count(EntryPoints::kNothing));
@@ -135,5 +140,5 @@ class ClusteringEntryPoints : public Aux::Logger, public IConfigurable, public C
     std::string m_grouping{"live"}, m_points{"ia_points"}, m_pieces{"ia_pieces"}, m_table{"ia_starts"};
     EntryPoints::Settings m_set;
     std::set<int> m_list;
-    bool m_all{false};
+    bool m_all{false}, m_cut{false};
 };
